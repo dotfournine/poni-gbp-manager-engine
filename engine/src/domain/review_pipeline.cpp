@@ -178,7 +178,6 @@ DraftOutcome finish_draft(const Analysis& analysis, const DraftPlan& plan, int s
         outcome.generation_ok = true;
         outcome.text = answer->reply;
         outcome.generator_manipulation_suspected = answer->manipulation_suspected;
-        outcome.notes_for_staff = answer->notes_for_staff;
         const CheckContext context{.settings = settings,
                                    .target_language = plan.target.language,
                                    .mode = plan.mode};

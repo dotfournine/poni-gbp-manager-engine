@@ -1,5 +1,5 @@
 {
- "_comment": "Captured on 2026-11-20 from the engine as it was after the simplification (prompts.cpp byte for byte as before it): one made-up location whose replies are Chinese with Mainland China phrasing, in both scripts, which no case of reply_settings_golden.json renders. Its fingerprint's inputs hold the hashes of those writer prompts. Never regenerate this file: a code change that breaks the test changed a prompt for settings that did not change. Converted once to the settings bundles of D-107 (order 08): it is the zh-CN golden now, so its replies are asked for in Simplified characters only and its fingerprint was recaptured. Every fingerprint was recaptured once more, on purpose, for the wording of D-107 points 9 to 11 (order 10): the sign-off line, the rule on the business's name, the language text, and one writer prompt per language, so Chinese is no longer split by script.",
+ "_comment": "Captured on 2026-11-20 from the engine as it was after the simplification (prompts.cpp byte for byte as before it): one made-up location whose replies are Chinese with Mainland China phrasing, in both scripts, which no case of reply_settings_golden.json renders. Its fingerprint's inputs hold the hashes of those writer prompts. Never regenerate this file: a code change that breaks the test changed a prompt for settings that did not change. Converted once to the settings bundles of D-107 (order 08): it is the zh-CN golden now, so its replies are asked for in Simplified characters only and its fingerprint was recaptured. Every fingerprint was recaptured once more, on purpose, for the wording of D-107 points 9 to 11 (order 10): the sign-off line, the rule on the business's name, the language text, and one writer prompt per language, so Chinese is no longer split by script. Every fingerprint was recaptured once more, on purpose, when the writer stopped being asked for a note to staff (D-113).",
  "title": "Made-up Garden Spa",
  "industry": {
   "key": "wellness",
@@ -238,21 +238,21 @@
   "gate": "phase-4.1",
   "prompts": {
    "analyzer": "7e9df060d61f9a56",
-   "writer:positive:en": "a059642cd204a8e0",
-   "writer:complaint:en": "3453115095075321",
-   "writer:severity:en": "72fa99261c8b701f",
-   "writer:rating_only:en": "997b44901c099da6",
-   "writer:rating_only_low:en": "7b86aca887a65108",
-   "writer:positive:es": "4b9952090ede0328",
-   "writer:complaint:es": "8ae0cb83ef24de2a",
-   "writer:severity:es": "3afab68d1ccc7914",
-   "writer:rating_only:es": "27130d3e03a52092",
-   "writer:rating_only_low:es": "3eae9510b7586847",
-   "writer:positive:zh": "5daf6da902eee48d",
-   "writer:complaint:zh": "3d27edd3049751d0",
-   "writer:severity:zh": "760910230a3ed487",
-   "writer:rating_only:zh": "1de94ee3be1945c6",
-   "writer:rating_only_low:zh": "87d8766fe08b2782"
+   "writer:positive:en": "acfe18db6b214957",
+   "writer:complaint:en": "1c3e6b697251fa4b",
+   "writer:severity:en": "32d6eaf5ba965df7",
+   "writer:rating_only:en": "071c9298da41b1a8",
+   "writer:rating_only_low:en": "505e18fc982f5110",
+   "writer:positive:es": "df1152300b00cb91",
+   "writer:complaint:es": "9b09a2c1eccfc690",
+   "writer:severity:es": "02192b06eae6917b",
+   "writer:rating_only:es": "7afb841507e3fd89",
+   "writer:rating_only_low:es": "b817becc7b3ead5c",
+   "writer:positive:zh": "f047e63584de3a40",
+   "writer:complaint:zh": "e443961fa0ed3649",
+   "writer:severity:zh": "c2a6f285962234eb",
+   "writer:rating_only:zh": "7db435b9c42a4cac",
+   "writer:rating_only_low:zh": "e585f77f68729873"
   },
   "analyzer": {
    "provider": "dashscope",
@@ -334,5 +334,5 @@
    "contact_allowed": false
   }
  },
- "fingerprint": "f1b0cdfcd6033cda"
+ "fingerprint": "8846ff51c92c4722"
 }

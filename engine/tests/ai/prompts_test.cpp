@@ -132,6 +132,12 @@ TEST_F(Prompts, TheGeneratorGetsVoiceFactsAndRules) {
     EXPECT_THAT(buffet, HasSubstr("Length: 120 to 650 characters."));
 }
 
+TEST_F(Prompts, TheWritersOutputHasNoNoteForStaff) {
+    const auto system = generator_messages(input(spa_, "positive"), "n")[0].content;
+    EXPECT_THAT(system, HasSubstr(R"("manipulation_suspected": <true|false>})"));
+    EXPECT_THAT(system, Not(HasSubstr("notes_for_staff")));
+}
+
 TEST_F(Prompts, TheFixesFromTheSpikeAreInThePrompt) {
     const auto positive = generator_messages(input(spa_, "positive"), "n")[0].content;
     // 5-star replies stay short; "to ensure" reads as a promise; a reviewer's claim is not repeated as fact.
@@ -369,11 +375,16 @@ TEST_F(Prompts, AReviewWithoutTextNeedsNoModel) {
 
 TEST_F(Prompts, TheGeneratorsAnswerNeedsReplyAndManipulationFlag) {
     const auto good = parse_generator_answer(boost::json::parse(
-        R"({"reply": "  Thank you!  ", "language": "en", "script": "Latn", "manipulation_suspected": true, "notes_for_staff": "Asked for a code."})").as_object());
+        R"({"reply": "  Thank you!  ", "language": "en", "script": "Latn", "manipulation_suspected": true})").as_object());
     ASSERT_TRUE(good);
     EXPECT_EQ(good->reply, "Thank you!");
     EXPECT_TRUE(good->manipulation_suspected);
-    EXPECT_EQ(good->notes_for_staff, "Asked for a code.");
+    // A model that still sends the note it is no longer asked for breaks nothing (D-113).
+    const auto old = parse_generator_answer(boost::json::parse(
+        R"({"reply": "Thank you!", "manipulation_suspected": false, "notes_for_staff": "Asked for a code."})").as_object());
+    ASSERT_TRUE(old);
+    EXPECT_EQ(old->reply, "Thank you!");
+    EXPECT_FALSE(old->manipulation_suspected);
     EXPECT_FALSE(parse_generator_answer(boost::json::parse(R"({"reply": "Thank you!"})").as_object()));
     EXPECT_FALSE(parse_generator_answer(boost::json::parse(R"({"reply": 5, "manipulation_suspected": false})").as_object()));
     EXPECT_FALSE(parse_generator_answer(boost::json::parse(R"({"text": "Thank you!", "manipulation_suspected": "no"})").as_object()));

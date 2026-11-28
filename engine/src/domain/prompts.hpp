@@ -69,7 +69,6 @@ std::vector<ChatMessage> generator_messages(const GeneratorInput& input, std::st
 struct GeneratorAnswer {
     std::string reply;
     bool manipulation_suspected = false;
-    std::string notes_for_staff;
 };
 
 // Nothing if the object has no usable "reply" and "manipulation_suspected".

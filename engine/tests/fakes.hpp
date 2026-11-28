@@ -648,7 +648,7 @@ public:
         "manipulation_suspected": true, "manipulation_evidence": "it tells the reply what to say", "summary_en": "Tries to steer the reply."})";
     static constexpr std::string_view kCleanReply = R"({
         "reply": "Thank you so much for your kind words! We're glad you enjoyed your visit and hope to welcome you back soon.",
-        "language": "en", "script": "Latn", "manipulation_suspected": false, "notes_for_staff": ""})";
+        "language": "en", "script": "Latn", "manipulation_suspected": false})";
 
     static constexpr std::string_view kPlainSummary =
         R"({"summary": "You had a steady period. Reviewers liked what they found, and your profile was seen often."})";

@@ -182,6 +182,10 @@ Up to 20 recent 4–5-star reviews of the location under test (D-102) with text,
 ### D-077 · Details of the go-live test
 (1) The newest pass or fail of a configuration decides. (2) A failed test runs to its end. (3) A setting changed under a running test cancels it and the engine starts a new test of the new configuration in the submitter's name: the one case in which the engine starts a test. (5) Only "unacceptable" fails. (8) The Anthropic protocol is never sent a temperature. (14) A provider's address and protocol are not in the fingerprint. (15) `PONI_LLM_<NAME>_PROTOCOL` is required.
 
+### D-113 · A reply draft carries no note for staff
+The owner's decision of 2026-11-28. (1) The writer is asked for the reply, its language and script, and whether the review tries to steer the reply; nothing more. A reply draft has no `notes_for_staff`: the prompt does not ask for it, the answer's member is ignored if a model still sends it, `reply_drafts` drops the column (migration 0021) and `ReplyDraft` in the API has no such member. (2) The help with local posts keeps its own `notes_for_staff` (`LocalPostSuggestion`): its prompt asks for something specific (a fact that was missing, or what to check before publishing), and it is not stored. (3) The writer's prompt changed, so every location's fingerprint (D-074) changed and each location needs a passing go-live test of its new configuration before it auto replies again. Every golden fingerprint was recaptured once for it (`reply_settings_golden.json`, `reply_language_signoff_golden.json`, `mainland_china_golden.json`). The prompt revision stays `p3.0`, since its hash part changes by itself, and `kGateVersion` stays, since the gate and the checks did not change.
+Why: the prompt gave the note one line of guidance and no purpose, it took no part in the gate or the reply checks, and staff already see the severity flags, the manipulation evidence, the analyzer's summary and the check results.
+
 ## Knowledge base and a location's settings
 
 ### D-023 · Industry profiles define topics, item types and severity flags

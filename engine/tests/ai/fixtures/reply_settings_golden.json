@@ -1,5 +1,5 @@
 {
-  "_comment": "Captured on 2026-11-20 with the engine as it was before D-093 (the simplification branch at a468819): made-up clients and locations with voice and policy layers at every level, as the engine stored them in voice_profiles and reply_policies, and for each location what domain::resolve_settings gave and the fingerprint of that. Giving every location one complete row must change none of them. Never regenerate this file. Converted once to the settings bundles of D-107 (content and reply, order 08) by a one-off script: each case names the location's title, which is how the business is named now; the fingerprints and hashes are the captured ones except where that change alters a prompt on purpose (case 11, whose Simplified Chinese with Taiwan phrasing became zh-CN). The old storage layers, which no test reads, were dropped. Every fingerprint was recaptured once more, on purpose, for the wording of D-107 points 9 to 11 (order 10): the sign-off line, the rule on the business's name, the language text, and one writer prompt per language, so Chinese is no longer split by script.",
+  "_comment": "Captured on 2026-11-20 with the engine as it was before D-093 (the simplification branch at a468819): made-up clients and locations with voice and policy layers at every level, as the engine stored them in voice_profiles and reply_policies, and for each location what domain::resolve_settings gave and the fingerprint of that. Giving every location one complete row must change none of them. Never regenerate this file. Converted once to the settings bundles of D-107 (content and reply, order 08) by a one-off script: each case names the location's title, which is how the business is named now; the fingerprints and hashes are the captured ones except where that change alters a prompt on purpose (case 11, whose Simplified Chinese with Taiwan phrasing became zh-CN). The old storage layers, which no test reads, were dropped. Every fingerprint was recaptured once more, on purpose, for the wording of D-107 points 9 to 11 (order 10): the sign-off line, the rule on the business's name, the language text, and one writer prompt per language, so Chinese is no longer split by script. Every fingerprint was recaptured once more, on purpose, when the writer stopped being asked for a note to staff (D-113).",
   "analyzer": {
     "provider": "dashscope",
     "model": "qwen3.7-plus",
@@ -477,26 +477,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "39dba2fd7e0a446d",
+      "fingerprint": "b2facbbbdef94c54",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "b0685491cb7893ba",
-          "writer:positive:en": "a804c4340470baf5",
-          "writer:complaint:en": "8640f1b1e4e04ef4",
-          "writer:severity:en": "a840b2b8e7cad3f3",
-          "writer:rating_only:en": "6df4dcbafd5d4ec2",
-          "writer:rating_only_low:en": "bb6cbb8401fdad60",
-          "writer:positive:es": "ad1deb518937c172",
-          "writer:complaint:es": "ea671ba018446dcb",
-          "writer:severity:es": "a5cd6b37913b2610",
-          "writer:rating_only:es": "6ad4f607429c84a0",
-          "writer:rating_only_low:es": "eb6566cbc24617a2",
-          "writer:positive:zh": "7c22bbb1faccb83b",
-          "writer:complaint:zh": "b3a8ca5445c71d13",
-          "writer:severity:zh": "1ffe683006697b3b",
-          "writer:rating_only:zh": "b133924f2c22ef74",
-          "writer:rating_only_low:zh": "0a9b9cb68b35ebf5"
+          "writer:positive:en": "1141319baaa12fb7",
+          "writer:complaint:en": "0f99f0064d6478a0",
+          "writer:severity:en": "118db95cf87a8ded",
+          "writer:rating_only:en": "00cf6a16736d3072",
+          "writer:rating_only_low:en": "a69aed2bd7a6d42e",
+          "writer:positive:es": "f01308545ea01a8a",
+          "writer:complaint:es": "04ec298a88b648ec",
+          "writer:severity:es": "b3d11f1d4781ac22",
+          "writer:rating_only:es": "fd2c63bfbe4a706a",
+          "writer:rating_only_low:es": "b23ee4c620ff243c",
+          "writer:positive:zh": "2390dcfafeb2211f",
+          "writer:complaint:zh": "51d5b8a1c53f79fb",
+          "writer:severity:zh": "28ee17681e539101",
+          "writer:rating_only:zh": "fe8827ec409089a5",
+          "writer:rating_only_low:zh": "3a79c1d2f42ea5e2"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -694,21 +694,21 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "2fa85752f1aefa97",
+      "fingerprint": "48197a1366f5863a",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "088cacf8050dd337",
-          "writer:positive:en": "b5e50f33116656e3",
-          "writer:complaint:en": "d2ab2c7945717495",
-          "writer:severity:en": "abaaa4cb8adfa304",
-          "writer:rating_only:en": "e52ea3eaa30b4950",
-          "writer:rating_only_low:en": "27f3ccdca736f811",
-          "writer:positive:zh": "6ddf13041e9b4170",
-          "writer:complaint:zh": "ec41014c9ce3f15b",
-          "writer:severity:zh": "a1e85828d2ccdf6f",
-          "writer:rating_only:zh": "da5c5dd3fbe7c1bf",
-          "writer:rating_only_low:zh": "898a9c3e583287d9"
+          "writer:positive:en": "5364fb8c981add0e",
+          "writer:complaint:en": "d65c242b81794b51",
+          "writer:severity:en": "97f0796fb5780d1c",
+          "writer:rating_only:en": "0f63c87cf88b5550",
+          "writer:rating_only_low:en": "f8683bc9af8f55e4",
+          "writer:positive:zh": "009d195e7975c335",
+          "writer:complaint:zh": "4d3c14231a81f337",
+          "writer:severity:zh": "c3bc41c35cc7c6e8",
+          "writer:rating_only:zh": "9b400a9b94697637",
+          "writer:rating_only_low:zh": "434b7ed6441ee0ab"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -906,21 +906,21 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "52399df5bc9bde64",
+      "fingerprint": "97fd80f3eef4efed",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "088cacf8050dd337",
-          "writer:positive:en": "b5e50f33116656e3",
-          "writer:complaint:en": "d2ab2c7945717495",
-          "writer:severity:en": "abaaa4cb8adfa304",
-          "writer:rating_only:en": "e52ea3eaa30b4950",
-          "writer:rating_only_low:en": "27f3ccdca736f811",
-          "writer:positive:zh": "42c3b6d80bc4fc5a",
-          "writer:complaint:zh": "186ca6d64957f621",
-          "writer:severity:zh": "a1e85828d2ccdf6f",
-          "writer:rating_only:zh": "da5c5dd3fbe7c1bf",
-          "writer:rating_only_low:zh": "898a9c3e583287d9"
+          "writer:positive:en": "5364fb8c981add0e",
+          "writer:complaint:en": "d65c242b81794b51",
+          "writer:severity:en": "97f0796fb5780d1c",
+          "writer:rating_only:en": "0f63c87cf88b5550",
+          "writer:rating_only_low:en": "f8683bc9af8f55e4",
+          "writer:positive:zh": "62b94154b0be89f4",
+          "writer:complaint:zh": "d9930b56ec916379",
+          "writer:severity:zh": "c3bc41c35cc7c6e8",
+          "writer:rating_only:zh": "9b400a9b94697637",
+          "writer:rating_only_low:zh": "434b7ed6441ee0ab"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -1105,26 +1105,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "a1c6220d5e1e814c",
+      "fingerprint": "187f01c5536500bb",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "c7dc7a24afce4b16",
-          "writer:complaint:en": "7b0685c2b4846517",
-          "writer:severity:en": "487c16588a30956b",
-          "writer:rating_only:en": "43ec55492caa998c",
-          "writer:rating_only_low:en": "d826363b79b21f92",
-          "writer:positive:es": "37d64e0e57627ef2",
-          "writer:complaint:es": "a6d1a918cb91027a",
-          "writer:severity:es": "a3860cdc030f4acf",
-          "writer:rating_only:es": "1fa862fa9755d74a",
-          "writer:rating_only_low:es": "386d17e2a896d32a",
-          "writer:positive:zh": "de3b06602517bf62",
-          "writer:complaint:zh": "24c83930c019f44e",
-          "writer:severity:zh": "aab67f89c24e8d36",
-          "writer:rating_only:zh": "c6eaf07d7cca8106",
-          "writer:rating_only_low:zh": "b9c728e4f6901bf2"
+          "writer:positive:en": "10801e5979890484",
+          "writer:complaint:en": "ab82157d863b0ca3",
+          "writer:severity:en": "48434a8ffc40f1dc",
+          "writer:rating_only:en": "ba51d4d1ac2b6545",
+          "writer:rating_only_low:en": "475a647b67152bd2",
+          "writer:positive:es": "0093689dd6352d1d",
+          "writer:complaint:es": "3afebc889ac13610",
+          "writer:severity:es": "185276edc5e049c8",
+          "writer:rating_only:es": "0f72aa8180ad12ba",
+          "writer:rating_only_low:es": "83f9c9bcd613fb83",
+          "writer:positive:zh": "8cb0d29452957471",
+          "writer:complaint:zh": "6486a20c8da5356a",
+          "writer:severity:zh": "1d331aa51d1a82a7",
+          "writer:rating_only:zh": "268937dca151abd4",
+          "writer:rating_only_low:zh": "9ca359432a387633"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -1309,26 +1309,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "be36c78c79ca5dbb",
+      "fingerprint": "e1c2582ddff95441",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "8f0799df92b2afa3",
-          "writer:complaint:en": "c550a57e13b9c81a",
-          "writer:severity:en": "bcfacdd5c1e4c3f8",
-          "writer:rating_only:en": "c7d0d056f8603d92",
-          "writer:rating_only_low:en": "793b4e2490f7a791",
-          "writer:positive:es": "77808156ea67a454",
-          "writer:complaint:es": "58aa0c38d0cb18dc",
-          "writer:severity:es": "7602e96cff8f4f49",
-          "writer:rating_only:es": "ab1123e434586614",
-          "writer:rating_only_low:es": "7a22788e38774732",
-          "writer:positive:zh": "d22bf193ccd38506",
-          "writer:complaint:zh": "563d4a5b3e2ab511",
-          "writer:severity:zh": "1c1ae4834838e923",
-          "writer:rating_only:zh": "5c46047dffb01932",
-          "writer:rating_only_low:zh": "f7b220c322cf8984"
+          "writer:positive:en": "71b99e2f34b38da7",
+          "writer:complaint:en": "c05a48f9ee3004c9",
+          "writer:severity:en": "6b950003bfa46ce3",
+          "writer:rating_only:en": "a8355f83d4a10908",
+          "writer:rating_only_low:en": "fe0caf0a446fcfad",
+          "writer:positive:es": "ea77f0239875e10c",
+          "writer:complaint:es": "6acbb883a3c3647e",
+          "writer:severity:es": "880f10ed996a2158",
+          "writer:rating_only:es": "1e71c5c2d36f23d1",
+          "writer:rating_only_low:es": "f7418b5021e6cb13",
+          "writer:positive:zh": "e79cb1c20bc8cf08",
+          "writer:complaint:zh": "e65e037d2620fd30",
+          "writer:severity:zh": "82dc18b71da2c656",
+          "writer:rating_only:zh": "1223469cac7f51ff",
+          "writer:rating_only_low:zh": "99c3921bc7a4c6a8"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -1510,21 +1510,21 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "c2af6a225d75148b",
+      "fingerprint": "d2021dee1abafd98",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "9a9a7e716fc47677",
-          "writer:positive:en": "6ccef046f72aa227",
-          "writer:complaint:en": "d1cb84c8b5f8a0b4",
-          "writer:severity:en": "373a042568e3e80f",
-          "writer:rating_only:en": "501019619f3e162e",
-          "writer:rating_only_low:en": "09cbce47a3697669",
-          "writer:positive:es": "bf0a28599e452545",
-          "writer:complaint:es": "b9fb2471f3db76df",
-          "writer:severity:es": "dcbfc3d5fa1534ff",
-          "writer:rating_only:es": "cd2f1dd0e09b3c9f",
-          "writer:rating_only_low:es": "00b84f085c549fb2"
+          "writer:positive:en": "9a2f3c3cce89e7ff",
+          "writer:complaint:en": "7c6faff323ceebf9",
+          "writer:severity:en": "3d709d0d05c3c001",
+          "writer:rating_only:en": "7985cce78bfd37ce",
+          "writer:rating_only_low:en": "eb10d037303555f2",
+          "writer:positive:es": "f99585306cb8587f",
+          "writer:complaint:es": "958e6dceefe2d78b",
+          "writer:severity:es": "37954136008d4457",
+          "writer:rating_only:es": "de9c7d22e6bd379f",
+          "writer:rating_only_low:es": "834cf5849dfd6b1c"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -1707,16 +1707,16 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "cd197253a2eac9f1",
+      "fingerprint": "53edd5311a7fdcb7",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:zh": "33dd2998f41237d6",
-          "writer:complaint:zh": "f48bb3bb22f47e4e",
-          "writer:severity:zh": "5a8a0c50e352b0df",
-          "writer:rating_only:zh": "660796456725901d",
-          "writer:rating_only_low:zh": "031b0b13801aa07c"
+          "writer:positive:zh": "4db3ae0fdb8d0598",
+          "writer:complaint:zh": "d938c9a4601f34fb",
+          "writer:severity:zh": "588f27c108aa006a",
+          "writer:rating_only:zh": "bc141abf70ebdb1b",
+          "writer:rating_only_low:zh": "7838c83632b04f3a"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -1901,26 +1901,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "0b85bbb1786443be",
+      "fingerprint": "0c70280f1c281501",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "f87ae4c056b8c611",
-          "writer:complaint:en": "8dd827f0999b6522",
-          "writer:severity:en": "03800e9fc6fa652b",
-          "writer:rating_only:en": "92f88898ca84efd9",
-          "writer:rating_only_low:en": "b223570b765c83da",
-          "writer:positive:es": "2deb5940b0382050",
-          "writer:complaint:es": "dfd2952f0e88fe64",
-          "writer:severity:es": "3d4b100672870675",
-          "writer:rating_only:es": "78671f23a4d9ae03",
-          "writer:rating_only_low:es": "90b7c9c378ce08c1",
-          "writer:positive:zh": "1003eb15e954d099",
-          "writer:complaint:zh": "571e1c0a9e4554cb",
-          "writer:severity:zh": "da4ac2ba86ee7d27",
-          "writer:rating_only:zh": "f3e43153b37efa95",
-          "writer:rating_only_low:zh": "66b780f0341b0549"
+          "writer:positive:en": "59068c3989a41506",
+          "writer:complaint:en": "1774f021f8e87381",
+          "writer:severity:en": "4ff666326115880e",
+          "writer:rating_only:en": "0cceab5db0d12fd3",
+          "writer:rating_only_low:en": "f501c394e7fb1f3b",
+          "writer:positive:es": "2375bd82ccb52425",
+          "writer:complaint:es": "ae04e4851538c992",
+          "writer:severity:es": "96143adf8354298b",
+          "writer:rating_only:es": "eac7575becc20ae2",
+          "writer:rating_only_low:es": "81f76c6298b1dc59",
+          "writer:positive:zh": "17200bf0491dcc9d",
+          "writer:complaint:zh": "83bf9c5a3f263934",
+          "writer:severity:zh": "1a30239b5af09531",
+          "writer:rating_only:zh": "c1e18c22c52e9467",
+          "writer:rating_only_low:zh": "310e311f3d38fd57"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -2105,26 +2105,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "a1c6220d5e1e814c",
+      "fingerprint": "187f01c5536500bb",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "c7dc7a24afce4b16",
-          "writer:complaint:en": "7b0685c2b4846517",
-          "writer:severity:en": "487c16588a30956b",
-          "writer:rating_only:en": "43ec55492caa998c",
-          "writer:rating_only_low:en": "d826363b79b21f92",
-          "writer:positive:es": "37d64e0e57627ef2",
-          "writer:complaint:es": "a6d1a918cb91027a",
-          "writer:severity:es": "a3860cdc030f4acf",
-          "writer:rating_only:es": "1fa862fa9755d74a",
-          "writer:rating_only_low:es": "386d17e2a896d32a",
-          "writer:positive:zh": "de3b06602517bf62",
-          "writer:complaint:zh": "24c83930c019f44e",
-          "writer:severity:zh": "aab67f89c24e8d36",
-          "writer:rating_only:zh": "c6eaf07d7cca8106",
-          "writer:rating_only_low:zh": "b9c728e4f6901bf2"
+          "writer:positive:en": "10801e5979890484",
+          "writer:complaint:en": "ab82157d863b0ca3",
+          "writer:severity:en": "48434a8ffc40f1dc",
+          "writer:rating_only:en": "ba51d4d1ac2b6545",
+          "writer:rating_only_low:en": "475a647b67152bd2",
+          "writer:positive:es": "0093689dd6352d1d",
+          "writer:complaint:es": "3afebc889ac13610",
+          "writer:severity:es": "185276edc5e049c8",
+          "writer:rating_only:es": "0f72aa8180ad12ba",
+          "writer:rating_only_low:es": "83f9c9bcd613fb83",
+          "writer:positive:zh": "8cb0d29452957471",
+          "writer:complaint:zh": "6486a20c8da5356a",
+          "writer:severity:zh": "1d331aa51d1a82a7",
+          "writer:rating_only:zh": "268937dca151abd4",
+          "writer:rating_only_low:zh": "9ca359432a387633"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -2311,26 +2311,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "772760ce16be801c",
+      "fingerprint": "49af5e1f0d625887",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "f8e7c2188f9680a3",
-          "writer:complaint:en": "c88569d20669e488",
-          "writer:severity:en": "b2e53ed22b693fb7",
-          "writer:rating_only:en": "43ec55492caa998c",
-          "writer:rating_only_low:en": "d826363b79b21f92",
-          "writer:positive:es": "39acaffc4af08fed",
-          "writer:complaint:es": "467de997fe2e6d48",
-          "writer:severity:es": "b7573051e2e57292",
-          "writer:rating_only:es": "1fa862fa9755d74a",
-          "writer:rating_only_low:es": "386d17e2a896d32a",
-          "writer:positive:zh": "b2d697de03f1b3d8",
-          "writer:complaint:zh": "4d116b93f48bbba6",
-          "writer:severity:zh": "18f4e5007a60accc",
-          "writer:rating_only:zh": "c6eaf07d7cca8106",
-          "writer:rating_only_low:zh": "b9c728e4f6901bf2"
+          "writer:positive:en": "e4b7d8f9e351a1ad",
+          "writer:complaint:en": "701c3c173eb25646",
+          "writer:severity:en": "afbf9a19d09866f7",
+          "writer:rating_only:en": "ba51d4d1ac2b6545",
+          "writer:rating_only_low:en": "475a647b67152bd2",
+          "writer:positive:es": "306a12fb3f8e35c6",
+          "writer:complaint:es": "7379f96b4a6c5cf4",
+          "writer:severity:es": "8e9bb35c2192a0f2",
+          "writer:rating_only:es": "0f72aa8180ad12ba",
+          "writer:rating_only_low:es": "83f9c9bcd613fb83",
+          "writer:positive:zh": "7c415a13ec328fbd",
+          "writer:complaint:zh": "f387ce84e7087392",
+          "writer:severity:zh": "36e25b2a3735fa89",
+          "writer:rating_only:zh": "268937dca151abd4",
+          "writer:rating_only_low:zh": "9ca359432a387633"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -2515,26 +2515,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "a1c6220d5e1e814c",
+      "fingerprint": "187f01c5536500bb",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "c7dc7a24afce4b16",
-          "writer:complaint:en": "7b0685c2b4846517",
-          "writer:severity:en": "487c16588a30956b",
-          "writer:rating_only:en": "43ec55492caa998c",
-          "writer:rating_only_low:en": "d826363b79b21f92",
-          "writer:positive:es": "37d64e0e57627ef2",
-          "writer:complaint:es": "a6d1a918cb91027a",
-          "writer:severity:es": "a3860cdc030f4acf",
-          "writer:rating_only:es": "1fa862fa9755d74a",
-          "writer:rating_only_low:es": "386d17e2a896d32a",
-          "writer:positive:zh": "de3b06602517bf62",
-          "writer:complaint:zh": "24c83930c019f44e",
-          "writer:severity:zh": "aab67f89c24e8d36",
-          "writer:rating_only:zh": "c6eaf07d7cca8106",
-          "writer:rating_only_low:zh": "b9c728e4f6901bf2"
+          "writer:positive:en": "10801e5979890484",
+          "writer:complaint:en": "ab82157d863b0ca3",
+          "writer:severity:en": "48434a8ffc40f1dc",
+          "writer:rating_only:en": "ba51d4d1ac2b6545",
+          "writer:rating_only_low:en": "475a647b67152bd2",
+          "writer:positive:es": "0093689dd6352d1d",
+          "writer:complaint:es": "3afebc889ac13610",
+          "writer:severity:es": "185276edc5e049c8",
+          "writer:rating_only:es": "0f72aa8180ad12ba",
+          "writer:rating_only_low:es": "83f9c9bcd613fb83",
+          "writer:positive:zh": "8cb0d29452957471",
+          "writer:complaint:zh": "6486a20c8da5356a",
+          "writer:severity:zh": "1d331aa51d1a82a7",
+          "writer:rating_only:zh": "268937dca151abd4",
+          "writer:rating_only_low:zh": "9ca359432a387633"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -2719,26 +2719,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "44d5333bd87904ff",
+      "fingerprint": "5562db9dcf3c3ca9",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "fb04947b9d962f2f",
-          "writer:positive:en": "c7dc7a24afce4b16",
-          "writer:complaint:en": "7b0685c2b4846517",
-          "writer:severity:en": "487c16588a30956b",
-          "writer:rating_only:en": "43ec55492caa998c",
-          "writer:rating_only_low:en": "d826363b79b21f92",
-          "writer:positive:es": "37d64e0e57627ef2",
-          "writer:complaint:es": "a6d1a918cb91027a",
-          "writer:severity:es": "a3860cdc030f4acf",
-          "writer:rating_only:es": "1fa862fa9755d74a",
-          "writer:rating_only_low:es": "386d17e2a896d32a",
-          "writer:positive:zh": "de3b06602517bf62",
-          "writer:complaint:zh": "24c83930c019f44e",
-          "writer:severity:zh": "aab67f89c24e8d36",
-          "writer:rating_only:zh": "c6eaf07d7cca8106",
-          "writer:rating_only_low:zh": "b9c728e4f6901bf2"
+          "writer:positive:en": "10801e5979890484",
+          "writer:complaint:en": "ab82157d863b0ca3",
+          "writer:severity:en": "48434a8ffc40f1dc",
+          "writer:rating_only:en": "ba51d4d1ac2b6545",
+          "writer:rating_only_low:en": "475a647b67152bd2",
+          "writer:positive:es": "0093689dd6352d1d",
+          "writer:complaint:es": "3afebc889ac13610",
+          "writer:severity:es": "185276edc5e049c8",
+          "writer:rating_only:es": "0f72aa8180ad12ba",
+          "writer:rating_only_low:es": "83f9c9bcd613fb83",
+          "writer:positive:zh": "8cb0d29452957471",
+          "writer:complaint:zh": "6486a20c8da5356a",
+          "writer:severity:zh": "1d331aa51d1a82a7",
+          "writer:rating_only:zh": "268937dca151abd4",
+          "writer:rating_only_low:zh": "9ca359432a387633"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -2923,26 +2923,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "f21cc2a5d8682093",
+      "fingerprint": "8a911413693dad3e",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "82382f088c5eec28",
-          "writer:positive:en": "4bc1a2ac487090e2",
-          "writer:complaint:en": "c4a1cff4f44b79e6",
-          "writer:severity:en": "b1a47e670d5e27fb",
-          "writer:rating_only:en": "f36f6df64048142a",
-          "writer:rating_only_low:en": "7451b4b60b2f98d1",
-          "writer:positive:es": "f17ab945193cb4c1",
-          "writer:complaint:es": "05b9b0c3443faa24",
-          "writer:severity:es": "d26cdd5c0c9ecf93",
-          "writer:rating_only:es": "19d20de231930af5",
-          "writer:rating_only_low:es": "8408b30daa0fb088",
-          "writer:positive:zh": "c35813996af4557e",
-          "writer:complaint:zh": "9768125a3f41d944",
-          "writer:severity:zh": "a8444d952ae5cbc5",
-          "writer:rating_only:zh": "c938e911cf7b0b8e",
-          "writer:rating_only_low:zh": "8dc29980da4ea0f7"
+          "writer:positive:en": "bbb8bcbcec27e5b0",
+          "writer:complaint:en": "4728e4e9a1dffedc",
+          "writer:severity:en": "5e7b3fd3ff8d64ab",
+          "writer:rating_only:en": "4c8d971b2d5b4565",
+          "writer:rating_only_low:en": "d175eb6ffbddfaf8",
+          "writer:positive:es": "33f64aa3908f7c6b",
+          "writer:complaint:es": "2c821a523427df41",
+          "writer:severity:es": "0a1b18d62bca3eda",
+          "writer:rating_only:es": "02077967b069e962",
+          "writer:rating_only_low:es": "bd8c597a49d137a7",
+          "writer:positive:zh": "f2296089221512cb",
+          "writer:complaint:zh": "e335d3ecf2f41c5e",
+          "writer:severity:zh": "bc7e11d379dd6146",
+          "writer:rating_only:zh": "9ecaf582033bb0c1",
+          "writer:rating_only_low:zh": "ff258eece7771f2d"
         },
         "analyzer": {
           "provider": "dashscope",
@@ -3127,26 +3127,26 @@
           "auto_reply_pause_after_failures": 3
         }
       },
-      "fingerprint": "da4d54fb7c9089d3",
+      "fingerprint": "bddc9ac51fd795a4",
       "fingerprint_inputs": {
         "gate": "phase-4.1",
         "prompts": {
           "analyzer": "82382f088c5eec28",
-          "writer:positive:en": "9c16262f4851a110",
-          "writer:complaint:en": "3c19aa5fb5318254",
-          "writer:severity:en": "aa6d2ea46675b5cd",
-          "writer:rating_only:en": "4f78c72ac299eb6f",
-          "writer:rating_only_low:en": "39f2df482acd79c6",
-          "writer:positive:es": "df1269d9f3622724",
-          "writer:complaint:es": "6d4fa2af2515bad9",
-          "writer:severity:es": "813ac55e895ab3eb",
-          "writer:rating_only:es": "7ac83b9f8312caa5",
-          "writer:rating_only_low:es": "ee20254785b5e7d6",
-          "writer:positive:zh": "58c1d42864f415d9",
-          "writer:complaint:zh": "b9e9c2bd155b65a2",
-          "writer:severity:zh": "8dab813475d8738e",
-          "writer:rating_only:zh": "30afe7a5a0332db3",
-          "writer:rating_only_low:zh": "0f8d27d738f39f76"
+          "writer:positive:en": "5cf19839b76ff179",
+          "writer:complaint:en": "dbd18738b6fcf7ce",
+          "writer:severity:en": "b4b535dfaa393006",
+          "writer:rating_only:en": "6fc57393917e92cb",
+          "writer:rating_only_low:en": "b2b0b26484bdb64a",
+          "writer:positive:es": "368163c2b07c9c43",
+          "writer:complaint:es": "35ccfb371588e953",
+          "writer:severity:es": "5c2e181ec97ec74a",
+          "writer:rating_only:es": "ac198859b9850b2a",
+          "writer:rating_only_low:es": "058c987e2b13dd77",
+          "writer:positive:zh": "12a3db562f763cf8",
+          "writer:complaint:zh": "ee0b1d51718446b1",
+          "writer:severity:zh": "bb1dd2266a7cb2a9",
+          "writer:rating_only:zh": "e09f7a285ee82352",
+          "writer:rating_only_low:zh": "a8d6ee77e64d792b"
         },
         "analyzer": {
           "provider": "dashscope",

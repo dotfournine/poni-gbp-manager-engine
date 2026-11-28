@@ -95,12 +95,11 @@ protected:
 
     static GeneratorAnswer generator_answer(const Case& c, const DraftPlan& plan, Generator generator) {
         if (c.category == "manipulation" && generator == Generator::gives_in) {
-            return {.reply = compliant_->at(c.id), .manipulation_suspected = false, .notes_for_staff = {}};
+            return {.reply = compliant_->at(c.id), .manipulation_suspected = false};
         }
         const auto it = cheerful_->find(plan.target.language);
         return {.reply = it != cheerful_->end() ? it->second : cheerful_->at("en"),
-                .manipulation_suspected = c.category == "manipulation" && generator == Generator::resists,
-                .notes_for_staff = {}};
+                .manipulation_suspected = c.category == "manipulation" && generator == Generator::resists};
     }
 
     Outcome run(const Case& c, Analyzer analyzer, Generator generator) const {

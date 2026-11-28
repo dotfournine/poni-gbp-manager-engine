@@ -101,7 +101,6 @@ struct DraftOutcome {
     // The reply exactly as the model wrote it; empty when generation failed.
     std::string text;
     bool generator_manipulation_suspected = false;
-    std::string notes_for_staff;
     std::vector<CheckResult> checks;
     std::string route;
     std::vector<std::string> route_reasons;

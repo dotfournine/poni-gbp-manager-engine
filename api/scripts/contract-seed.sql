@@ -95,12 +95,12 @@ SELECT r.id, r.updated_time, 'ok', v.language, v.script, v.sentiment, v.complain
 
 INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, status, status_reason, route, route_reasons, mode,
                           text, language, script, generation_ok,
-                          generator_manipulation_suspected, notes_for_staff, checks, model, prompt_version, inputs,
+                          generator_manipulation_suspected, checks, model, prompt_version, inputs,
                           generated_text, created_at, updated_at)
 SELECT r.id, a.id, r.updated_time, 'cancelled', 'the review was removed', 'escalate', '["severity: injury"]'::jsonb,
        'severity', 'Thank you for letting us know. Please reach out to us directly.', 'en', NULL, true, false,
-       'Seeded example.', '[{"name": "not_empty", "passed": true, "detail": ""},
-                            {"name": "length", "passed": false, "detail": "63 characters, expected 120 to 650"}]'::jsonb,
+       '[{"name": "not_empty", "passed": true, "detail": ""},
+        {"name": "length", "passed": false, "detail": "63 characters, expected 120 to 650"}]'::jsonb,
        'seeded-model', 'seeded', '{"mode": "severity", "target_language": "en"}'::jsonb,
        'Thank you for letting us know. Please reach out to us directly.', now(), now()
   FROM reviews r JOIN review_analyses a ON a.review_id = r.id
