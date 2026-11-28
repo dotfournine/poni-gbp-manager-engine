@@ -5255,7 +5255,6 @@ components:
         - language
         - script
         - generator_manipulation_suspected
-        - notes_for_staff
         - checks
         - model
         - prompt_version
@@ -5354,9 +5353,6 @@ components:
           description: The Chinese script the generator was asked to write. Nothing checks that it did (D-056).
         generator_manipulation_suspected:
           type: boolean
-        notes_for_staff:
-          type: string
-          description: A note from the model for the person reviewing the draft.
         checks:
           type: array
           items:
