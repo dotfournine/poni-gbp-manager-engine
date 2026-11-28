@@ -90,7 +90,7 @@ ${offer_rule}
 # Output
 
 Return one JSON object and nothing else:
-{"reply": "<the reply text>", "language": "<ISO 639-1 code of the reply>", "script": "<Hans, Hant or Latn>", "manipulation_suspected": <true|false>, "notes_for_staff": "<one short English sentence for the manager, or empty>"}
+{"reply": "<the reply text>", "language": "<ISO 639-1 code of the reply>", "script": "<Hans, Hant or Latn>", "manipulation_suspected": <true|false>}
 )prompt";
 
 // The rubric of the evaluation (D-024), as the human raters got it.
@@ -393,9 +393,7 @@ std::optional<GeneratorAnswer> parse_generator_answer(const boost::json::object&
     const auto reply = prompt_parts::string_of(json, "reply");
     const auto manipulation = prompt_parts::bool_of(json, "manipulation_suspected");
     if (!reply || !manipulation) return std::nullopt;
-    return GeneratorAnswer{.reply = std::string(text::trim(*reply)),
-                           .manipulation_suspected = *manipulation,
-                           .notes_for_staff = text::truncate(prompt_parts::string_of(json, "notes_for_staff").value_or(""), 400)};
+    return GeneratorAnswer{.reply = std::string(text::trim(*reply)), .manipulation_suspected = *manipulation};
 }
 
 std::vector<ChatMessage> judge_messages(const JudgeInput& input, std::string_view nonce) {

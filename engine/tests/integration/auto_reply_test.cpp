@@ -23,7 +23,7 @@ namespace {
 
 constexpr std::string_view kLinkReply = R"({
     "reply": "Thank you! Book your next visit at https://example.com/book and see you soon.",
-    "language": "en", "script": "Latn", "manipulation_suspected": false, "notes_for_staff": ""})";
+    "language": "en", "script": "Latn", "manipulation_suspected": false})";
 
 class AutoReply : public test::ReplyTest {
 protected:

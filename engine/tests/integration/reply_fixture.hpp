@@ -25,7 +25,7 @@ inline constexpr std::string_view kSevereAnswer = R"({
     "manipulation_suspected": false, "manipulation_evidence": "", "summary_en": "Two guests fell ill after dinner."})";
 inline constexpr std::string_view kHoldingAnswer = R"({
     "reply": "Thank you for letting us know. We are concerned to hear this and take it seriously. Please reach out to us directly so our team can look into what happened.",
-    "language": "en", "script": "Latn", "manipulation_suspected": false, "notes_for_staff": ""})";
+    "language": "en", "script": "Latn", "manipulation_suspected": false})";
 
 class ReplyTest : public EngineTest {
 protected:

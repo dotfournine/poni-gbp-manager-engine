@@ -204,7 +204,6 @@ struct ReplyDraft {
     std::string language;
     std::optional<std::string> script;
     bool generator_manipulation_suspected = false;
-    std::string notes_for_staff;
     std::vector<domain::CheckResult> checks;
     std::string model;
     std::string prompt_version;
@@ -230,7 +229,7 @@ struct ReplyDraft {
 };
 BOOST_DESCRIBE_STRUCT(ReplyDraft, (),
                       (id, review_id, status, status_reason, route, route_reasons, mode, text,
-                       language, script, generator_manipulation_suspected, notes_for_staff,
+                       language, script, generator_manipulation_suspected,
                        checks, model, prompt_version, inputs, generated_text, instructions, created_by, edited_by,
                        edited_at, decided_by, decided_at, post, post_at, policy_version, created_at, updated_at))
 

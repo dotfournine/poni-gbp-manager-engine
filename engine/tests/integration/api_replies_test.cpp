@@ -272,7 +272,7 @@ TEST_F(RepliesApi, RegeneratingWritesANewDraftWithTheStaffInstructions) {
 
     llm_.requests.clear();
     llm_.generator = FakeLlm::always(R"({"reply": "Thank you! Eva says hello, and your next head spa is waiting whenever you are.",
-        "language": "en", "script": "Latn", "manipulation_suspected": false, "notes_for_staff": ""})");
+        "language": "en", "script": "Latn", "manipulation_suspected": false})");
     const auto regenerated = post(path + "/regenerate", body_of("instructions", "Mention Eva by name and keep it to two sentences."));
     ASSERT_EQ(regenerated.status, 201u) << regenerated.body;
     const auto fresh = json(regenerated);
