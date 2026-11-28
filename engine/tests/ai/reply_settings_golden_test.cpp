@@ -5,7 +5,8 @@
 // the domain types: they were converted once to the content and reply
 // bundles of D-107, each case naming the location's title, which is how the
 // business is named now, and its fingerprints were recaptured once for the
-// wording of D-107 points 9 to 11. Its fingerprints are recaptured only by a change
+// wording of D-107 points 9 to 11 and once more for D-113, the writer's output
+// without a note to staff. Its fingerprints are recaptured only by a change
 // that alters a reply prompt on purpose, named in the decision record. It
 // holds everything it needs (the industries, the models), so a later version
 // of the knowledge base does not touch it.
@@ -18,7 +19,8 @@
 // fixtures/reply_language_signoff_golden.json holds one made-up spa for each
 // branch of the writer's language text and of its sign-off line (D-107
 // points 9 and 11), with the sentence the branch renders, captured with that
-// wording; its fingerprints are recaptured under the same rule.
+// wording; its fingerprints were recaptured once for D-113, and are recaptured
+// under the same rule.
 
 #include "ai_fixture.hpp"
 #include "domain/go_live.hpp"
@@ -99,8 +101,8 @@ TEST(ReplySettingsGolden, TheCapturedSettingsGiveTheCapturedFingerprints) {
         const auto& client = row_with_id(golden, "clients", location.at("client_id"));
         const auto now = fingerprint_of(golden, industry_of(golden.at("industries").at(client.at("industry_key").as_string())),
                                         captured.at("title").as_string(), *settings);
-        EXPECT_EQ(now.inputs, captured.at("fingerprint_inputs").as_object()) << name;
-        EXPECT_EQ(now.hash, captured.at("fingerprint").as_string()) << name;
+        EXPECT_EQ(now.inputs, captured.at("fingerprint_inputs").as_object()) << name << ": " << boost::json::serialize(now.inputs);
+        EXPECT_EQ(now.hash, captured.at("fingerprint").as_string()) << name << ": " << now.hash;
     }
 }
 
