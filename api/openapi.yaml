@@ -2651,6 +2651,17 @@ paths:
         fields as before, against a post the person has seen, and can be
         approved. A field the edit does not change stays as Google has it.
 
+        An edit that changes the media (names other uploads than the
+        post's) also stops, with `local_post_changed` and a message that
+        names `media`, when the photos and videos Google shows for the post
+        (which items, and in what order) changed since the edit was last
+        saved, even though the post's uploads did not; found later by the
+        job, the edit returns to `draft` with that reason in
+        `status_reason`. To go on, reload the post, show its `media` (what
+        Google shows now) beside the edit's uploads, and save the edit
+        again with the post's content as it is now as `based_on`. An edit
+        saved before this release is not compared.
+
         The job also sends nothing if the post changed at Google after the
         approval so that it would no longer say what was approved: the edit
         is a `draft` again with that reason, and is approved again from what
@@ -4158,7 +4169,9 @@ components:
         the post's content now; approving it, the content sent is not what
         the engine serves as the edit's content now, or a field the edit
         changes was changed at Google since the edit was written (the
-        message names it).
+        message names it; for `media`, also when the photos and videos
+        Google shows, or their order, changed, although the edit's uploads
+        did not).
       content:
         application/json:
           schema:
