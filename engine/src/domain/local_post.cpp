@@ -163,7 +163,7 @@ std::expected<LocalPostContent, std::string> normalize_local_post(LocalPostConte
     return content;
 }
 
-DraftCopy fit_for_draft(LocalPostContent content, core::TimePoint now, const std::vector<std::string>& media_at_google) {
+DraftCopy fit_for_draft(LocalPostContent content, core::TimePoint now) {
     DraftCopy out;
     const auto leave_out = [&](std::string what) { out.left_out.push_back(std::move(what)); };
 
@@ -199,22 +199,43 @@ DraftCopy fit_for_draft(LocalPostContent content, core::TimePoint now, const std
         leave_out("the time to publish at, which has passed");
         content.scheduled_time.reset();
     }
-    // Uploads are the engine's own and are kept. Without them, what Google shows is its own copies of
-    // files (of a video, a still), which are not uploads.
-    if (content.media_ids.empty() && !media_at_google.empty()) {
-        const auto videos = std::ranges::count(media_at_google, std::string_view("video"));
-        const auto photos = std::ssize(media_at_google) - videos;
-        if (media_at_google.size() == 1) {
-            leave_out(std::format("Google's copy of the {0}: upload the {0} again", videos == 1 ? "video" : "photo"));
-        } else {
-            const auto what = videos == 0   ? std::format("{} photos", photos)
-                              : photos == 0 ? std::format("{} videos", videos)
-                                            : std::format("{} photos and videos", media_at_google.size());
-            leave_out(std::format("Google's copies of the {}: upload them again", what));
-        }
-    }
     out.content = std::move(content);
     return out;
+}
+
+std::optional<MediaLeftOut> photo_left_out(std::string_view bytes, const std::optional<ImageInfo>& info) {
+    // In photo_problem's order, so that a copy and an upload name the same limit first.
+    if (!info) return MediaLeftOut::not_an_image;
+    if (bytes.size() < kPhotoMinBytes) return MediaLeftOut::too_small;
+    if (bytes.size() > kPhotoMaxBytes) return MediaLeftOut::too_large;
+    if (std::min(info->width, info->height) < kPhotoMinSide) return MediaLeftOut::too_narrow;
+    return std::nullopt;
+}
+
+std::string media_left_out(MediaLeftOut why, std::size_t position, const std::optional<ImageInfo>& info) {
+    // Lower-case clauses without a final period: the copy's reason joins them into one sentence.
+    switch (why) {
+        case MediaLeftOut::video:
+            return std::format("file {} (Google's still of a video): videos are not copied, so upload the video again", position);
+        case MediaLeftOut::no_bucket:
+            return std::format("file {} (a photo): the engine has no public bucket to keep a copy in, so upload the photo again", position);
+        case MediaLeftOut::address:
+            return std::format("file {} (a photo): Google's address of it is not one the engine downloads from, so upload the photo again",
+                               position);
+        case MediaLeftOut::gone:
+            return std::format("file {} (a photo): Google no longer serves it, so upload the photo again", position);
+        case MediaLeftOut::not_an_image:
+            return std::format("file {} (a photo): Google served neither a JPG nor a PNG, so upload the photo again", position);
+        case MediaLeftOut::too_small:
+            return std::format("file {} (a photo): it is smaller than 10 KB, so upload a larger copy", position);
+        case MediaLeftOut::too_large:
+            return std::format("file {} (a photo): it is larger than 5 MB at full size, which Google does not take, so upload a smaller copy",
+                               position);
+        case MediaLeftOut::too_narrow:
+            return std::format("file {} (a photo): it is {} by {} pixels, under 250 on the short side, so upload a larger copy", position,
+                               info ? info->width : 0, info ? info->height : 0);
+    }
+    return std::format("file {}", position);
 }
 
 CheckReport run_local_post_checks(const LocalPostContent& content, const LocalPostCheckContext& context) {

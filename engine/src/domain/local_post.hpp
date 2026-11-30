@@ -8,11 +8,13 @@
 #pragma once
 
 #include "core/clock.hpp"
+#include "domain/image_info.hpp"
 #include "domain/reply_checks.hpp"
 
 #include <array>
 #include <boost/describe/class.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -138,12 +140,19 @@ struct DraftCopy {
 // What a new draft takes from a post's content as the engine holds it now
 // (D-094): an alert becomes an update, parts that do not belong to the kind
 // go, a button outside the six goes, and a time to publish at that is not
-// after `now` goes. Uploads (`media_ids`) are kept. `media_at_google` is the
-// format ("photo" or "video") of each file the post shows at Google: without
-// uploads the copy has no media then, because Google's copy of a file is
-// not an upload. The result still goes through normalize_local_post, which
-// may refuse a part longer than a draft takes.
-DraftCopy fit_for_draft(LocalPostContent content, core::TimePoint now, const std::vector<std::string>& media_at_google);
+// after `now` goes. Uploads (`media_ids`) are kept. The files a post shows
+// at Google are the caller's (a copy brings Google's photos as new uploads,
+// D-114). The result still goes through normalize_local_post, which may
+// refuse a part longer than a draft takes.
+DraftCopy fit_for_draft(LocalPostContent content, core::TimePoint now);
+
+// Why a file a post shows at Google did not come along with its copy (D-114).
+enum class MediaLeftOut { video, no_bucket, address, gone, not_an_image, too_small, too_large, too_narrow };
+// Why a downloaded photo cannot be an upload, by the upload's own limits (image_info.hpp), or nothing.
+std::optional<MediaLeftOut> photo_left_out(std::string_view bytes, const std::optional<ImageInfo>& info);
+// One entry of a copy's "Left out" list. `position`: the file's place in what the post shows, from 1.
+// `info`: the photo's size, for `too_narrow` only.
+std::string media_left_out(MediaLeftOut why, std::size_t position, const std::optional<ImageInfo>& info = std::nullopt);
 
 struct LocalPostCheckContext {
     core::TimePoint now;

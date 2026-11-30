@@ -381,15 +381,6 @@ std::string joined(const std::vector<std::string>& parts) {
     return out;
 }
 
-// What a copy reads of the post it copies.
-struct CopySource {
-    std::int64_t location_id = 0;
-    boost::json::value content;
-    // The format of each file the post shows at Google, in order.
-    std::vector<std::string> media_at_google;
-};
-BOOST_DESCRIBE_STRUCT(CopySource, (), (location_id, content, media_at_google))
-
 }  // namespace
 
 
@@ -429,28 +420,55 @@ Result<model::LocalPost> create_local_post(pqxx::transaction_base& tx, audit::Wr
     return *get_local_post(tx, *id, media_base);
 }
 
-Result<model::LocalPost> copy_local_post(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, std::string_view media_base) {
+Result<CopySource> copy_source(pqxx::transaction_base& tx, std::int64_t id) {
+    auto source = db::row_as<CopySource>(
+        tx,
+        "SELECT p.location_id, p.content, l.enabled AND l.access_status = 'active' AS synced, "
+        "jsonb_array_length(coalesce(p.content->'media_ids', '[]'::jsonb)) > 0 AS has_uploads, p.google_media "
+        "FROM local_posts p JOIN locations l ON l.id = p.location_id WHERE p.id = $1",
+        pqxx::params{id});
+    if (!source) return not_found("local post");
+    if (!source->synced) return conflict("location_not_synced", std::string(kNotSynced));
+    return std::move(*source);
+}
+
+Result<model::LocalPost> copy_local_post(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const CopySource& source,
+                                         const std::vector<NewLocalPostMedia>& brought, const std::vector<std::string>& media_left_out,
+                                         std::string_view media_base) {
+    // Every refusal comes before the first write: an upload's audit entry commits the transaction whatever
+    // this returns (audit::transact). The location's row is held so that it is not switched off between
+    // this check and the draft's own, taken as the sync takes it, before its posts.
+    const auto synced = tx.exec("SELECT enabled AND access_status = 'active' FROM locations WHERE id = $1 FOR SHARE", pqxx::params{source.location_id});
+    if (synced.empty()) return not_found("location");
+    if (!synced.one_field().as<bool>()) return conflict("location_not_synced", std::string(kNotSynced));
     // The copy names its source by a foreign key: the lock makes a delete of the source wait for the
     // copy (and then clear the link) or, if the delete came first, makes the copy find nothing (a 404).
-    const auto source = db::row_as<CopySource>(tx,
-                                               "SELECT location_id, content, coalesce((SELECT jsonb_agg(g->>'format') FROM jsonb_array_elements(google_media) g), "
-                                               "'[]'::jsonb) AS media_at_google "
-                                               "FROM local_posts WHERE id = $1 FOR KEY SHARE",
-                                               pqxx::params{id});
-    if (!source) return not_found("local post");
-    auto fitted = domain::fit_for_draft(read_content(source->content), audit.now(), source->media_at_google);
-    const auto normalized = domain::normalize_local_post(std::move(fitted.content));
+    if (tx.exec("SELECT 1 FROM local_posts WHERE id = $1 FOR KEY SHARE", pqxx::params{id}).empty()) return not_found("local post");
+    if (brought.size() > domain::kLocalPostMediaMax) {
+        return conflict("local_post_not_copyable", std::format("The post cannot be copied as a draft: it shows {} photos; a post has at most {} photos and videos.",
+                                                               brought.size(), domain::kLocalPostMediaMax));
+    }
+    // The content is the snapshot Google's photos were downloaded from, not the row as it is now: the
+    // photos belong to it, and a sync in between changes the source, not the copy.
+    auto fitted = domain::fit_for_draft(read_content(source.content), audit.now());
+    auto normalized = domain::normalize_local_post(std::move(fitted.content));
     if (!normalized) return conflict("local_post_not_copyable", std::format("The post cannot be copied as a draft: {}", normalized.error()));
-    const OptString reason = fitted.left_out.empty()
-                                 ? OptString{}
-                                 : OptString(std::format("Copied from post {}. Left out: {}.", id, joined(fitted.left_out)));
-    const auto copy = insert_draft(tx, audit, source->location_id, *normalized, reason, id, media_base);
+    // A post without uploads: the photos brought from Google, recorded as the caller's uploads, are the copy's.
+    if (!brought.empty()) {
+        normalized->media_ids.clear();
+        for (const auto& media : brought) normalized->media_ids.push_back(create_local_post_media(tx, audit, media, media_base).id);
+    }
+    auto left_out = std::move(fitted.left_out);
+    left_out.insert(left_out.end(), media_left_out.begin(), media_left_out.end());
+    const OptString reason =
+        left_out.empty() ? OptString{} : OptString(std::format("Copied from post {}. Left out: {}.", id, joined(left_out)));
+    const auto copy = insert_draft(tx, audit, source.location_id, *normalized, reason, id, media_base);
     if (!copy) return std::unexpected(copy.error());
     audit.record("local_post.copy", "local_post", *copy,
-                 {.after = {{"location_id", source->location_id},
+                 {.after = {{"location_id", source.location_id},
                             {"copied_from", id},
                             {"content", boost::json::value_from(*normalized)},
-                            {"left_out", boost::json::value_from(fitted.left_out)}}});
+                            {"left_out", boost::json::value_from(left_out)}}});
     return *get_local_post(tx, *copy, media_base);
 }
 

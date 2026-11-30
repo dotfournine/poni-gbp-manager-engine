@@ -2550,7 +2550,10 @@ paths:
         `media_ids` names uploads, in the order the post shows them. The
         post's own list (`LocalPost.media_ids`) keeps its photos and videos
         as they are; any other list, a new order included, replaces all of
-        them at Google, and `[]` takes them away. A post made at Google has
+        them at Google, and `[]` takes them away. `media_ids` equal to the
+        post's own leave its media alone; any other list replaces everything
+        it shows at Google, `[]` included, which takes every photo and video
+        away from a post that has uploads. A post made at Google has
         no uploads: `[]` leaves what it shows at Google untouched, and a
         list of uploads replaces everything it shows there, Google's own
         copies of files included (D-101).
@@ -2712,11 +2715,27 @@ paths:
         What a draft cannot hold is left out, and the draft's
         `status_reason` names each thing: an alert becomes an update, a
         button outside the six a draft has is dropped, a time to publish at
-        that has passed is dropped. A post written here keeps its uploaded
-        photos and videos (`media_ids`). A post made at Google brings no
-        photo and no video: the engine fetches nothing from Google, and the
-        reason says to upload the files again. The checks run on the copy as on any
+        that has passed is dropped. The checks run on the copy as on any
         draft.
+
+        A post that has uploads (`media_ids`) shares them with its copy, as
+        it always has. A post without uploads whose photos Google shows
+        brings each photo, downloaded from Google and stored as a new upload
+        of the caller's, in the same order (D-114); nothing is resized or
+        converted. A video is left out: Google gives a still of it, not the
+        video. A photo Google no longer serves, a photo whose address is not
+        one the engine downloads from, and a photo that fails the upload's
+        checks (JPG or PNG, 10 KB to 5 MB, at least 250 pixels on the short
+        side) are left out too, and without a public bucket every photo is
+        left out. `status_reason` names each file left out, by its place
+        among what the post shows, and why.
+
+        The request can take noticeably longer than others, because it
+        downloads and stores up to ten photos one after another: up to about
+        two minutes, after which it answers 502
+        `local_post_media_unavailable` and creates nothing. A client sets its
+        request timeout above that and does not send the request again while
+        a copy is running, or it may make two copies.
 
         The copy's `copied_from_id` names the post it was copied from, and
         that post lists the copy in its `copies` (D-098).
@@ -2738,6 +2757,17 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/LocalPostConflict"
+        "502":
+          description: |
+            A photo of the post could not be downloaded from Google or stored
+            in the public bucket, for a reason that may pass (a timeout, a
+            dropped connection, Google busy, the bucket failing), or the
+            downloads ran too long (`local_post_media_unavailable`). No copy
+            was created and nothing else was recorded; try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/local-posts/{id}/approve:
     parameters:
