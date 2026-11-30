@@ -44,14 +44,14 @@ TEST(ProviderToken, IsAJwtWithTheKeyIdTheTeamAndTheTimeSignedWithTheKey) {
 
 TEST(ApnsAnswer, EachAnswerMeansWhatAppleSaysItMeans) {
     using Kind = notify::PushAnswer::Kind;
-    const auto kind = [](unsigned status, std::string body) { return notify::read_answer({status, std::move(body)}).kind; };
+    const auto kind = [](unsigned status, std::string body) { return notify::read_answer({.status = status, .body = std::move(body)}).kind; };
     EXPECT_EQ(kind(200, ""), Kind::accepted);
     EXPECT_EQ(kind(410, R"({"reason":"Unregistered","timestamp":1700000000000})"), Kind::device_gone);
     EXPECT_EQ(kind(400, R"({"reason":"BadDeviceToken"})"), Kind::device_gone);
     EXPECT_EQ(kind(400, R"({"reason":"DeviceTokenNotForTopic"})"), Kind::device_gone);
     EXPECT_EQ(kind(403, R"({"reason":"ExpiredProviderToken"})"), Kind::retry);
-    EXPECT_TRUE(notify::read_answer({403, R"({"reason":"ExpiredProviderToken"})"}).token_expired);
-    EXPECT_FALSE(notify::read_answer({503, R"({"reason":"ServiceUnavailable"})"}).token_expired);
+    EXPECT_TRUE(notify::read_answer({.status = 403, .body = R"({"reason":"ExpiredProviderToken"})"}).token_expired);
+    EXPECT_FALSE(notify::read_answer({.status = 503, .body = R"({"reason":"ServiceUnavailable"})"}).token_expired);
     EXPECT_EQ(kind(429, R"({"reason":"TooManyRequests"})"), Kind::retry);
     EXPECT_EQ(kind(500, R"({"reason":"InternalServerError"})"), Kind::retry);
     EXPECT_EQ(kind(503, R"({"reason":"ServiceUnavailable"})"), Kind::retry);
@@ -62,7 +62,7 @@ TEST(ApnsAnswer, EachAnswerMeansWhatAppleSaysItMeans) {
     EXPECT_EQ(kind(413, R"({"reason":"PayloadTooLarge"})"), Kind::refused);
     EXPECT_EQ(kind(400, "not json"), Kind::refused);
     // What goes into the log is Apple's word, nothing more.
-    EXPECT_EQ(notify::read_answer({400, R"({"reason":"Bad\r\nCollapse<b>Id"})"}).reason, "400 BadCollapsebId");
+    EXPECT_EQ(notify::read_answer({.status = 400, .body = R"({"reason":"Bad\r\nCollapse<b>Id"})"}).reason, "400 BadCollapsebId");
 }
 
 // ---- the sender -------------------------------------------------------------------------

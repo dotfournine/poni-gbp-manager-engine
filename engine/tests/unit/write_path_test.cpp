@@ -5,7 +5,8 @@
 // anywhere else; the copy and the delete of a report's page in the public
 // bucket (D-104), which go to that bucket and nowhere else; the one read
 // of Google's Admin SDK, the list of users (D-106); the one read of Google
-// Places, a place's time zone (D-109); and the email the Gmail channel builds.
+// Places, a place's time zone (D-109); the one read of Google's media hosts,
+// a post's photo (D-114); and the email the Gmail channel builds.
 
 #include "connectors/gbp/writer.hpp"
 #include "connectors/notify/gmail.hpp"
@@ -1497,5 +1498,158 @@ TEST(OutboundPlaces, TheScriptedClientRefusesThemToo) {
     ASSERT_EQ(http.refused.size(), 3u);
     http.reply(200, R"({"timeZone": {"id": "America/New_York"}})");
     EXPECT_EQ(test::run(io, http.send(place_request(http::ClientMethod::get, kPlaceUrl))).status, 200u);
+    EXPECT_EQ(http.requests.size(), 1u);
+}
+
+// ---- the outbound client: Google's media hosts take one GET, a post's photo (D-114) --------
+
+namespace {
+
+constexpr std::string_view kPhotoUrl = "https://lh3.googleusercontent.com/p/AbC-1_x=s0";
+constexpr std::string_view kMediaRule = "at Google's media hosts the engine takes one GET";
+
+std::vector<std::string> other_media_addresses() {
+    return {
+        "http://lh3.googleusercontent.com/p/a=s0",
+        "https://lh3.googleusercontent.com:443/p/a=s0",
+        "https://lh.googleusercontent.com/p/a=s0",
+        "https://lh1234.googleusercontent.com/p/a=s0",
+        "https://lhx.googleusercontent.com/p/a=s0",
+        "https://googleusercontent.com/p/a=s0",
+        "https://evil.googleusercontent.com/p/a=s0",
+        "https://lh3.googleusercontent.com/p/a",
+        "https://lh3.googleusercontent.com/p/a=s0-c",
+        "https://lh3.googleusercontent.com/p/a=s1024",
+        "https://lh3.googleusercontent.com/a/a=s0",
+        "https://lh3.googleusercontent.com/p/a/b=s0",
+        "https://lh3.googleusercontent.com/p/=s0",
+        "https://lh3.googleusercontent.com/p/a%3Ds0",
+        "https://lh3.googleusercontent.com/p/a=s0?x",
+        "https://lh3.googleusercontent.com/p/a=s0?",
+        "https://lh3.googleusercontent.com/p/a=s0#f",
+        "https://lh3.googleusercontent.com/p/" + std::string(129, 'a') + "=s0",
+        "https://lh3.googleusercontent.com/p/../a=s0",
+        "https://user@lh3.googleusercontent.com/p/a=s0",
+        // The host however it is written is a media host; the photo only as Google writes it.
+        "https://LH3.GOOGLEUSERCONTENT.COM/p/a=s0",
+        "https://Lh3.GoogleUserContent.com/x",
+        "https://lh3.googleusercontent.com./p/a=s0",
+        "https://evil.googleusercontent.com./x",
+    };
+}
+
+}  // namespace
+
+TEST(OutboundMedia, TheOneRequestIsAGetOfAPhoto) {
+    for (const auto* address : {"https://lh3.googleusercontent.com/p/AbC-1_x=s0", "https://lh123.googleusercontent.com/p/a=s0"}) {
+        const boost::urls::url url(address);
+        EXPECT_TRUE(http::is_media_download_url(url)) << address;
+        EXPECT_FALSE(http::why_refused(http::ClientMethod::get, url)) << address;
+        EXPECT_FALSE(http::why_refused(request_to(http::ClientMethod::get, address))) << address;
+    }
+    EXPECT_TRUE(http::is_media_download_url(boost::urls::url("https://lh3.googleusercontent.com/p/" + std::string(128, 'a') + "=s0")))
+        << "an id of 128 characters is the longest";
+}
+
+TEST(OutboundMedia, EveryOtherMethodIsRefused) {
+    for (const auto method : {http::ClientMethod::put, http::ClientMethod::post, http::ClientMethod::patch, http::ClientMethod::del}) {
+        const auto refusal = http::why_refused(method, boost::urls::url(kPhotoUrl));
+        ASSERT_TRUE(refusal);
+        EXPECT_THAT(std::string(*refusal), HasSubstr(kMediaRule));
+        EXPECT_TRUE(http::why_refused(request_to(method, kPhotoUrl)));
+    }
+}
+
+TEST(OutboundMedia, EveryOtherAddressIsRefused) {
+    for (const auto& address : other_media_addresses()) {
+        const boost::urls::url url(address);
+        EXPECT_FALSE(http::is_media_download_url(url)) << address;
+        const auto refusal = http::why_refused(http::ClientMethod::get, url);
+        ASSERT_TRUE(refusal) << address;
+        EXPECT_THAT(std::string(*refusal), HasSubstr(kMediaRule)) << address;
+    }
+}
+
+TEST(OutboundMedia, OnlyTheSuffixMakesAMediaHost) {
+    // The pure rule only: a host that merely begins like a media host is any host, whose GETs are not limited here.
+    // Never sent through a client.
+    EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url("https://lh3.googleusercontent.com.evil.example/p/a=s0")));
+    EXPECT_FALSE(http::is_media_download_url(boost::urls::url("https://lh3.googleusercontent.com.evil.example/p/a=s0")));
+    EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url("https://notgoogleusercontent.com/p/a=s0")));
+    const auto refusal = http::why_refused(http::ClientMethod::get, boost::urls::url("https://evil.googleusercontent.com/x"));
+    ASSERT_TRUE(refusal);
+    EXPECT_THAT(std::string(*refusal), HasSubstr(kMediaRule));
+}
+
+TEST(OutboundMedia, TheClientRefusesThemBeforeOpeningAConnection) {
+    RefusingClient refusing;
+    std::vector<http::ClientRequest> requests;
+    for (const auto method : {http::ClientMethod::put, http::ClientMethod::post, http::ClientMethod::patch, http::ClientMethod::del}) {
+        requests.push_back(request_to(method, kPhotoUrl));
+    }
+    for (const auto& address : other_media_addresses()) requests.push_back(request_to(http::ClientMethod::get, address));
+    for (auto& request : requests) {
+        const std::string address(request.url.buffer());
+        // invalid_argument, not a network error: nothing was resolved or connected.
+        try {
+            refusing.send(std::move(request));
+            ADD_FAILURE() << "sent: " << address;
+        } catch (const std::invalid_argument& e) {
+            EXPECT_THAT(std::string(e.what()), HasSubstr(kMediaRule)) << address;
+        }
+    }
+}
+
+TEST(OutboundMedia, AgainstTheMockEvenThePhotoIsRefused) {
+    // The mock stands in for no media host, so the one allowed request never leaves the engine there (D-087).
+    // There is no "lets it through" test: a client without the mock would open a connection to the internet.
+    RefusingClient refusing;
+    auto request = request_to(http::ClientMethod::get, kPhotoUrl);
+    request.response_to_file = true;
+    try {
+        refusing.send(std::move(request));
+        ADD_FAILURE() << "sent: " << kPhotoUrl;
+    } catch (const std::invalid_argument& e) {
+        EXPECT_THAT(std::string(e.what()), HasSubstr("no other Google service"));
+    }
+    EXPECT_TRUE(http::is_google_address(boost::urls::url(kPhotoUrl)));
+}
+
+TEST(OutboundMedia, AResponseIntoAFileOnlyForAGet) {
+    // Each method to an address it may otherwise go to, so that the file is what is refused.
+    const std::pair<http::ClientMethod, std::string_view> others[] = {
+        {http::ClientMethod::post, "https://example.com/upload"},
+        {http::ClientMethod::put, kReplyUrl},
+        {http::ClientMethod::patch, "https://mybusiness.googleapis.com/v4/accounts/1/locations/2/localPosts/3?updateMask=summary"},
+        {http::ClientMethod::del, "https://mybusiness.googleapis.com/v4/accounts/1/locations/2/localPosts/3"},
+    };
+    for (const auto& [method, address] : others) {
+        auto request = request_to(method, address);
+        EXPECT_FALSE(http::why_refused(request)) << address;
+        request.response_to_file = true;
+        const auto refusal = http::why_refused(request);
+        ASSERT_TRUE(refusal) << address;
+        EXPECT_THAT(std::string(*refusal), HasSubstr("a response into a file only for a GET")) << address;
+    }
+    auto get = request_to(http::ClientMethod::get, "https://example.com/photo.jpg");
+    get.response_to_file = true;
+    EXPECT_FALSE(http::why_refused(get));
+    RefusingClient refusing;
+    // Nothing listens there: sent, it would be a network error, not a refusal.
+    auto post = request_to(http::ClientMethod::post, "http://127.0.0.1:1/upload");
+    post.response_to_file = true;
+    EXPECT_THROW(refusing.send(std::move(post)), std::invalid_argument);
+}
+
+TEST(OutboundMedia, TheScriptedClientRefusesThemToo) {
+    boost::asio::io_context io;
+    test::FakeHttp http;
+    EXPECT_THROW(test::run(io, http.send(request_to(http::ClientMethod::post, kPhotoUrl))), std::invalid_argument);
+    EXPECT_THROW(test::run(io, http.send(request_to(http::ClientMethod::get, "https://lh3.googleusercontent.com/p/a=s1024"))),
+                 std::invalid_argument);
+    EXPECT_TRUE(http.requests.empty()) << "a refused request is not a sent one";
+    ASSERT_EQ(http.refused.size(), 2u);
+    http.reply(200, "photo");
+    EXPECT_EQ(test::run(io, http.send(request_to(http::ClientMethod::get, kPhotoUrl))).status, 200u);
     EXPECT_EQ(http.requests.size(), 1u);
 }

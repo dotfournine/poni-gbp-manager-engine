@@ -16,6 +16,7 @@
 #include "connectors/gbp/performance.hpp"
 #include "connectors/gbp/writer.hpp"
 #include "connectors/google/auth.hpp"
+#include "connectors/google/media.hpp"
 #include "connectors/google/places.hpp"
 #include "connectors/identity/provider.hpp"
 #include "connectors/llm/net_client.hpp"
@@ -148,6 +149,8 @@ void configure_limits(core::RateLimiter& limiter) {
         {workspace::kDirectoryApi, {.per_minute = 120, .burst = 10}},
         // A newly discovered location's time zone (D-109): one read per new location.
         {google::kPlacesApi, {.per_minute = 60, .burst = 5}},
+        // A post's photos from Google's media host, for a copy (D-114): a copy brings at most ten.
+        {google::kMediaApi, {.per_minute = 120, .burst = 10}},
         // A report's send emails each recipient apart, and the notifications share the slots (D-104 point 9).
         {notify::kGmailApi, {.per_minute = 120, .burst = 5}},
         // One slot per connection to Apple's push service, which carries one delivery's pushes.
