@@ -121,13 +121,40 @@ boost::json::object editable(const model::LocalPost& post);
 // what it holds.
 Result<std::string> current_local_post_etag(pqxx::transaction_base& tx, std::int64_t id);
 
-// A new draft for the post's location with the post's content as it is now,
-// for any post, also one made at Google (D-094). What a draft cannot hold is
-// left out and named in its status_reason (domain::fit_for_draft); an upload
-// is kept, Google's copy of a file is not. Otherwise as create_local_post:
-// the location must be synced, and nothing is sent or queued. The copy's
-// copied_from_id names the post copied, which nothing else sets (D-098).
-Result<model::LocalPost> copy_local_post(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, std::string_view media_base);
+// What a copy reads of the post it copies, before it downloads anything
+// (D-114): the snapshot the copy is made from.
+struct CopySource {
+    std::int64_t location_id = 0;
+    // The post's content as stored.
+    boost::json::value content;
+    // Its location is switched on and the engine can reach it, as a draft needs.
+    bool synced = false;
+    // The content names uploads (`media_ids`): a copy shares them and downloads nothing.
+    bool has_uploads = false;
+    // What the post shows at Google, in order.
+    std::vector<model::LocalPostMediaItem> google_media;
+};
+BOOST_DESCRIBE_STRUCT(CopySource, (), (location_id, content, synced, has_uploads, google_media))
+
+// The post a copy is made of, read without a lock. `not_found("local post")`
+// without one; `location_not_synced` when its location is not synced, so that
+// nothing is downloaded for a copy that would be refused.
+Result<CopySource> copy_source(pqxx::transaction_base& tx, std::int64_t id);
+
+struct NewLocalPostMedia;
+
+// A new draft for the post's location with `source`'s content, for any post,
+// also one made at Google (D-094). What a draft cannot hold is left out and
+// named in its status_reason (domain::fit_for_draft); an upload is kept.
+// `brought`: Google's photos, already in the public bucket, recorded here as
+// uploads of the person copying, in order, and the copy's media_ids then
+// (D-114); `media_left_out`: what of Google's files did not come, each named
+// (domain::media_left_out). Otherwise as create_local_post: the location must
+// be synced, and nothing is sent or queued. The copy's copied_from_id names
+// the post copied, which nothing else sets (D-098).
+Result<model::LocalPost> copy_local_post(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const CopySource& source,
+                                         const std::vector<NewLocalPostMedia>& brought, const std::vector<std::string>& media_left_out,
+                                         std::string_view media_base);
 
 // Deletes a post that Google never had: a draft or a rejected one, and
 // nothing else (D-094). The audit entry keeps what it said. Its upload stays.

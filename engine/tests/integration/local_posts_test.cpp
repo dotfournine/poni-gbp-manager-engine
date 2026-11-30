@@ -790,25 +790,6 @@ TEST_F(LocalPosts, ACopyOfAPostWrittenHereIsANewDraftOfTheCallerWithItsUpload) {
     EXPECT_EQ(log[0].at("after").at("content").at("summary").as_string(), "Fall specials start Monday.");
 }
 
-TEST_F(LocalPosts, ACopyOfAPostMadeAtGoogleBringsNoPhotoOrVideoAndSaysToUploadItAgain) {
-    for (const std::string format : {"photo", "video"}) {
-        const auto source = insert_local_post(
-            buffet_, "origin, status, content, google_name, google_state, google_media",
-            "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
-                std::format(R"(, 'accounts/111/locations/9002/localPosts/{}', 'live', '[{{"format": "{}", "url": "https://lh3.googleusercontent.com/p/x"}}]')",
-                            format == "photo" ? 61 : 62, format));
-        const auto copied = post(std::format("/api/local-posts/{}/copy", source), "");
-        ASSERT_EQ(copied.status, 201u) << copied.body;
-        const auto copy = json(copied);
-        EXPECT_EQ(copy.at("location_id").as_int64(), buffet_);
-        EXPECT_EQ(copy.at("origin").as_string(), "system");
-        EXPECT_TRUE(copy.at("media_ids").as_array().empty()) << format;
-        EXPECT_TRUE(copy.at("media").as_array().empty()) << "Google's copy of the file is not shown as the draft's";
-        EXPECT_THAT(std::string(copy.at("status_reason").as_string()), testing::HasSubstr("upload the " + format + " again"));
-    }
-    EXPECT_EQ(count("local_post_media"), 0) << "nothing was fetched";
-}
-
 TEST_F(LocalPosts, WhatADraftCannotHoldIsLeftOutOfACopyAndNamed) {
     // An alert, with a button only Google writes and a time that has passed.
     auto content = test::standard("Closed for the storm today.");
@@ -889,6 +870,232 @@ TEST_F(LocalPosts, ACopyIsRefusedWhereWritingADraftIsRefused) {
     EXPECT_EQ(off.status, 409u);
     EXPECT_EQ(error_code(off), "location_not_synced") << "as writing a draft for that location";
     EXPECT_EQ(count("local_posts"), 1);
+}
+
+// ---- a copy of a post made at Google brings its photos (D-114) --------------------------------
+
+namespace {
+
+// A made-up address of a photo on Google's media host.
+std::string at_google(std::string_view id) { return std::format("https://lh3.googleusercontent.com/p/{}", id); }
+
+class GoogleCopies : public LocalPosts {
+protected:
+    using Outcome = test::FakeMediaDownloader::Outcome;
+
+    // A post of the buffet made in Google's own interface, showing these files ({format, address}) in order.
+    std::int64_t made_at_google(const std::vector<std::pair<std::string, std::string>>& files) {
+        boost::json::array media;
+        for (const auto& [format, url] : files) media.push_back(boost::json::object{{"format", format}, {"url", url}});
+        return insert_local_post(buffet_, "origin, status, content, google_name, google_state, google_media",
+                                 std::format("'google', 'sent', {}, 'accounts/111/locations/9002/localPosts/{}', 'live', '{}'",
+                                             test::content_sql(test::standard("Made at Google.")), ++google_posts_, boost::json::serialize(media)));
+    }
+    http::Response copy_post(std::int64_t id) { return post(std::format("/api/local-posts/{}/copy", id), ""); }
+    // The reason of a copy that left these out.
+    static std::string left_out(std::int64_t source, std::string_view what) { return std::format("Copied from post {}. Left out: {}.", source, what); }
+    // The bytes an upload's object holds in the bucket.
+    std::string stored_bytes(std::int64_t media) {
+        const auto name = value<std::string>(std::format("SELECT object_name FROM local_post_media WHERE id = {}", media));
+        return std::string(store_.objects.at(name).bytes());
+    }
+    // Nothing of a copy was recorded: no draft beyond `posts`, no upload, no audit entry of either.
+    void expect_nothing_recorded(long posts) {
+        EXPECT_EQ(count("local_posts"), posts);
+        EXPECT_EQ(count("local_post_media"), 0);
+        EXPECT_EQ(count("audit_log WHERE action IN ('local_post.copy', 'local_post_media.upload')"), 0);
+    }
+    int google_posts_ = 800;
+};
+
+}  // namespace
+
+TEST_F(GoogleCopies, ACopyOfAPostMadeAtGoogleBringsItsPhotosInOrder) {
+    const std::vector<std::string> photos{png(1200, 900, 20 * 1024), png(900, 900, 300 * 1024), png(250, 4000, 5 * 1024 * 1024)};
+    const std::vector<std::string> addresses{at_google("first"), at_google("second"), at_google("third")};
+    for (std::size_t i = 0; i < photos.size(); ++i) media_.serve(addresses[i], photos[i]);
+    const auto source = made_at_google({{"photo", addresses[0]}, {"photo", addresses[1]}, {"photo", addresses[2]}});
+
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    const auto copy = json(copied);
+    EXPECT_EQ(media_.asked, addresses) << "one after another, in Google's order";
+    EXPECT_EQ(copy.at("status").as_string(), "draft");
+    EXPECT_EQ(copy.at("origin").as_string(), "system");
+    EXPECT_EQ(copy.at("copied_from_id").as_int64(), source);
+    EXPECT_TRUE(copy.at("status_reason").is_null()) << "nothing was left out";
+    const auto& ids = copy.at("media_ids").as_array();
+    ASSERT_EQ(ids.size(), 3u);
+    const auto& shown = copy.at("media").as_array();
+    ASSERT_EQ(shown.size(), 3u);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto media = ids[i].as_int64();
+        EXPECT_EQ(stored_bytes(media), photos[i]) << "file " << i + 1 << " is stored exactly as Google served it";
+        EXPECT_EQ(value<std::int64_t>(std::format("SELECT created_by FROM local_post_media WHERE id = {}", media)), user_)
+            << "an upload of the person copying";
+        EXPECT_EQ(value<std::string>(std::format("SELECT format FROM local_post_media WHERE id = {}", media)), "photo");
+        EXPECT_THAT(std::string(shown[i].at("url").as_string()), testing::StartsWith("https://storage.googleapis.com/poni-public-test/p/"));
+    }
+    EXPECT_EQ(store_.puts, 3);
+    EXPECT_TRUE(std::ranges::all_of(copy.at("checks").as_array(), [](const auto& check) { return check.at("passed").as_bool(); }));
+
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post_media.upload'"), 3);
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post.copy'"), 1);
+    EXPECT_EQ(value<std::string>(std::format("SELECT origin FROM local_posts WHERE id = {}", source)), "google") << "the source is untouched";
+    EXPECT_EQ(status_of(source), "sent");
+    EXPECT_EQ(count("jobs"), 0) << "nothing is queued: the copy waits for an approval like any draft";
+}
+
+TEST_F(GoogleCopies, AVideoIsLeftOutAndNamed) {
+    media_.serve(at_google("one"), png(1200, 900));
+    media_.serve(at_google("three"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("one")}, {"video", at_google("two")}, {"photo", at_google("three")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_EQ(media_.asked, (std::vector<std::string>{at_google("one"), at_google("three")})) << "a video's still is not downloaded";
+    EXPECT_EQ(json(copied).at("media_ids").as_array().size(), 2u);
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source, "file 2 (Google's still of a video): videos are not copied, so upload the video again"));
+}
+
+TEST_F(GoogleCopies, APhotoGoogleNoLongerServesIsLeftOut) {
+    media_.serve(at_google("here"), png(1200, 900));
+    media_.answer(at_google("gone"), Outcome::gone);
+    const auto source = made_at_google({{"photo", at_google("here")}, {"photo", at_google("gone")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_EQ(json(copied).at("media_ids").as_array().size(), 1u);
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source, "file 2 (a photo): Google no longer serves it, so upload the photo again"));
+}
+
+TEST_F(GoogleCopies, AnAddressOfAnotherShapeIsLeftOut) {
+    media_.answer("https://media.example.invalid/photo.jpg", Outcome::not_allowed);
+    const auto source = made_at_google({{"photo", "https://media.example.invalid/photo.jpg"}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_TRUE(json(copied).at("media_ids").as_array().empty());
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source, "file 1 (a photo): Google's address of it is not one the engine downloads from, so upload the photo again"));
+    EXPECT_EQ(count("local_post_media"), 0);
+}
+
+TEST_F(GoogleCopies, APhotoThatFailsTheChecksIsLeftOut) {
+    std::string gif = "GIF89a";
+    gif.resize(20 * 1024, 'x');
+    media_.serve(at_google("small"), png(1200, 900, 5 * 1024));
+    media_.serve(at_google("narrow"), png(1200, 249));
+    media_.serve(at_google("gif"), gif);
+    media_.answer(at_google("large"), Outcome::too_large);
+    const auto source =
+        made_at_google({{"photo", at_google("small")}, {"photo", at_google("narrow")}, {"photo", at_google("gif")}, {"photo", at_google("large")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_TRUE(json(copied).at("media_ids").as_array().empty());
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source,
+                       "file 1 (a photo): it is smaller than 10 KB, so upload a larger copy; "
+                       "file 2 (a photo): it is 1200 by 249 pixels, under 250 on the short side, so upload a larger copy; "
+                       "file 3 (a photo): Google served neither a JPG nor a PNG, so upload the photo again; "
+                       "file 4 (a photo): it is larger than 5 MB at full size, which Google does not take, so upload a smaller copy"));
+    EXPECT_EQ(store_.puts, 0) << "nothing that fails the checks goes into the bucket";
+    EXPECT_EQ(count("local_post_media"), 0);
+}
+
+TEST_F(GoogleCopies, TheCopyStopsWhenItsDownloadsRunTooLong) {
+    media_.serve(at_google("slow"), png(1200, 900));
+    media_.serve(at_google("next"), png(1200, 900));
+    media_.during = [&](const std::string& url) {
+        if (url == at_google("slow")) clock_.advance(61s);
+    };
+    const auto source = made_at_google({{"photo", at_google("slow")}, {"photo", at_google("next")}});
+    const auto posts = count("local_posts");
+    const auto stopped = copy_post(source);
+    EXPECT_EQ(stopped.status, 502u) << stopped.body;
+    EXPECT_EQ(error_code(stopped), "local_post_media_unavailable");
+    EXPECT_EQ(media_.asked, (std::vector<std::string>{at_google("slow")})) << "no download starts after a minute";
+    expect_nothing_recorded(posts);
+}
+
+TEST_F(GoogleCopies, WithoutAPublicBucketEveryPhotoIsLeftOut) {
+    api_public_store_ = nullptr;
+    build({});
+    browser_ = sign_in();
+    const auto source = made_at_google({{"photo", at_google("a")}, {"photo", at_google("b")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_TRUE(media_.asked.empty()) << "nothing is downloaded that could not be kept";
+    EXPECT_TRUE(json(copied).at("media_ids").as_array().empty());
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source,
+                       "file 1 (a photo): the engine has no public bucket to keep a copy in, so upload the photo again; "
+                       "file 2 (a photo): the engine has no public bucket to keep a copy in, so upload the photo again"));
+}
+
+TEST_F(GoogleCopies, ADownloadThatMayPassMakesNoCopy) {
+    media_.serve(at_google("fine"), png(1200, 900));
+    media_.answer(at_google("busy"), Outcome::failed);
+    const auto source = made_at_google({{"photo", at_google("fine")}, {"photo", at_google("busy")}});
+    const auto posts = count("local_posts");
+    const auto failed = copy_post(source);
+    EXPECT_EQ(failed.status, 502u) << failed.body;
+    EXPECT_EQ(error_code(failed), "local_post_media_unavailable");
+    expect_nothing_recorded(posts);
+    EXPECT_EQ(store_.puts, 1) << "the photo already put stays in the bucket without a row, as after a failed upload";
+}
+
+TEST_F(GoogleCopies, AStoreThatFailsMakesNoCopy) {
+    media_.serve(at_google("a"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("a")}});
+    const auto posts = count("local_posts");
+    store_.refuse = true;
+    auto failed = copy_post(source);
+    EXPECT_EQ(failed.status, 502u) << failed.body;
+    EXPECT_EQ(error_code(failed), "local_post_media_unavailable");
+    store_.refuse = false;
+    store_.unreachable = true;
+    failed = copy_post(source);
+    EXPECT_EQ(failed.status, 502u) << failed.body;
+    EXPECT_EQ(error_code(failed), "local_post_media_unavailable");
+    expect_nothing_recorded(posts);
+}
+
+TEST_F(GoogleCopies, ASourceWithUploadsSharesThemAndDownloadsNothing) {
+    const auto upload = insert_upload({});
+    auto content = test::standard("Sent from here.");
+    content.media_ids = {upload};
+    // Google shows its own copy of the upload, and maybe other photos set in its interface since.
+    const auto source = insert_local_post(buffet_, "origin, status, content, google_name, google_state, sent_at, google_media",
+                                          std::format("'system', 'sent', {}, 'accounts/111/locations/9002/localPosts/90', 'live', "
+                                                      "'2026-11-01T00:00:00Z', '[{{\"format\": \"photo\", \"url\": \"{}\"}}]'",
+                                                      test::content_sql(content), at_google("changed")));
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_EQ(json(copied).at("media_ids"), boost::json::value(boost::json::array{upload}));
+    EXPECT_TRUE(media_.asked.empty());
+    EXPECT_EQ(count("local_post_media"), 1);
+    EXPECT_TRUE(json(copied).at("status_reason").is_null());
+}
+
+TEST_F(GoogleCopies, ASourceDeletedMeanwhileIsNotFound) {
+    media_.serve(at_google("a"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("a")}});
+    media_.during = [&](const std::string&) { exec(std::format("DELETE FROM local_posts WHERE id = {}", source)); };
+    const auto posts = count("local_posts");
+    const auto gone = copy_post(source);
+    EXPECT_EQ(gone.status, 404u) << gone.body;
+    expect_nothing_recorded(posts - 1);
+}
+
+TEST_F(GoogleCopies, ALocationSwitchedOffMeanwhileIsRefused) {
+    media_.serve(at_google("a"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("a")}});
+    media_.during = [&](const std::string&) { exec(std::format("UPDATE locations SET enabled = false WHERE id = {}", buffet_)); };
+    const auto posts = count("local_posts");
+    const auto off = copy_post(source);
+    EXPECT_EQ(off.status, 409u) << off.body;
+    EXPECT_EQ(error_code(off), "location_not_synced");
+    expect_nothing_recorded(posts);
 }
 
 // ---- deleting a draft (D-094) --------------------------------------------------------------------

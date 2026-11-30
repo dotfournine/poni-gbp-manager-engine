@@ -2167,7 +2167,11 @@ TEST_F(LocalPostsEdit, ALateRunDoesNotActOnAnotherRunsClaim) {
 TEST_F(LocalPostsEdit, ACopyTakesThePostsContentAndNotItsOpenEdit) {
     const auto id = at_google(kSpaPosts, 1, "Open late on Fridays.");
     ASSERT_TRUE(write(id, [](auto& c) { c.summary = "Open late on Saturdays."; }));
-    const auto copy = as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::copy_local_post(tx, audit, id, test::kMediaBase); });
+    const auto copy = as_staff([&](pqxx::work& tx, audit::Writer& audit) -> repo::Result<model::LocalPost> {
+        const auto source = repo::copy_source(tx, id);
+        if (!source) return std::unexpected(source.error());
+        return repo::copy_local_post(tx, audit, id, *source, {}, {}, test::kMediaBase);
+    });
     ASSERT_TRUE(copy);
     EXPECT_EQ(copy->summary, "Open late on Fridays.");
     EXPECT_FALSE(copy->edit);

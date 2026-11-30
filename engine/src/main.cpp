@@ -287,6 +287,8 @@ int run(const core::Config& config) {
     jobs::Reporter reporter(database, clock, performance_reader, llm_client, email_channel, public_store.get());
     // Ideas and texts for local posts, when a person asks (D-088 point 11). Nothing schedules it.
     jobs::PostAdvisor post_advisor(database, clock, llm_client, performance_reader);
+    // The photos of a post made at Google, downloaded for its copy when a person asks (D-114).
+    google::HttpMediaDownloader media_downloader(http_client, limiter);
     // Who may use the engine, from the directory's list (D-106 point 4). Also against the mock: it judges only Google ids.
     jobs::StaffCheck staff_check(database, clock, directory, config.staff_check_interval);
 
@@ -346,7 +348,7 @@ int run(const core::Config& config) {
                           .connect_configured = connect.configured(),
                           .google_mock = config.google_mock(),
                           .push_environment = config.apns ? std::optional(config.apns->environment) : std::nullopt},
-                         pipeline, reporter, public_store.get(), post_advisor, directory, config.signin_domains);
+                         pipeline, reporter, public_store.get(), post_advisor, media_downloader, directory, config.signin_domains);
 
     std::optional<http::Server> server;
     try {
