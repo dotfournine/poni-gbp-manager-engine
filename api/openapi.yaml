@@ -2769,6 +2769,72 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/local-posts/{id}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: refreshLocalPost
+      summary: Read one post from Google now
+      description: |
+        Reads the post from Google now, under its location's ids at Google as
+        they are now, stores what it finds as the hourly read does, and
+        returns the post (D-114). Nothing is written to Google: the engine
+        only reads.
+
+        The post is marked `removed` only when Google answers "not found"
+        for it **and** the location's list of posts, read under the same
+        ids, loads and does not hold it. A post that is `removed` already is
+        returned as it is, without asking Google.
+
+        A refresh can change the post's `content` and its `edit.content`
+        (an open edit is laid over the post as it is now): a client replaces
+        what it holds of the post with the answer. A draft edit of a post
+        that turns out to be removed stays until the client discards it
+        (`DELETE /api/local-posts/{id}/edit`).
+
+        A post that was never sent, whose name at Google the engine does not
+        know yet, or whose stored name at Google is not one of its
+        location's, is not read (409 `local_post_not_at_google`).
+
+        The request waits for Google's answers. While Google has throttled
+        the engine, or a read of the location holds the engine's turns at
+        Google, it can take up to about a minute.
+
+        This differs from `POST /api/locations/{id}/local-posts/refresh`,
+        which queues a read of the whole location and answers 202 before
+        the read.
+      tags: [local-posts]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: |
+            The post as the engine holds it after the read, with `status:
+            removed` when that is what Google's answers prove.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalPost"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LocalPostConflict"
+        "502":
+          description: |
+            Google could not be asked about the post just now, or its answers
+            do not prove anything (`local_post_unreadable`): a timeout, an
+            error of Google's, "not found" while the location's list could
+            not be read or still holds the post, or an answer about another
+            post. Nothing was changed; try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /api/local-posts/{id}/approve:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -4075,7 +4141,7 @@ components:
         (`Location.enabled`), or the engine has lost access to it.
         `local_post_not_at_google`: the post was never sent, or the engine
         does not yet know its name at Google, so there is nothing to
-        delete. `no_public_bucket`: the engine has no public bucket
+        delete or to read there. `no_public_bucket`: the engine has no public bucket
         (`PONI_PUBLIC_BUCKET`), so a post can have no media.
         `too_few_reviews`: fewer than 10 analysed reviews in the last 90
         days, so no ideas are asked for. `local_posts_unavailable`: the
