@@ -361,6 +361,10 @@ try {
         check(`PUT ${path} (rejected)`, "/api/local-posts/{id}", "PUT", await call("PUT", path, { body: edited, headers: ifMatch(await etagOf(path)) }));
         // Only the refusal: the check never asks for a post at Google to be deleted.
         check(`POST ${path}/remove (not at Google)`, "/api/local-posts/{id}/remove", "POST", await call("POST", `${path}/remove`));
+        // The same for a read of one post (D-114): a draft has no name at Google, so nothing is asked of Google.
+        const refreshed = await call("POST", `${path}/refresh`);
+        check(`POST ${path}/refresh (not at Google)`, "/api/local-posts/{id}/refresh", "POST", refreshed);
+        expectStatus(`POST ${path}/refresh (not at Google)`, refreshed, 409, "local_post_not_at_google");
         // A copy of the rejected draft is a new draft (D-094); both are then deleted, which touches nothing at Google.
         const copy = await call("POST", `${path}/copy`);
         check(`POST ${path}/copy`, "/api/local-posts/{id}/copy", "POST", copy);
@@ -481,6 +485,7 @@ try {
   check("POST /api/local-post-media (not a video)", "/api/local-post-media", "POST", await call("POST", "/api/local-post-media", { body: "\u0000\u0000\u0000\u0018ftypisom\u0000\u0000\u0000\u0000isomavc1 and nothing more" }));
   check("POST /api/local-posts/0/remove", "/api/local-posts/{id}/remove", "POST", await call("POST", "/api/local-posts/0/remove"));
   check("POST /api/local-posts/0/copy", "/api/local-posts/{id}/copy", "POST", await call("POST", "/api/local-posts/0/copy"));
+  check("POST /api/local-posts/0/refresh", "/api/local-posts/{id}/refresh", "POST", await call("POST", "/api/local-posts/0/refresh"));
   check("DELETE /api/local-posts/0", "/api/local-posts/{id}", "DELETE", await call("DELETE", "/api/local-posts/0"));
   check("POST /api/locations/0/local-posts/refresh", "/api/locations/{id}/local-posts/refresh", "POST", await call("POST", "/api/locations/0/local-posts/refresh"));
   for (const filter of ["?has_reply=true", "?has_reply=false", "?status=removed"]) {
