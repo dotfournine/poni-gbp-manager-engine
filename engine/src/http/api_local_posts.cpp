@@ -28,6 +28,7 @@
 #include "domain/video_info.hpp"
 #include "http/api.hpp"
 #include "http/api_support.hpp"
+#include "jobs/local_posts.hpp"
 #include "jobs/post_advisor.hpp"
 
 #include <boost/describe/class.hpp>
@@ -37,6 +38,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace poni::http {
@@ -197,10 +199,38 @@ asio::awaitable<Response> copy_post(const Api& api, const Request& request, std:
     }), 201);
 }
 
+// One post read from Google now, for a person (D-114 point 3): the target and the read outside any
+// transaction, then what the read proved stored in that person's name. Nothing is written to Google.
+asio::awaitable<Response> refresh_post(const Api& api, const Request& request, std::int64_t id, std::string media_base,
+                                       jobs::LocalPosts& local_posts) {
+    if (api.options.google_mock) {
+        // The mock has no posts, so nothing is read. A post that does not exist is a 404 all the same.
+        const bool exists = co_await api.query([id](pqxx::work& tx) { return repo::get_local_post(tx, id, {}).has_value(); });
+        if (!exists) co_return not_found("local post");
+        co_return unavailable();
+    }
+    auto target = co_await api.query([id, media_base](pqxx::work& tx) { return repo::local_post_refresh_target(tx, id, media_base); });
+    if (!target) co_return respond(target.error());
+    // Removed already: Google is not asked again.
+    if (const auto* removed = std::get_if<model::LocalPost>(&*target)) co_return ok(*removed);
+    auto read = co_await local_posts.read_one(std::get<gbp::LocalPostName>(*target));
+    if (!read.error.empty()) {
+        // Google's own words stay in the log.
+        log::warn("a local post could not be read for a person", {{"local_post_id", id}, {"error", read.error}});
+        co_return respond(repo::unavailable("local_post_unreadable",
+                                            "Google could not be asked about the post just now, or its answers do not show whether it is "
+                                            "still there. Nothing was changed; try again.")
+                              .error());
+    }
+    co_return respond(co_await api.change(request, [id, read = std::move(read), media_base](pqxx::work& tx, audit::Writer& audit) {
+        return repo::store_local_post_refresh(tx, audit, id, read.post, read.gone, media_base);
+    }));
+}
+
 }  // namespace
 
 void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor,
-                           google::MediaDownloader& media) {
+                           google::MediaDownloader& media, jobs::LocalPosts& local_posts) {
     // Where an uploaded photo is read from: the public bucket's address.
     // Where an uploaded photo of a local post is read from; empty without the bucket.
     const std::string media_base = public_store ? public_store->base_url() : std::string{};
@@ -312,6 +342,15 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    if (!id) co_return not_found("local post");
                    if (api.options.google_mock) co_return unavailable();
                    co_return co_await copy_post(api, request, *id, public_store, media);
+               });
+
+    // One post read from Google now, when a person opens it (D-114 point 3). It differs from the location's
+    // refresh below, which queues a read of every post; neither writes anything to Google.
+    router.add(verb::post, "/api/local-posts/{id}/refresh", {Access::user, "local_posts.refresh_one"},
+               [api, media_base, &local_posts](const Request& request) -> asio::awaitable<Response> {
+                   const auto id = path_id(request);
+                   if (!id) co_return not_found("local post");
+                   co_return co_await refresh_post(api, request, *id, media_base, local_posts);
                });
 
     // The only way a local post reaches Google: the body is the content the person read.

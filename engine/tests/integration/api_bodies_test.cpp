@@ -87,6 +87,7 @@ const std::vector<std::string> kRoutesWithoutBody = {
     "POST /api/go-live-runs/{id}/cancel",
     "POST /api/local-posts/{id}/remove",
     "POST /api/local-posts/{id}/copy",
+    "POST /api/local-posts/{id}/refresh",
     "POST /api/local-post-media",  // the body is the file
     "POST /api/locations/{id}/local-posts/refresh",
     "POST /api/locations/{id}/local-post-ideas",

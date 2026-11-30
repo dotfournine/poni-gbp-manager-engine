@@ -1300,6 +1300,19 @@ model::LocalPostMedia create_local_post_media(pqxx::transaction_base& tx, audit:
 
 // ---- removal ---------------------------------------------------------------------------------
 
+namespace {
+
+// A post without a name at Google, for a request that would `verb` it there: it never reached Google, or
+// it is not known yet whether it did.
+std::unexpected<Failure> not_at_google(std::string_view status, std::string_view verb) {
+    const bool open = status == "sending" || status == "unknown";
+    return conflict("local_post_not_at_google",
+                    open ? std::format("It is not known yet whether Google has this post, so there is nothing to {} there. Try again in a few minutes.", verb)
+                         : std::format("Google does not have this post, so there is nothing to {} there.", verb));
+}
+
+}  // namespace
+
 Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
                                                     std::string_view media_base) {
     const auto state = lock_post(tx, id);
@@ -1308,12 +1321,7 @@ Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, 
         audit.nothing_changed();
         return *get_local_post(tx, id, media_base);
     }
-    if (!state->google_name) {
-        const bool open = state->status == "sending" || state->status == "unknown";
-        return conflict("local_post_not_at_google",
-                        open ? "It is not known yet whether Google has this post, so there is nothing to delete. Try again in a few minutes."
-                             : "Google does not have this post, so there is nothing to delete there.");
-    }
+    if (!state->google_name) return not_at_google(state->status, "delete");
     // Also while the location is switched off: deleting is the only way to stop a scheduled post.
     const auto location = sending_state(tx, state->location_id);
     if (!location || !location->accessible) return conflict("location_not_synced", std::string(kNotAccessible));
@@ -1438,6 +1446,52 @@ std::vector<std::int64_t> release_orphaned_local_post_removals(pqxx::transaction
         released.push_back(id);
     }
     return released;
+}
+
+// ---- a person's read of one post ------------------------------------------------------------
+
+Result<std::variant<model::LocalPost, gbp::LocalPostName>> local_post_refresh_target(pqxx::transaction_base& tx, std::int64_t id,
+                                                                                     std::string_view media_base) {
+    const auto post = db::row_as<RemovalRequest>(tx,
+                                                 // A read asks nothing about a removal: `fresh` is not looked at.
+                                                 "SELECT status, google_name, removal_requested_by, location_id, false AS fresh "
+                                                 "FROM local_posts WHERE id = $1",
+                                                 pqxx::params{id});
+    if (!post) return not_found("local post");
+    // Google's NOT_FOUND was proven once; nothing makes a removed post come back.
+    if (post->status == "removed") return *get_local_post(tx, id, media_base);
+    if (!post->google_name) return not_at_google(post->status, "read");
+    const auto location = sending_state(tx, post->location_id);
+    if (!location || !location->synced) return conflict("location_not_synced", std::string(kNotSynced));
+    // Read under the location's ids, an answer about a post of another location could only prove something about another post.
+    const auto name = gbp::parse_local_post_name(*post->google_name);
+    if (!name || name->location_id != location->gbp_location_id) {
+        return conflict("local_post_not_at_google", "The post's name at Google is not one of its location's, so the engine does not read it.");
+    }
+    // The location's ids as they are now: an account may have changed since the post was read.
+    return gbp::LocalPostName{.account_id = location->gbp_account_id, .location_id = location->gbp_location_id, .post_id = name->post_id};
+}
+
+Result<model::LocalPost> store_local_post_refresh(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
+                                                  const std::optional<gbp::LocalPost>& post, bool gone, std::string_view media_base) {
+    const auto rows = tx.exec("SELECT location_id, status FROM local_posts WHERE id = $1 FOR UPDATE", pqxx::params{id});
+    if (rows.empty()) return not_found("local post");
+    // A sync or a removal got there first; removed stays removed.
+    if (rows[0][1].as<std::string>() == "removed") {
+        audit.nothing_changed();
+        return *get_local_post(tx, id, media_base);
+    }
+    // No location lock and no adoption: a post read by its name is never one a send waits for (it has a name).
+    if (post) {
+        apply_local_post(tx, rows[0][0].as<std::int64_t>(), *post, audit.now());
+    } else if (gone) {
+        mark_local_post_removed(tx, id, audit.now());
+    }
+    auto served = *get_local_post(tx, id, media_base);
+    audit.record("local_post.refresh", "local_post", id,
+                 {.after = {{"status", served.status},
+                            {"google_state", served.google_state ? boost::json::value(*served.google_state) : boost::json::value(nullptr)}}});
+    return served;
 }
 
 // ---- the sync ----------------------------------------------------------------------------

@@ -38,6 +38,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace poni::repo {
@@ -432,6 +433,28 @@ void local_post_removal_failed(pqxx::transaction_base& tx, std::int64_t id, cons
 std::vector<std::int64_t> release_orphaned_local_post_removals(pqxx::transaction_base& tx, core::TimePoint requested_before,
                                                                core::TimePoint now);
 
+// ---- a person's read of one post (D-114 point 3) ----------------------------------------
+
+// What a person's refresh of one post is to read: the post as served when it
+// is `removed` already (answered without asking Google), or its name at
+// Google under its location's ids as they are now and the post's id from its
+// stored name. Refused, in this order: no such post (404); a post without a
+// name at Google, never sent or with a send not settled
+// (`local_post_not_at_google`); a location that is not synced
+// (`location_not_synced`); a stored name that does not parse or is not one
+// of its location's (`local_post_not_at_google`).
+Result<std::variant<model::LocalPost, gbp::LocalPostName>> local_post_refresh_target(pqxx::transaction_base& tx, std::int64_t id,
+                                                                                     std::string_view media_base);
+
+// Stores what a person's refresh read, in their name (`local_post.refresh`):
+// `post`, Google's answer about the post, as the sync stores it
+// (apply_local_post); or `gone`, a NOT_FOUND that the location's list read
+// under the same ids confirmed, marked removed (mark_local_post_removed, with
+// its own entry). A post that is `removed` meanwhile is returned as it is.
+// Returns the post as served. The edit of the post, if any, is not touched.
+Result<model::LocalPost> store_local_post_refresh(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
+                                                  const std::optional<gbp::LocalPost>& post, bool gone, std::string_view media_base);
+
 // ---- the sync (D-088 point 8) ----------------------------------------------------------
 
 // "Refresh": queues the read of one location's posts, now, for the person
@@ -480,7 +503,8 @@ struct AppliedLocalPost {
 AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t location_id, const gbp::LocalPost& post, core::TimePoint now);
 
 // Google answered NOT_FOUND for this post: it becomes `removed`. Never call
-// it for a post that a list merely lacks. False if it was removed already.
+// it for a post that a list merely lacks. Called by the sync and by a
+// person's refresh of the post (D-114 point 3). False if it was removed already.
 bool mark_local_post_removed(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now);
 
 // The location's posts could not be read: the error is kept for the
