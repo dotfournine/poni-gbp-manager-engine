@@ -8,6 +8,8 @@
 
 #include <gmock/gmock.h>
 
+#include <functional>
+
 using namespace poni;
 using namespace std::chrono_literals;
 
@@ -1605,4 +1607,303 @@ TEST_F(LocalPostEdits, AgainstTheGoogleMockNoEditIsWrittenOrApproved) {
     EXPECT_EQ(count("jobs"), 0);
     // What the engine holds can still be read, with the member there.
     EXPECT_TRUE(read(std::format("/api/local-posts/{}", id)).at("edit").is_null());
+}
+
+// ---- a person's read of one post (D-114 point 3) ------------------------------------------
+
+namespace {
+
+using Kind = gbp::ApiError::Kind;
+
+class LocalPostRefresh : public LocalPostEdits {
+protected:
+    // A post made at Google: "Google" holds it, and the engine holds it as the sync stored it.
+    std::int64_t made_at_google(gbp::LocalPost made) {
+        made.raw = boost::json::value_from(made);
+        google_local_posts_.add("9001", made);
+        store(made);
+        return value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_name = '{}'", made.name));
+    }
+    std::int64_t made_at_google(const std::string& summary = "Open late on Fridays.") {
+        return made_at_google(test::make_local_post("111", "9001", std::to_string(++google_ids_), summary));
+    }
+    // The engine stores a read of Google, as the sync does.
+    void store(const gbp::LocalPost& read) {
+        pqxx::work tx{conn()};
+        repo::apply_local_post(tx, spa_, read, clock_.now());
+        tx.commit();
+    }
+
+    // The post as "Google" holds it now; something changes there with `change`.
+    void change_at_google(std::int64_t id, const std::function<void(gbp::LocalPost&)>& change) {
+        auto* held = google_local_posts_.find(value<std::string>(std::format("SELECT google_name FROM local_posts WHERE id = {}", id)));
+        ASSERT_NE(held, nullptr);
+        change(*held);
+        held->updateTime = "2026-11-09T09:00:00Z";
+        held->raw = boost::json::value_from(*held);
+    }
+    void gone_at_google(std::int64_t id) {
+        EXPECT_TRUE(google_local_posts_.remove(value<std::string>(std::format("SELECT google_name FROM local_posts WHERE id = {}", id))));
+    }
+
+    http::Response refresh(std::int64_t id) { return post(std::format("/api/local-posts/{}/refresh", id), ""); }
+    // The post's whole row and its edit's, to show that nothing changed.
+    std::string row(std::int64_t id) {
+        return value<std::string>(std::format("SELECT row_to_json(p)::text || coalesce((SELECT row_to_json(e)::text FROM local_post_edits e "
+                                              "WHERE e.local_post_id = p.id), '') FROM local_posts p WHERE p.id = {}",
+                                              id));
+    }
+    long refreshes() { return count("audit_log WHERE action = 'local_post.refresh'"); }
+    int calls() { return google_local_posts_.get_calls + google_local_posts_.list_calls; }
+
+    // An offer made at Google, with its dates, which a draft (and so an edit) can hold.
+    gbp::LocalPost an_offer() {
+        auto made = test::make_local_post("111", "9001", std::to_string(++google_ids_), "Ten percent off lunch.");
+        made.topicType = "OFFER";
+        made.event = gbp::PostEvent{.title = "Lunch week",
+                                    .schedule = gbp::TimeInterval{.startDate = gbp::Date{2026, 12, 19},
+                                                                  .startTime = gbp::TimeOfDay{11, 0},
+                                                                  .endDate = gbp::Date{2026, 12, 26},
+                                                                  .endTime = gbp::TimeOfDay{15, 30}},
+                                    .recurrenceInfo = std::nullopt};
+        made.offer = gbp::PostOffer{.couponCode = "LUNCH10", .redeemOnlineUrl = std::nullopt, .termsConditions = "Dine-in only."};
+        return made;
+    }
+};
+
+}  // namespace
+
+TEST_F(LocalPostRefresh, GooglesPostIsStoredAndReturned) {
+    const auto id = made_at_google("Open late on Fridays.");
+    change_at_google(id, [](gbp::LocalPost& p) { p.summary = "Open late on Saturdays."; });
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("id").as_int64(), id);
+    EXPECT_EQ(json(answer).at("summary").as_string(), "Open late on Saturdays.");
+    EXPECT_EQ(json(answer).at("status").as_string(), "sent");
+    EXPECT_EQ(value<std::string>(std::format("SELECT content->>'summary' FROM local_posts WHERE id = {}", id)), "Open late on Saturdays.");
+    EXPECT_EQ(google_local_posts_.get_calls, 1);
+    EXPECT_EQ(google_local_posts_.list_calls, 0) << "a post Google answered with needs no list";
+    EXPECT_TRUE(google_local_posts_.updates.empty() && google_local_posts_.deletes.empty() && google_local_posts_.creates.empty())
+        << "nothing is written to Google";
+    const auto log = read("/api/audit-log?action=local_post.refresh").at("items").as_array();
+    ASSERT_EQ(log.size(), 1u);
+    EXPECT_EQ(log[0].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[0].at("object_id").as_string(), std::to_string(id));
+    EXPECT_EQ(log[0].at("after").at("status").as_string(), "sent");
+    EXPECT_EQ(count("jobs"), 0) << "nothing is queued";
+    EXPECT_EQ(count("local_posts"), 1);
+}
+
+TEST_F(LocalPostRefresh, AnOpenEditShowsThePostAsItIsNow) {
+    const auto id = made_at_google(an_offer());
+    const auto written = put(target(id), edit_request(id, R"({"summary": "Fifteen percent off lunch."})"));
+    ASSERT_EQ(written.status, 200u) << written.body;
+    const auto edit_before = value<std::string>("SELECT row_to_json(e)::text FROM local_post_edits e");
+    change_at_google(id, [](gbp::LocalPost& p) { p.offer->termsConditions = "Dine-in and takeaway."; });
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    const auto shown = json(answer);
+    EXPECT_EQ(shown.at("offer").at("terms_conditions").as_string(), "Dine-in and takeaway.");
+    EXPECT_EQ(shown.at("summary").as_string(), "Ten percent off lunch.") << "the post is what Google has";
+    const auto& edit = shown.at("edit");
+    EXPECT_EQ(edit.at("content").at("offer").at("terms_conditions").as_string(), "Dine-in and takeaway.") << "the edit lies over the post as it is now";
+    EXPECT_EQ(edit.at("content").at("summary").as_string(), "Fifteen percent off lunch.");
+    EXPECT_EQ(edit.at("fields"), boost::json::parse(R"(["summary"])"));
+    EXPECT_EQ(value<std::string>("SELECT row_to_json(e)::text FROM local_post_edits e"), edit_before) << "the edit's row is not touched";
+}
+
+TEST_F(LocalPostRefresh, NotFoundAndAListWithoutItMarksItRemoved) {
+    const auto id = made_at_google();
+    gone_at_google(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("status").as_string(), "removed");
+    EXPECT_EQ(status_of(id), "removed");
+    EXPECT_EQ(google_local_posts_.get_calls, 1);
+    EXPECT_EQ(google_local_posts_.list_calls, 1) << "the NOT_FOUND is confirmed by the location's list";
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post.gone_at_google' AND actor_type = 'system'"), 1);
+    EXPECT_EQ(refreshes(), 1);
+    EXPECT_TRUE(google_local_posts_.deletes.empty());
+}
+
+TEST_F(LocalPostRefresh, ARemovedPostIsReturnedWithoutAskingGoogle) {
+    const auto id = made_at_google();
+    {
+        pqxx::work tx{conn()};
+        ASSERT_TRUE(repo::mark_local_post_removed(tx, id, clock_.now()));
+        tx.commit();
+    }
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("status").as_string(), "removed");
+    EXPECT_EQ(calls(), 0);
+    EXPECT_EQ(refreshes(), 0) << "nothing was read, so nothing is recorded";
+}
+
+TEST_F(LocalPostRefresh, NotFoundWhileTheListFailsChangesNothing) {
+    const auto id = made_at_google();
+    gone_at_google(id);
+    google_local_posts_.fail_list = gbp::ApiError{Kind::unavailable, 503, "HTTP 503 UNAVAILABLE"};
+    const auto before = row(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 502u) << answer.body;
+    EXPECT_EQ(error_code(answer), "local_post_unreadable");
+    EXPECT_THAT(error_message(answer), testing::Not(testing::HasSubstr("503"))) << "Google's own words stay in the log";
+    EXPECT_EQ(row(id), before);
+    EXPECT_EQ(refreshes(), 0);
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post.gone_at_google'"), 0);
+}
+
+TEST_F(LocalPostRefresh, NotFoundWhileTheListStillHoldsItChangesNothing) {
+    const auto id = made_at_google();
+    google_local_posts_.fail_get = test::FakeLocalPosts::not_found();
+    const auto before = row(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 502u) << answer.body;
+    EXPECT_EQ(error_code(answer), "local_post_unreadable");
+    EXPECT_EQ(google_local_posts_.list_calls, 1);
+    EXPECT_EQ(row(id), before);
+    EXPECT_EQ(status_of(id), "sent");
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, ATimeoutOrAnErrorOfGooglesChangesNothing) {
+    const auto id = made_at_google();
+    const auto before = row(id);
+    const auto expect_unread = [&](const std::string& what) {
+        const auto answer = refresh(id);
+        EXPECT_EQ(answer.status, 502u) << what << ": " << answer.body;
+        EXPECT_EQ(error_code(answer), "local_post_unreadable") << what;
+        EXPECT_EQ(row(id), before) << what;
+    };
+    google_local_posts_.get_times_out = true;
+    expect_unread("a timeout");
+    google_local_posts_.get_times_out = false;
+    google_local_posts_.fail_get = gbp::ApiError{Kind::unavailable, 500, "HTTP 500 INTERNAL"};
+    expect_unread("a 500");
+    google_local_posts_.fail_get = gbp::ApiError{Kind::permission_denied, 403, "HTTP 403 PERMISSION_DENIED"};
+    expect_unread("a 403");
+    google_local_posts_.fail_get = gbp::ApiError{Kind::rate_limited, 429, "HTTP 429 RESOURCE_EXHAUSTED"};
+    expect_unread("a 429");
+    EXPECT_EQ(google_local_posts_.get_calls, 4);
+    EXPECT_EQ(google_local_posts_.list_calls, 0) << "only a NOT_FOUND asks the list";
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, AnAnswerAboutAnotherPostIsNotStored) {
+    const auto id = made_at_google();
+    // "Google" answers the get with a post of the same id at another location.
+    auto stray = test::make_local_post("111", "9002", std::to_string(google_ids_), "A post of another location.");
+    stray.raw = boost::json::value_from(stray);
+    google_local_posts_.posts["9001"].clear();
+    google_local_posts_.posts["9001"].push_back(stray);
+    const auto before = row(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 502u) << answer.body;
+    EXPECT_EQ(error_code(answer), "local_post_unreadable");
+    EXPECT_EQ(count("local_posts"), 1) << "no row is made for the post Google named";
+    EXPECT_EQ(row(id), before);
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, APostWithoutANameAtGoogleIsRefused) {
+    const auto a_draft = draft(spa_, "Never sent.");
+    const auto never = refresh(a_draft);
+    EXPECT_EQ(never.status, 409u);
+    EXPECT_EQ(error_code(never), "local_post_not_at_google");
+    EXPECT_EQ(error_message(never), "Google does not have this post, so there is nothing to read there.");
+
+    const auto open = refresh(in_status("unknown"));
+    EXPECT_EQ(open.status, 409u);
+    EXPECT_EQ(error_code(open), "local_post_not_at_google");
+    EXPECT_EQ(error_message(open), "It is not known yet whether Google has this post, so there is nothing to read there. Try again in a few minutes.");
+    EXPECT_EQ(calls(), 0);
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, ANameOfAnotherLocationIsRefused) {
+    const auto id = insert_local_post(spa_, "origin, status, content, google_name, google_state",
+                                      "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
+                                          ", 'accounts/111/locations/9002/localPosts/888', 'live'");
+    const auto answer = refresh(id);
+    EXPECT_EQ(answer.status, 409u);
+    EXPECT_EQ(error_code(answer), "local_post_not_at_google");
+    EXPECT_THAT(error_message(answer), testing::HasSubstr("not one of its location's"));
+    EXPECT_EQ(calls(), 0);
+}
+
+TEST_F(LocalPostRefresh, ALocationSwitchedOffOrWithoutAccessIsRefused) {
+    const auto id = made_at_google();
+    switch_location(spa_, false);
+    const auto off = refresh(id);
+    EXPECT_EQ(off.status, 409u);
+    EXPECT_EQ(error_code(off), "location_not_synced");
+
+    switch_location(spa_, true);
+    exec(std::format("UPDATE locations SET access_status = 'lost' WHERE id = {}", spa_));
+    const auto lost = refresh(id);
+    EXPECT_EQ(lost.status, 409u);
+    EXPECT_EQ(error_code(lost), "location_not_synced");
+    EXPECT_EQ(calls(), 0);
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, AgainstTheMockItIsNotOffered) {
+    const auto id = made_at_google();
+    api_options_.google_mock = true;
+    build({});
+    browser_ = sign_in();
+    EXPECT_EQ(refresh(999999).status, 404u);
+    const auto refused = refresh(id);
+    EXPECT_EQ(refused.status, 409u);
+    EXPECT_EQ(error_code(refused), "local_posts_unavailable");
+    EXPECT_EQ(calls(), 0);
+}
+
+TEST_F(LocalPostRefresh, AnUnknownIdIsNotFound) {
+    EXPECT_EQ(refresh(999999).status, 404u);
+    const auto id = made_at_google();
+    EXPECT_EQ(call(verb::post, std::format("/api/local-posts/{}/refresh", id)).status, 401u);
+    EXPECT_EQ(call(verb::post, std::format("/api/local-posts/{}/refresh", id), {.cookie = browser_.cookie, .csrf = ""}).status, 403u)
+        << "a change needs the CSRF token";
+    EXPECT_EQ(calls(), 0);
+}
+
+TEST_F(LocalPostRefresh, ReadUnderTheLocationsCurrentIds) {
+    // Google has the post under the location's account now; the engine stored it under an account the location has left.
+    auto current = test::make_local_post("111", "9001", std::to_string(++google_ids_), "Open late on Fridays.");
+    current.raw = boost::json::value_from(current);
+    google_local_posts_.add("9001", current);
+    auto old = current;
+    old.name = std::format("accounts/110/locations/9001/localPosts/{}", google_ids_);
+    old.raw = boost::json::value_from(old);
+    store(old);
+    const auto id = value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_name = '{}'", old.name));
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(google_local_posts_.get_calls, 1) << "asked once, under account 111: under 110 the fake knows no post";
+    EXPECT_EQ(json(answer).at("google_name").as_string(), current.name);
+    EXPECT_EQ(count("local_posts"), 1);
+}
+
+TEST_F(LocalPostRefresh, ADraftEditStaysOnARemovedPostAndCanBeDiscarded) {
+    const auto id = made_at_google();
+    ASSERT_EQ(put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})")).status, 200u);
+    gone_at_google(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("status").as_string(), "removed");
+    EXPECT_EQ(json(answer).at("edit").at("status").as_string(), "draft") << "the refresh does not touch the edit";
+    const auto discarded = del(target(id));
+    EXPECT_EQ(discarded.status, 204u) << discarded.body;
+    EXPECT_EQ(count("local_post_edits"), 0);
 }
