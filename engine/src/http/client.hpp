@@ -56,6 +56,11 @@
 // with the token in lower-case hex, and the address equal to the one built
 // from its parts, as for Google's writes.
 //
+// At Google's media hosts (googleusercontent.com and its subdomains) the
+// client takes one GET, a post's photo at its full size, for a copy (D-114):
+// https://lh<n>.googleusercontent.com/p/<id>=s0, with no token, its answer
+// read into a nameless file up to the caller's cap; nothing else goes there.
+//
 // Against the local mock of Google (PONI_GOOGLE_MOCK_URL, D-087) the callers
 // still address Google; this client sends what the mock stands in for to the
 // mock instead, and refuses every other Google address. The rules above are
@@ -67,10 +72,12 @@
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/ssl/context.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/url/url.hpp>
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -191,7 +198,9 @@ std::optional<std::string_view> why_refused(ClientMethod method, const boost::ur
 std::optional<boost::urls::url> google_mock_address(const boost::urls::url& mock, const boost::urls::url& google);
 
 // True for an address of Google's (googleapis.com, google.com, the metadata
-// server), which against the mock must either be the mock's or not be called.
+// server, and the media hosts at googleusercontent.com, D-114), which against
+// the mock must either be the mock's or not be called. The mock stands in for
+// no media host, so against it a post's photo is never fetched.
 bool is_google_address(const boost::urls::url& url);
 
 struct ClientRequest {
@@ -206,13 +215,32 @@ struct ClientRequest {
     std::shared_ptr<const core::MappedFile> file;
     // Applied to each stage (connect, TLS handshake, write, read) separately.
     std::chrono::seconds timeout{30};
+    // The largest body read; unset keeps the client's 16 MB.
+    std::optional<std::size_t> max_response_bytes;
+    // The answer's body goes into a nameless file on disk instead of ClientResponse::body
+    // (D-101's way, for the photo of a copy, D-114). Only for a GET.
+    bool response_to_file = false;
 };
 
 struct ClientResponse {
     unsigned status = 0;
     std::string body;
+    // The body, when the request asked for a file, whatever the status; `body` is then empty.
+    std::shared_ptr<const core::MappedFile> file;
     bool ok() const { return status >= 200 && status < 300; }
 };
+
+// True for the only request the client sends Google's media hosts, a
+// post's photo at its full size, for a copy (D-114):
+// https://lh<n>.googleusercontent.com/p/<id>=s0, where <n> is one to three
+// digits and <id> as is_plain_id says, the host in lower case as Google
+// writes it, no query, and the address equal to the one built from its parts.
+bool is_media_download_url(const boost::urls::url& url);
+
+// True when a read stopped because the body was longer than the request's
+// max_response_bytes: "too large", not a dropped connection, told apart
+// without a Beast header.
+bool is_body_limit(const boost::system::error_code& code);
 
 // True for the only request the client sends Google Places, a place's time
 // zone (D-109): a GET of https://places.googleapis.com/v1/places/{id}, the id

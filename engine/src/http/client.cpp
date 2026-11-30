@@ -14,6 +14,8 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
+#include <boost/beast/http/error.hpp>
+#include <boost/beast/http/file_body.hpp>
 #include <boost/beast/http/parser.hpp>
 #include <boost/beast/http/read.hpp>
 #include <boost/beast/http/string_body.hpp>
@@ -72,26 +74,42 @@ bhttp::request<bhttp::string_body> build(ClientRequest& request, const std::stri
     return out;
 }
 
+// `message` is built from `request`, whose file, timeout and answer options
+// are read here (build() took only its body).
 template <class Stream>
-asio::awaitable<ClientResponse> exchange(Stream& stream, beast::tcp_stream& tcp_layer, bhttp::request<bhttp::string_body>& request,
-                                         const core::MappedFile* file, std::chrono::seconds timeout) {
+asio::awaitable<ClientResponse> exchange(Stream& stream, beast::tcp_stream& tcp_layer, bhttp::request<bhttp::string_body>& message,
+                                         const ClientRequest& request) {
+    const auto timeout = request.timeout;
     tcp_layer.expires_after(timeout);
-    if (file) {
-        bhttp::request_serializer<bhttp::string_body> serializer{request};
+    if (const auto* file = request.file.get()) {
+        bhttp::request_serializer<bhttp::string_body> serializer{message};
         co_await bhttp::async_write_header(stream, serializer, asio::use_awaitable);
         tcp_layer.expires_after(timeout);
         co_await asio::async_write(stream, asio::buffer(file->bytes().data(), file->size()), asio::use_awaitable);
     } else {
-        co_await bhttp::async_write(stream, request, asio::use_awaitable);
+        co_await bhttp::async_write(stream, message, asio::use_awaitable);
     }
 
     beast::flat_buffer buffer;
+    const auto limit = request.max_response_bytes.value_or(kMaxResponseBytes);
+    if (request.response_to_file) {
+        // To disk, not to memory (D-101): a file that has no name, so it is gone with the
+        // answer whatever happens, mapped once the answer is complete. The parser closes
+        // its descriptor when it goes; the mapping keeps the file.
+        bhttp::response_parser<bhttp::file_body> parser;
+        parser.body_limit(limit);
+        parser.get().body().file().native_handle(core::nameless_file());
+        tcp_layer.expires_after(timeout);
+        co_await bhttp::async_read(stream, buffer, parser, asio::use_awaitable);
+        auto file = core::MappedFile::map(parser.get().body().file().native_handle());
+        co_return ClientResponse{.status = parser.get().result_int(), .body = {}, .file = std::move(file)};
+    }
     bhttp::response_parser<bhttp::string_body> parser;
-    parser.body_limit(kMaxResponseBytes);
+    parser.body_limit(limit);
     tcp_layer.expires_after(timeout);
     co_await bhttp::async_read(stream, buffer, parser, asio::use_awaitable);
     auto response = parser.release();
-    co_return ClientResponse{response.result_int(), std::move(response.body())};
+    co_return ClientResponse{.status = response.result_int(), .body = std::move(response.body())};
 }
 
 // What the mock stands in for (D-087). Pub/Sub, Cloud Storage and the
@@ -128,7 +146,7 @@ std::optional<boost::urls::url> google_mock_address(const boost::urls::url& mock
 bool is_google_address(const boost::urls::url& url) {
     std::string host = text::ascii_lower(url.host());
     while (host.ends_with('.')) host.pop_back();
-    for (const std::string_view domain : {"googleapis.com", "google.com", "google.internal"}) {
+    for (const std::string_view domain : {"googleapis.com", "google.com", "google.internal", "googleusercontent.com"}) {
         if (host == domain || (host.ends_with(domain) && host[host.size() - domain.size() - 1] == '.')) return true;
     }
     return false;
@@ -142,6 +160,9 @@ constexpr std::string_view kGbpHost = "mybusiness.googleapis.com";
 constexpr std::string_view kDirectoryHost = "admin.googleapis.com";
 constexpr std::string_view kPlacesHost = "places.googleapis.com";
 constexpr std::string_view kPlacesRefusal = "the outbound client only sends Google Places a GET of one place's time zone";
+constexpr std::string_view kMediaDomain = "googleusercontent.com";
+constexpr std::string_view kMediaRefusal =
+    "at Google's media hosts the engine takes one GET: a post's photo, https://lh<n>.googleusercontent.com/p/<id>=s0 (D-114)";
 constexpr std::array<std::string_view, 2> kApnsHosts{"api.push.apple.com", "api.sandbox.push.apple.com"};
 
 // ASCII, whatever the locale.
@@ -352,6 +373,27 @@ bool is_places_host(const boost::urls::url& url) {
     return host == kPlacesHost;
 }
 
+bool is_media_download_url(const boost::urls::url& url) {
+    constexpr std::string_view suffix = ".googleusercontent.com";
+    constexpr std::string_view full_size = "=s0";
+    if (url.scheme_id() != boost::urls::scheme::https || url.host_type() != boost::urls::host_type::name) return false;
+    // lh<1 to 3 digits>.googleusercontent.com, as Google writes it: lower case, no trailing dot.
+    const std::string host = url.host();
+    if (!host.starts_with("lh") || !host.ends_with(suffix) || host.size() <= 2 + suffix.size()) return false;
+    const std::string_view digits = std::string_view(host).substr(2, host.size() - 2 - suffix.size());
+    if (digits.size() > 3 || !std::ranges::all_of(digits, [](unsigned char c) { return c >= '0' && c <= '9'; })) return false;
+    const auto segments = url.segments();
+    if (segments.size() != 2 || segments.front() != "p") return false;
+    // has_shape cannot say "an id and then =s0": the same check, written out for this one segment.
+    const std::string photo = segments.back();
+    if (!photo.ends_with(full_size) || !is_plain_id(std::string_view(photo).substr(0, photo.size() - full_size.size()))) return false;
+    boost::urls::url built("https://" + host);
+    built.segments() = {"p", photo};
+    return built.buffer() == url.buffer();
+}
+
+bool is_body_limit(const boost::system::error_code& code) { return code == bhttp::error::body_limit; }
+
 namespace {
 
 // https://places.googleapis.com/v1/places/{id}: no query, so neither a key
@@ -463,6 +505,13 @@ std::optional<std::string_view> why_storage_refused(ClientMethod method, const b
 
 namespace {
 
+// googleusercontent.com or any host under it, however it is written (case, trailing dots): Google's media hosts.
+bool is_media_host(const boost::urls::url& url) {
+    std::string host = text::ascii_lower(url.host());
+    while (host.ends_with('.')) host.pop_back();
+    return host == kMediaDomain || (host.ends_with(kMediaDomain) && host[host.size() - kMediaDomain.size() - 1] == '.');
+}
+
 // The Google hosts the client only reads from, each one request wide.
 std::optional<std::string_view> why_read_only_host_refused(ClientMethod method, const boost::urls::url& url) {
     if (is_directory_host(url) && (method != ClientMethod::get || !is_directory_user_list_url(url))) {
@@ -470,6 +519,8 @@ std::optional<std::string_view> why_read_only_host_refused(ClientMethod method, 
     }
     // The field mask is a header: the whole request is checked in the overload that takes it.
     if (is_places_host(url) && (method != ClientMethod::get || !is_place_url(url))) return kPlacesRefusal;
+    // A post's photo for a copy (D-114), and nothing else on any media host.
+    if (is_media_host(url) && (method != ClientMethod::get || !is_media_download_url(url))) return kMediaRefusal;
     return std::nullopt;
 }
 
@@ -522,6 +573,7 @@ std::optional<std::string_view> why_refused(const ClientRequest& request, std::s
     if (breaks_a_line(request.content_type)) return "the outbound client sends no header that holds a line break";
     if (request.method == ClientMethod::del && (!request.body.empty() || request.file)) return "the outbound client sends a DELETE without a body";
     if (request.file && request.method != ClientMethod::post) return "the outbound client sends a file only in a POST";
+    if (request.response_to_file && request.method != ClientMethod::get) return "the outbound client takes a response into a file only for a GET";
     return std::nullopt;
 }
 
@@ -590,14 +642,14 @@ asio::awaitable<ClientResponse> NetClient::send(ClientRequest request) {
         beast::tcp_stream stream(ex);
         stream.expires_after(timeout);
         co_await stream.async_connect(endpoints, asio::use_awaitable);
-        auto response = co_await exchange(stream, stream, message, request.file.get(), timeout);
+        auto response = co_await exchange(stream, stream, message, request);
         boost::system::error_code ignored;
         stream.socket().shutdown(tcp::socket::shutdown_both, ignored);
         co_return response;
     }
 
     auto stream = co_await connect_tls(tls_, host, port, timeout);
-    auto response = co_await exchange(stream, beast::get_lowest_layer(stream), message, request.file.get(), timeout);
+    auto response = co_await exchange(stream, beast::get_lowest_layer(stream), message, request);
     co_await close_tls(stream);
     co_return response;
 }
@@ -609,6 +661,7 @@ asio::awaitable<std::vector<ClientResponse>> NetClient::send_h2(std::vector<Clie
         // Apple's push service is the one server the engine speaks HTTP/2 to (D-097).
         if (!is_apns_device_url(request.url)) throw std::invalid_argument("the outbound client speaks HTTP/2 only to Apple's push service");
         if (request.file) throw std::invalid_argument("the outbound client sends no file over HTTP/2");
+        if (request.response_to_file) throw std::invalid_argument("the outbound client reads no response into a file over HTTP/2");
         if (request.url.host() != requests.front().url.host()) throw std::invalid_argument("the requests of one HTTP/2 connection go to one host");
     }
     const std::string host = requests.front().url.host();
@@ -660,7 +713,7 @@ asio::awaitable<std::vector<ClientResponse>> NetClient::send_h2(std::vector<Clie
 
     std::vector<ClientResponse> out;
     out.reserve(answers.size());
-    for (auto& answer : answers) out.push_back(ClientResponse{answer.status, std::move(answer.body)});
+    for (auto& answer : answers) out.push_back(ClientResponse{.status = answer.status, .body = std::move(answer.body)});
     co_return out;
 }
 

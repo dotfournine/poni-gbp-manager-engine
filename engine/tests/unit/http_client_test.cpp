@@ -5,6 +5,7 @@
 #include "http/client.hpp"
 #include "loopback.hpp"
 
+#include <boost/asio/error.hpp>
 #include <boost/json/parse.hpp>
 #include <format>
 #include <gtest/gtest.h>
@@ -85,6 +86,52 @@ TEST_F(OutboundClient, ReturnsErrorStatusesInsteadOfThrowing) {
     EXPECT_EQ(response.status, 404u);
     EXPECT_FALSE(response.ok());
     EXPECT_TRUE(response.body.contains("not_found"));
+}
+
+TEST_F(OutboundClient, ReadsAnAnswerIntoAFileWhenAsked) {
+    http::ClientRequest request;
+    request.url = boost::urls::url("http://placeholder/echo");
+    request.response_to_file = true;
+    const auto response = send(std::move(request));
+    ASSERT_TRUE(response.ok());
+    EXPECT_TRUE(response.body.empty()) << "the body is in the file, not in memory";
+    ASSERT_TRUE(response.file);
+    EXPECT_EQ(boost::json::parse(response.file->bytes()).at("method").as_string(), "GET");
+
+    // Whatever the status.
+    http::ClientRequest missing;
+    missing.url = boost::urls::url("http://placeholder/missing");
+    missing.response_to_file = true;
+    const auto refused = send(std::move(missing));
+    EXPECT_EQ(refused.status, 404u);
+    ASSERT_TRUE(refused.file);
+    EXPECT_TRUE(refused.file->bytes().contains("not_found"));
+}
+
+TEST_F(OutboundClient, StopsReadingAtTheCap) {
+    for (const bool to_file : {false, true}) {
+        http::ClientRequest request;
+        request.url = boost::urls::url("http://placeholder/echo");
+        request.max_response_bytes = 10;  // the echo answers with more
+        request.response_to_file = to_file;
+        try {
+            send(std::move(request));
+            ADD_FAILURE() << "read past the cap, to a file: " << to_file;
+        } catch (const boost::system::system_error& e) {
+            EXPECT_TRUE(http::is_body_limit(e.code())) << e.code().message();
+        }
+    }
+    // A dropped connection is not "too large".
+    EXPECT_FALSE(http::is_body_limit(boost::asio::error::connection_reset));
+}
+
+TEST_F(OutboundClient, ARequestWithoutTheNewOptionsReadsAsBefore) {
+    http::ClientRequest request;
+    request.url = boost::urls::url("http://placeholder/echo");
+    const auto response = send(std::move(request));
+    ASSERT_TRUE(response.ok());
+    EXPECT_FALSE(response.file);
+    EXPECT_EQ(boost::json::parse(response.body).at("method").as_string(), "GET");
 }
 
 TEST_F(OutboundClient, ThrowsWhenNothingAnswers) {
@@ -255,5 +302,8 @@ TEST(GoogleMockAddress, KeepsThePathAndQueryUnderTheGoogleHost) {
     EXPECT_TRUE(http::is_google_address(boost::urls::url("https://pubsub.googleapis.com/v1")));
     EXPECT_TRUE(http::is_google_address(boost::urls::url("http://metadata.google.internal/x")));
     EXPECT_FALSE(http::is_google_address(boost::urls::url("https://notgoogleapis.com/x")));
+    // Google's media hosts (D-114): against the mock a post's photo is refused, never fetched.
+    EXPECT_TRUE(http::is_google_address(boost::urls::url("https://lh3.googleusercontent.com/p/x=s0")));
+    EXPECT_FALSE(http::is_google_address(boost::urls::url("https://notgoogleusercontent.com/x")));
     EXPECT_FALSE(http::is_google_address(boost::urls::url("https://dashscope-intl.aliyuncs.com/compatible-mode/v1")));
 }

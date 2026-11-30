@@ -25,6 +25,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <boost/asio/error.hpp>
+#include <boost/beast/http/error.hpp>
 #include <boost/json/value_from.hpp>
 #include <boost/system/system_error.hpp>
 
@@ -46,10 +47,26 @@
 
 namespace poni::test {
 
+// A nameless file holding these bytes, mapped: a body as the server hands a route that takes a file (D-101).
+inline std::shared_ptr<const core::MappedFile> mapped(std::string_view bytes) {
+    const int fd = core::nameless_file();
+    for (std::size_t written = 0; written < bytes.size();) {
+        const auto n = ::write(fd, bytes.data() + written, bytes.size() - written);
+        if (n < 0) throw std::system_error(errno, std::generic_category(), "write of a nameless file");
+        written += static_cast<std::size_t>(n);
+    }
+    auto file = core::MappedFile::map(fd);
+    ::close(fd);
+    return file;
+}
+
 // Answers each request with the next scripted response and remembers the request.
+// An answer is read as the real client reads it: at most the request's cap
+// (Beast's body_limit error beyond it), and into a nameless file when the
+// request asked for one.
 class FakeHttp final : public http::Client {
 public:
-    void reply(unsigned status, std::string body) { responses_.push_back(http::ClientResponse{status, std::move(body)}); }
+    void reply(unsigned status, std::string body) { responses_.push_back(http::ClientResponse{.status = status, .body = std::move(body)}); }
     // The next request goes out and no answer comes back: a transport error, as after a timeout.
     void fail() { responses_.push_back(std::nullopt); }
 
@@ -60,12 +77,16 @@ public:
             refused.push_back(std::move(request));
             throw std::invalid_argument(std::string(*refusal));
         }
+        const auto limit = request.max_response_bytes.value_or(kMaxResponseBytes);
+        const bool to_file = request.response_to_file;
         requests.push_back(std::move(request));
-        if (responses_.empty()) co_return http::ClientResponse{500, R"({"error":"the test scripted no response"})"};
+        if (responses_.empty()) {
+            co_return as_read(http::ClientResponse{.status = 500, .body = R"({"error":"the test scripted no response"})"}, limit, to_file);
+        }
         auto response = std::move(responses_.front());
         responses_.pop_front();
         if (!response) throw boost::system::system_error(boost::asio::error::timed_out);
-        co_return std::move(*response);
+        co_return as_read(std::move(*response), limit, to_file);
     }
 
     // As the real client: every request is checked first, and a failure
@@ -83,7 +104,7 @@ public:
         for (auto& request : batch) {
             requests.push_back(std::move(request));
             if (responses_.empty()) {
-                out.push_back(http::ClientResponse{500, R"({"error":"the test scripted no response"})"});
+                out.push_back(http::ClientResponse{.status = 500, .body = R"({"error":"the test scripted no response"})"});
                 continue;
             }
             auto response = std::move(responses_.front());
@@ -111,6 +132,17 @@ public:
     std::vector<std::size_t> h2_batches;
 
 private:
+    static constexpr std::size_t kMaxResponseBytes = 16 * 1024 * 1024;  // the real client's, when a request sets none
+
+    static http::ClientResponse as_read(http::ClientResponse response, std::size_t limit, bool to_file) {
+        if (response.body.size() > limit) throw boost::system::system_error(boost::beast::http::error::body_limit);
+        if (to_file) {
+            response.file = mapped(response.body);
+            response.body.clear();
+        }
+        return response;
+    }
+
     std::deque<std::optional<http::ClientResponse>> responses_;  // nothing: no answer comes
 };
 
@@ -875,19 +907,6 @@ public:
 };
 
 // A bucket held in memory: what was put under which name, the last write winning.
-// A nameless file holding these bytes, mapped: a body as the server hands a route that takes a file (D-101).
-inline std::shared_ptr<const core::MappedFile> mapped(std::string_view bytes) {
-    const int fd = core::nameless_file();
-    for (std::size_t written = 0; written < bytes.size();) {
-        const auto n = ::write(fd, bytes.data() + written, bytes.size() - written);
-        if (n < 0) throw std::system_error(errno, std::generic_category(), "write of a nameless file");
-        written += static_cast<std::size_t>(n);
-    }
-    auto file = core::MappedFile::map(fd);
-    ::close(fd);
-    return file;
-}
-
 class FakeStore final : public storage::ObjectStore {
 public:
     explicit FakeStore(std::string base = "https://storage.test/public/") : base_(std::move(base)) {}
