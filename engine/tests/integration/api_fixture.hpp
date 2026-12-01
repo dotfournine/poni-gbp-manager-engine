@@ -10,6 +10,7 @@
 #include "http/health.hpp"
 #include "http/router.hpp"
 #include "jobs/analysis.hpp"
+#include "jobs/local_posts.hpp"
 #include "jobs/post_advisor.hpp"
 #include "jobs/reports.hpp"
 
@@ -51,9 +52,11 @@ protected:
         if (!api_pipeline_ && !own_pipeline_) own_pipeline_.emplace(db(), clock_, own_llm_, queue(), jobs::AnalysisOptions{});
         if (!api_reporter_ && !own_reporter_) own_reporter_.emplace(db(), clock_, own_performance_, own_llm_, own_channel_, &own_store_);
         if (!api_advisor_ && !own_advisor_) own_advisor_.emplace(db(), clock_, own_llm_, own_performance_);
+        local_posts_.emplace(db(), clock_, google_local_posts_, google_local_posts_, queue(),
+                             jobs::LocalPostOptions{.media_base = api_public_store_ ? api_public_store_->base_url() : std::string{}});
         http::add_api_routes(*router_, db(), clock_, api_options_, api_pipeline_ ? *api_pipeline_ : *own_pipeline_,
                              api_reporter_ ? *api_reporter_ : *own_reporter_, api_public_store_,
-                             api_advisor_ ? *api_advisor_ : *own_advisor_, directory_, config_.signin_domains);
+                             api_advisor_ ? *api_advisor_ : *own_advisor_, media_, *local_posts_, directory_, config_.signin_domains);
     }
 
     // What the engine was started with; set before build().
@@ -300,6 +303,13 @@ protected:
     FakeIdentityProvider provider_;
     // The Workspace directory the users' routes read (D-106 point 8); empty unless a test lists people in it.
     FakeDirectory directory_;
+    // Google's media host, which a copy of a post made at Google downloads its photos from (D-114); a test
+    // scripts the addresses it serves.
+    FakeMediaDownloader media_;
+    // The posts at "Google" that a person's refresh of one post reads (D-114 point 3), and the jobs' object
+    // that reads them; build() makes it over this fake.
+    FakeLocalPosts google_local_posts_;
+    std::optional<jobs::LocalPosts> local_posts_;
     // What the services of fakes stand on, for a test that brings none of its own.
     FakeLlm own_llm_;
     FakePerformance own_performance_;

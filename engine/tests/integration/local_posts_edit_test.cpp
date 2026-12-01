@@ -55,6 +55,26 @@ protected:
     std::int64_t at_google(const char* location, int id, const std::string& summary, std::string_view state = "LIVE") {
         return at_google(location, make_local_post("111", location, std::to_string(id), summary, state));
     }
+    // A photo of a post at the buffet, as Google shows it: a made-up name of the item, and an address of
+    // its own, which may change while the item stays the same.
+    static gbp::PostMedia photo(std::string_view item, std::string_view address = {}) {
+        return {.mediaFormat = "PHOTO",
+                .googleUrl = std::format("https://lh3.googleusercontent.com/p/{}", address.empty() ? item : address),
+                .name = std::format("accounts/111/locations/{}/media/localPosts/MADEUP{}", kBuffetPosts, item)};
+    }
+    // A post made in Google's own interface at the buffet, with those photos, read by the sync.
+    std::int64_t with_photos(std::vector<gbp::PostMedia> media) {
+        auto made = make_local_post("111", kBuffetPosts, "777", "Now open late on Fridays.");
+        made.media = std::move(media);
+        return at_google(kBuffetPosts, std::move(made));
+    }
+    // Google's names of the items the post shows, as the row holds them.
+    boost::json::value media_names(std::int64_t id) { return boost::json::parse(post(id, "array_to_json(google_media_names)")); }
+    static boost::json::value names_of(std::initializer_list<std::string_view> items) {
+        boost::json::array out;
+        for (const auto item : items) out.emplace_back(item.empty() ? std::string{} : *photo(item).name);
+        return out;
+    }
 
     // A post written here: drafted, approved, sent, taken in by Google and read back.
     std::int64_t sent(std::int64_t location, const domain::LocalPostContent& content = standard()) {
@@ -591,6 +611,215 @@ TEST_F(LocalPostsEdit, APostMadeAtGoogleKeepsItsOwnPhotosWhenAnythingElseIsEdite
               boost::json::parse(R"([{"mediaFormat": "PHOTO", "sourceUrl": "https://storage.googleapis.com/poni-public-test/p/new.jpg"}])"));
     EXPECT_EQ(post(id, "(content->'media_ids')"), std::format("[{}]", photo));
     EXPECT_EQ(post(id, "jsonb_array_length(google_media)"), "1");
+}
+
+// ---- Google's own photos changed while an edit replaces them (D-114 point 4) -------------
+
+TEST_F(LocalPostsEdit, AMediaEditStopsAtApprovalWhenGooglesPhotosChanged) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    const auto written = write(id, [&](auto& c) { c.media_ids = {upload_id}; });
+    ASSERT_TRUE(written) << written.error().message;
+    EXPECT_THAT(written->edit->fields, ElementsAre("media"));
+    EXPECT_EQ(boost::json::parse(edit(id, "array_to_json(base_google_media_names)")), names_of({"A", "B"}));
+
+    // Someone replaces a photo in Google's own interface, and the sync reads it.
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("A"), photo("C")}; });
+    sync(buffet_);
+    const auto refused = approve(id);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, "local_post_changed");
+    EXPECT_THAT(refused.error().message, HasSubstr("changed at Google"));
+    EXPECT_THAT(refused.error().message, HasSubstr("\"media\""));
+    EXPECT_THAT(refused.error().message, HasSubstr("save the edit again"));
+    EXPECT_EQ(edit(id, "status"), "draft");
+    EXPECT_EQ(count("jobs WHERE kind = 'local_posts.edit'"), 0);
+    EXPECT_TRUE(google_.updates.empty());
+}
+
+TEST_F(LocalPostsEdit, AMediaEditStopsInTheJobWhenGooglesPhotosChangedAfterTheApproval) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    approved_edit(id, [&](auto& c) { c.media_ids = {upload_id}; });
+    // Google's photos change after the approval, before the job reads the post.
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("C")}; });
+    run_jobs();
+    EXPECT_TRUE(google_.updates.empty()) << "nothing is sent";
+    EXPECT_EQ(edit(id, "status"), "draft");
+    EXPECT_THAT(edit(id, "status_reason"), HasSubstr("The post changed at Google after the edit was written"));
+    EXPECT_THAT(edit(id, "status_reason"), HasSubstr("\"media\""));
+    EXPECT_EQ(media_names(id), names_of({"C"})) << "the row has what the job read";
+    EXPECT_EQ(audited("local_post.edit_cancelled"), 1);
+    EXPECT_EQ(problems(), 0) << "as for every field the job finds changed at Google, nobody is notified";
+}
+
+TEST_F(LocalPostsEdit, AMediaEditGoesThroughWhenGooglesPhotosDidNotChange) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    edit_and_send(id, [&](auto& c) { c.media_ids = {upload_id}; });
+    ASSERT_EQ(google_.updates.size(), 1u);
+    EXPECT_THAT(google_.updates[0].mask, ElementsAre("media"));
+    EXPECT_FALSE(has_edit(id));
+    EXPECT_EQ(post(id, "(content->'media_ids')"), std::format("[{}]", upload_id));
+    run_jobs();
+    EXPECT_EQ(google_.updates.size(), 1u) << "sent once";
+}
+
+TEST_F(LocalPostsEdit, ATextEditBesideAMediaChangeAtGoogleGoesThroughWithoutMedia) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    ASSERT_TRUE(write(id, [](auto& c) { c.summary = "Now open late on Fridays and Saturdays."; }));
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("A"), photo("C")}; });
+    sync(buffet_);
+    clock_.advance(1s);
+    ASSERT_TRUE(approve(id)) << "an edit that leaves the media alone does not compare them";
+    // And again between the approval and the job's read.
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("D")}; });
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 1u);
+    EXPECT_THAT(google_.updates[0].mask, ElementsAre("summary"));
+    EXPECT_FALSE(google_.updates[0].body.contains("media"));
+    EXPECT_FALSE(has_edit(id));
+    EXPECT_EQ(google_.find(name_of(kBuffetPosts, 777))->media->at(0).name, photo("D").name) << "Google's own photo is untouched";
+}
+
+TEST_F(LocalPostsEdit, SavingAgainAfterAMediaStopLetsItThrough) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("A"), photo("C")}; });
+    sync(buffet_);
+    ASSERT_EQ(approve(id).error().code, "local_post_changed");
+
+    // The person looks at what Google shows now, and saves the edit again against the post as it is now.
+    clock_.advance(1min);
+    const auto again = save_again(id);
+    ASSERT_TRUE(again) << again.error().code << ": " << again.error().message;
+    EXPECT_THAT(again->edit->fields, ElementsAre("media"));
+    EXPECT_EQ(boost::json::parse(edit(id, "array_to_json(base_google_media_names)")), names_of({"A", "C"}));
+    const auto approved = approve(id);
+    ASSERT_TRUE(approved) << approved.error().code << ": " << approved.error().message;
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 1u);
+    EXPECT_THAT(google_.updates[0].mask, ElementsAre("media"));
+    EXPECT_FALSE(has_edit(id));
+}
+
+TEST_F(LocalPostsEdit, AnEditSavedBeforeTheMigrationIsNotCompared) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
+    // As migration 0022 left an edit that was open: no names kept.
+    exec(std::format("UPDATE local_post_edits SET base_google_media_names = NULL WHERE local_post_id = {}", id));
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("C")}; });
+    sync(buffet_);
+    clock_.advance(1s);
+    const auto approved = approve(id);
+    ASSERT_TRUE(approved) << approved.error().code << ": " << approved.error().message;
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 1u) << "approved and sent as before the migration";
+    EXPECT_THAT(google_.updates[0].mask, ElementsAre("media"));
+}
+
+TEST_F(LocalPostsEdit, ReorderedPhotosAtGoogleAreAChange) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("B"), photo("A")}; });
+    sync(buffet_);
+    const auto refused = approve(id);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, "local_post_changed");
+    EXPECT_THAT(refused.error().message, HasSubstr("\"media\""));
+    EXPECT_EQ(count("jobs WHERE kind = 'local_posts.edit'"), 0);
+}
+
+TEST_F(LocalPostsEdit, ANewAddressForTheSameItemsIsNotAChange) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
+    // Google serves the same two items from other addresses.
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("A", "A2"), photo("B", "B2")}; });
+    sync(buffet_);
+    EXPECT_EQ(post(id, "google_media->0->>'url'"), "https://lh3.googleusercontent.com/p/A2") << "the read was stored";
+    clock_.advance(1s);
+    const auto approved = approve(id);
+    ASSERT_TRUE(approved) << approved.error().code << ": " << approved.error().message;
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 1u);
+    EXPECT_THAT(google_.updates[0].mask, ElementsAre("media"));
+}
+
+TEST_F(LocalPostsEdit, AnUnnamedPhotoReplacedAtGoogleIsAChange) {
+    // Should Google give items without a name, each is compared by its address: two unnamed photos
+    // replaced by two others are a change, not two equal blanks.
+    const auto unnamed = [](std::string_view address) {
+        return gbp::PostMedia{.mediaFormat = "PHOTO", .googleUrl = std::format("https://lh3.googleusercontent.com/p/{}", address), .name = {}};
+    };
+    const auto id = with_photos({unnamed("A"), unnamed("B")});
+    const auto upload_id = upload("p/new.jpg");
+    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
+    at_google_change(id, [&](auto& p) { p.media = std::vector{unnamed("C"), unnamed("D")}; });
+    sync(buffet_);
+    const auto refused = approve(id);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, "local_post_changed");
+    EXPECT_THAT(refused.error().message, HasSubstr("\"media\""));
+    EXPECT_EQ(count("jobs WHERE kind = 'local_posts.edit'"), 0);
+    EXPECT_TRUE(google_.updates.empty());
+}
+
+TEST_F(LocalPostsEdit, GooglesMediaNamesAreKeptInOrder) {
+    // An item without a name is there as its address, one with neither is '', and one without an address
+    // still has its name there.
+    auto unnamed = photo("B");
+    unnamed.name.reset();
+    gbp::PostMedia neither{.mediaFormat = "PHOTO", .googleUrl = std::nullopt, .name = std::nullopt};
+    auto no_address = photo("C");
+    no_address.googleUrl.reset();
+    const auto id = with_photos({photo("A"), unnamed, neither, no_address});
+    auto expected = names_of({"A", "", "", "C"});
+    expected.as_array()[1] = "https://lh3.googleusercontent.com/p/B";
+    EXPECT_EQ(media_names(id), expected);
+    EXPECT_EQ(post(id, "jsonb_array_length(google_media)"), "2") << "the addresses Google serves, as before";
+
+    // The edit job's own read is stored, names included.
+    approved_edit(id, [](auto& c) { c.summary = "Now open late on Fridays and Saturdays."; });
+    at_google_change(id, [](auto& p) { p.media = std::vector{photo("E"), photo("D")}; });
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 1u);
+    EXPECT_EQ(media_names(id), names_of({"E", "D"}));
+}
+
+TEST_F(LocalPostsEdit, AMediaEditGoogleDidNotConfirmStopsTheNextApprovalUntilItIsSavedAgain) {
+    const auto id = with_photos({photo("A"), photo("B")});
+    const auto upload_id = upload("p/new.jpg");
+    approved_edit(id, [&](auto& c) { c.media_ids = {upload_id}; });
+    google_.update_times_out = true;
+    google_.timeout_after_updating = true;
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 1u);
+    ASSERT_EQ(edit(id, "status"), "draft");
+    google_.update_times_out = false;
+
+    // The read after it stores the edit's own photo, a new item under a new name.
+    sync(buffet_);
+    ASSERT_EQ(media_names(id).as_array().size(), 1u);
+    EXPECT_THAT(std::string(media_names(id).at(0).as_string()), HasSubstr("/media/localPosts/edited"));
+    EXPECT_EQ(post(id, "(content->'media_ids')"), "[]") << "the engine does not guess which upload Google took";
+
+    // So approving again stops once on the media, and saving again resolves it.
+    clock_.advance(1min);
+    const auto stopped = approve(id);
+    ASSERT_FALSE(stopped);
+    EXPECT_EQ(stopped.error().code, "local_post_changed");
+    EXPECT_THAT(stopped.error().message, HasSubstr("\"media\""));
+    ASSERT_TRUE(save_again(id));
+    const auto approved = approve(id);
+    ASSERT_TRUE(approved) << approved.error().code << ": " << approved.error().message;
+    run_jobs();
+    ASSERT_EQ(google_.updates.size(), 2u);
+    EXPECT_THAT(google_.updates[1].mask, ElementsAre("media"));
+    EXPECT_FALSE(has_edit(id));
 }
 
 TEST_F(LocalPostsEdit, AnotherUploadReplacesThePostsAndTakingItAwayEmptiesTheMedia) {
@@ -2167,7 +2396,11 @@ TEST_F(LocalPostsEdit, ALateRunDoesNotActOnAnotherRunsClaim) {
 TEST_F(LocalPostsEdit, ACopyTakesThePostsContentAndNotItsOpenEdit) {
     const auto id = at_google(kSpaPosts, 1, "Open late on Fridays.");
     ASSERT_TRUE(write(id, [](auto& c) { c.summary = "Open late on Saturdays."; }));
-    const auto copy = as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::copy_local_post(tx, audit, id, test::kMediaBase); });
+    const auto copy = as_staff([&](pqxx::work& tx, audit::Writer& audit) -> repo::Result<model::LocalPost> {
+        const auto source = repo::copy_source(tx, id);
+        if (!source) return std::unexpected(source.error());
+        return repo::copy_local_post(tx, audit, id, *source, {}, {}, test::kMediaBase);
+    });
     ASSERT_TRUE(copy);
     EXPECT_EQ(copy->summary, "Open late on Fridays.");
     EXPECT_FALSE(copy->edit);

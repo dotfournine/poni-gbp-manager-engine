@@ -19,7 +19,8 @@ using namespace api_support;
 
 void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, ApiOptions options, jobs::ReviewPipeline& pipeline,
                     jobs::Reporter& reporter, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor,
-                    workspace::Directory& directory, std::span<const std::string> signin_domains) {
+                    google::MediaDownloader& media, jobs::LocalPosts& local_posts, workspace::Directory& directory,
+                    std::span<const std::string> signin_domains) {
     const Api api{db, clock, std::move(options)};
 
     // ---- clients -----------------------------------------------------------------
@@ -192,7 +193,7 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
     add_reply_routes(router, api, pipeline);
     add_auto_reply_routes(router, api);
     add_go_live_routes(router, api);
-    add_local_post_routes(router, api, public_store, advisor);
+    add_local_post_routes(router, api, public_store, advisor, media, local_posts);
     add_report_routes(router, api, reporter);
     add_user_routes(router, api, directory, signin_domains);
 }

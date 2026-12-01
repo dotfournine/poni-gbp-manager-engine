@@ -4,6 +4,7 @@
 
 #include <boost/system/system_error.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -153,6 +154,45 @@ Step from_error(const ApiError& error) {
     return {again ? Step::Kind::again : Step::Kind::refused, error.message};
 }
 
+// A post read under `name` as a removal reads it before it deletes, and as a person's refresh reads it
+// (D-088 point 7, D-114 point 3): a get, and after a NOT_FOUND the location's list under the same ids.
+// A NOT_FOUND alone proves nothing, because Google answers the same for an address that names no location
+// of the account: the step stays `gone` only if that list loads and does not hold the post.
+struct PostRead {
+    std::optional<gbp::LocalPost> post;  // what the get answered; the step is then `done`
+    Step step;
+};
+
+asio::awaitable<PostRead> read_post(gbp::LocalPostReader& reader, gbp::LocalPostName name) {
+    PostRead out;
+    try {
+        auto read = co_await reader.get_local_post(name);
+        if (read) {
+            out.post = std::move(*read);
+        } else {
+            out.step = from_error(read.error());
+        }
+    } catch (const boost::system::system_error& e) {
+        out.step = {Step::Kind::again, "network error: " + e.code().message()};
+    } catch (const std::exception& e) {
+        // The outbound client would not send it.
+        out.step = {Step::Kind::refused, e.what()};
+    }
+    if (out.step.kind != Step::Kind::gone) co_return out;
+
+    const auto listing = co_await list_all(reader, name.account_id, name.location_id);
+    if (!listing.error.empty()) {
+        out.step = {Step::Kind::again, std::format("Google does not find the post, and the location's posts could not be read to confirm that it is gone: {}", listing.error)};
+    } else {
+        const bool listed = std::ranges::any_of(listing.posts, [&](const gbp::LocalPost& post) {
+            const auto listed_name = gbp::parse_local_post_name(post.name);
+            return listed_name && listed_name->post_id == name.post_id;
+        });
+        if (listed) out.step = {Step::Kind::refused, "Google does not find the post under its address, but still lists it for the location"};
+    }
+    co_return out;
+}
+
 }  // namespace
 
 asio::awaitable<void> LocalPosts::remove(std::int64_t local_post_id, bool last_attempt) {
@@ -167,36 +207,12 @@ asio::awaitable<void> LocalPosts::remove(std::int64_t local_post_id, bool last_a
     // Read first, under the address the delete will use. It shows that the address is a post of this
     // location that exists, so that a NOT_FOUND afterwards is about the post and not about the address;
     // and it makes the row the last copy of what is about to be deleted.
-    Step step;
-    std::optional<gbp::LocalPost> last_copy;
-    try {
-        auto read = co_await reader_.get_local_post(name);
-        if (read) {
-            last_copy = std::move(*read);
-        } else {
-            step = from_error(read.error());
-        }
-    } catch (const boost::system::system_error& e) {
-        step = {Step::Kind::again, "network error: " + e.code().message()};
-    } catch (const std::exception& e) {
-        step = {Step::Kind::refused, e.what()};
-    }
+    // A NOT_FOUND for a post the engine has not just seen is "gone" only once the location's list confirms it.
+    auto read = co_await read_post(reader_, name);
+    Step step = std::move(read.step);
+    std::optional<gbp::LocalPost> last_copy = std::move(read.post);
 
-    if (step.kind == Step::Kind::gone) {
-        // NOT_FOUND for a post the engine has not just seen: Google says the same for an address that
-        // names no location of the account. Only a list of the location, read under the same ids, that
-        // answers and does not hold the post makes it "gone".
-        const auto listing = co_await list_all(reader_, name.account_id, name.location_id);
-        if (!listing.error.empty()) {
-            step = {Step::Kind::again, std::format("Google does not find the post, and the location's posts could not be read to confirm that it is gone: {}", listing.error)};
-        } else {
-            const bool listed = std::ranges::any_of(listing.posts, [&](const gbp::LocalPost& post) {
-                const auto listed_name = gbp::parse_local_post_name(post.name);
-                return listed_name && listed_name->post_id == name.post_id;
-            });
-            if (listed) step = {Step::Kind::refused, "Google does not find the post under its address, but still lists it for the location"};
-        }
-    } else if (last_copy) {
+    if (last_copy) {
         co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
             repo::apply_local_post_before_removal(tx, local_post_id, *last_copy, now);
         });
@@ -231,6 +247,30 @@ asio::awaitable<void> LocalPosts::remove(std::int64_t local_post_id, bool last_a
     } else {
         log::warn("local post could not be removed", {{"local_post_id", local_post_id}, {"error", step.detail}});
     }
+}
+
+asio::awaitable<OnePostRead> LocalPosts::read_one(gbp::LocalPostName name) {
+    OnePostRead out;
+    try {
+        auto read = co_await read_post(reader_, name);
+        if (read.post) {
+            // Stored, an answer about another post would become a row of its own.
+            const auto answered = gbp::parse_local_post_name(read.post->name);
+            if (answered && answered->location_id == name.location_id && answered->post_id == name.post_id) {
+                out.post = std::move(read.post);
+            } else {
+                out.error = "Google answered with another post";
+            }
+        } else if (read.step.kind == Step::Kind::gone) {
+            out.gone = true;
+        } else {
+            out.error = read.step.detail.empty() ? std::string("Google's answer proves nothing") : std::move(read.step.detail);
+        }
+    } catch (const std::exception& e) {
+        // The outbound client would not send the list.
+        out.error = e.what();
+    }
+    co_return out;
 }
 
 asio::awaitable<void> LocalPosts::edit(std::int64_t local_post_id, bool last_attempt) {

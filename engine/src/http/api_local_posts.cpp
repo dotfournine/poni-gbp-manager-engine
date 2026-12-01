@@ -13,6 +13,7 @@
 // and texts, which are asked for by a person, stored nowhere and published
 // by nothing.
 
+#include "connectors/google/media.hpp"
 #include "connectors/storage/store.hpp"
 #include "core/crypto.hpp"
 #include "core/etag.hpp"
@@ -27,13 +28,18 @@
 #include "domain/video_info.hpp"
 #include "http/api.hpp"
 #include "http/api_support.hpp"
+#include "jobs/local_posts.hpp"
 #include "jobs/post_advisor.hpp"
 
 #include <boost/describe/class.hpp>
 #include <boost/json/object.hpp>
 
+#include <chrono>
+#include <expected>
 #include <optional>
 #include <string>
+#include <variant>
+#include <vector>
 
 namespace poni::http {
 
@@ -78,9 +84,153 @@ Response unavailable() {
                            "The engine works against the Google mock, which has no local posts. They need a real Google account.");
 }
 
+// A name for an uploaded file in the public bucket that nobody can guess: p/<32 random bytes>.<ext>.
+std::string new_object_name(std::string_view extension) {
+    return std::format("p/{}.{}", core::base64url_encode(core::random_bytes(32)), extension);
+}
+
+// The record of a photo that passed the upload's checks, without its object's name.
+repo::NewLocalPostMedia photo_record(std::string_view bytes, const domain::ImageInfo& info) {
+    return {.object_name = {},
+            .format = "photo",
+            .content_type = info.content_type,
+            .bytes = static_cast<std::int64_t>(bytes.size()),
+            .width = info.width,
+            .height = info.height,
+            .duration_ms = std::nullopt};
+}
+
+// A copy starts no download of Google's photos once this has passed since its first (D-114): with the
+// download's own deadlines, a copy answers within about two minutes.
+constexpr auto kCopyDownloadsWithin = std::chrono::seconds(60);
+
+Response media_unavailable(std::string_view message) { return Response::error(502, "local_post_media_unavailable", message); }
+
+// What a copy brings of the photos a post shows at Google, put into the public bucket, and what of
+// those files it leaves out, each named (D-114).
+struct GooglePhotos {
+    std::vector<repo::NewLocalPostMedia> brought;
+    std::vector<std::string> left_out;
+};
+
+// Downloads Google's photos one after another, in order, outside any transaction, and puts each that
+// passes the upload's checks into the bucket exactly as Google served it. A failure that may pass is
+// the answer that stops the copy: nothing is recorded, and what was already put stays in the bucket
+// without a row, as after an upload whose transaction fails.
+asio::awaitable<std::expected<GooglePhotos, Response>> bring_google_photos(std::vector<model::LocalPostMediaItem> items,
+                                                                          storage::ObjectStore* public_store,
+                                                                          google::MediaDownloader& media, const core::Clock& clock) {
+    using domain::MediaLeftOut;
+    using Outcome = google::MediaDownload::Outcome;
+    GooglePhotos out;
+    const auto started = clock.now();
+    std::size_t position = 0;
+    for (const auto& item : items) {
+        ++position;
+        // Google gives a still of a video, not the video.
+        if (item.format == "video") {
+            out.left_out.push_back(domain::media_left_out(MediaLeftOut::video, position));
+            continue;
+        }
+        if (!public_store) {
+            out.left_out.push_back(domain::media_left_out(MediaLeftOut::no_bucket, position));
+            continue;
+        }
+        if (clock.now() - started > kCopyDownloadsWithin) {
+            log::warn("a copy's downloads of Google's photos ran too long", {{"photo", position}});
+            co_return std::unexpected(media_unavailable("A photo of the post could not be downloaded from Google just now. No copy was made; try again."));
+        }
+        const auto download = co_await media.download(item.url, domain::kPhotoMaxBytes);
+        std::optional<MediaLeftOut> why;
+        switch (download.outcome) {
+            case Outcome::not_allowed: why = MediaLeftOut::address; break;
+            case Outcome::gone: why = MediaLeftOut::gone; break;
+            case Outcome::too_large: why = MediaLeftOut::too_large; break;
+            case Outcome::failed:
+                // The detail is a status or a network error, never the address.
+                log::warn("a photo of a post could not be downloaded from Google", {{"photo", position}, {"error", download.detail}});
+                co_return std::unexpected(media_unavailable("A photo of the post could not be downloaded from Google just now. No copy was made; try again."));
+            case Outcome::downloaded: break;
+        }
+        // What the file is, from its own bytes, and whether an upload would take it.
+        const auto bytes = download.file ? download.file->bytes() : std::string_view{};
+        const auto info = domain::inspect_image(bytes);
+        if (!why) why = domain::photo_left_out(bytes, info);
+        if (why) {
+            out.left_out.push_back(domain::media_left_out(*why, position, info));
+            continue;
+        }
+        auto record = photo_record(bytes, *info);
+        record.object_name = new_object_name(info->extension);
+        // The bytes as Google served them, from the file they were read into: nothing is resized or converted.
+        std::string failure;
+        try {
+            const auto stored = co_await public_store->put({.name = record.object_name, .content_type = record.content_type, .file = download.file});
+            if (!stored) failure = stored.error().message;
+        } catch (const std::exception& e) {
+            failure = e.what();
+        }
+        if (!failure.empty()) {
+            log::warn("a photo of a post from Google could not be stored", {{"photo", position}, {"error", failure}});
+            co_return std::unexpected(media_unavailable("A photo of the post could not be stored. No copy was made; try again."));
+        }
+        out.brought.push_back(std::move(record));
+    }
+    co_return out;
+}
+
+// A copy in three steps (D-114): the source as a snapshot, Google's photos downloaded and stored outside
+// any transaction, then their uploads and the draft in one transaction, or nothing.
+asio::awaitable<Response> copy_post(const Api& api, const Request& request, std::int64_t id, storage::ObjectStore* public_store,
+                                    google::MediaDownloader& media) {
+    auto source = co_await api.query([id](pqxx::work& tx) { return repo::copy_source(tx, id); });
+    if (!source) co_return respond(source.error());
+    GooglePhotos photos;
+    // A post with uploads shares them, whatever Google shows of it now.
+    if (!source->has_uploads && !source->google_media.empty()) {
+        auto brought = co_await bring_google_photos(source->google_media, public_store, media, api.clock);
+        if (!brought) co_return std::move(brought.error());
+        photos = std::move(*brought);
+    }
+    const std::string media_base = public_store ? public_store->base_url() : std::string{};
+    co_return respond(co_await api.change(request, [id, source = std::move(*source), photos = std::move(photos), media_base](pqxx::work& tx,
+                                                                                                                             audit::Writer& audit) {
+        return repo::copy_local_post(tx, audit, id, source, photos.brought, photos.left_out, media_base);
+    }), 201);
+}
+
+// One post read from Google now, for a person (D-114 point 3): the target and the read outside any
+// transaction, then what the read proved stored in that person's name. Nothing is written to Google.
+asio::awaitable<Response> refresh_post(const Api& api, const Request& request, std::int64_t id, std::string media_base,
+                                       jobs::LocalPosts& local_posts) {
+    if (api.options.google_mock) {
+        // The mock has no posts, so nothing is read. A post that does not exist is a 404 all the same.
+        const bool exists = co_await api.query([id](pqxx::work& tx) { return repo::get_local_post(tx, id, {}).has_value(); });
+        if (!exists) co_return not_found("local post");
+        co_return unavailable();
+    }
+    auto target = co_await api.query([id, media_base](pqxx::work& tx) { return repo::local_post_refresh_target(tx, id, media_base); });
+    if (!target) co_return respond(target.error());
+    // Removed already: Google is not asked again.
+    if (const auto* removed = std::get_if<model::LocalPost>(&*target)) co_return ok(*removed);
+    auto read = co_await local_posts.read_one(std::get<gbp::LocalPostName>(*target));
+    if (!read.error.empty()) {
+        // Google's own words stay in the log.
+        log::warn("a local post could not be read for a person", {{"local_post_id", id}, {"error", read.error}});
+        co_return respond(repo::unavailable("local_post_unreadable",
+                                            "Google could not be asked about the post just now, or its answers do not show whether it is "
+                                            "still there. Nothing was changed; try again.")
+                              .error());
+    }
+    co_return respond(co_await api.change(request, [id, read = std::move(read), media_base](pqxx::work& tx, audit::Writer& audit) {
+        return repo::store_local_post_refresh(tx, audit, id, read.post, read.gone, media_base);
+    }));
+}
+
 }  // namespace
 
-void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor) {
+void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor,
+                           google::MediaDownloader& media, jobs::LocalPosts& local_posts) {
     // Where an uploaded photo is read from: the public bucket's address.
     // Where an uploaded photo of a local post is read from; empty without the bucket.
     const std::string media_base = public_store ? public_store->base_url() : std::string{};
@@ -183,16 +333,24 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    }), 202);
                });
 
-    // A new draft from any post, also one made at Google (D-094). Like writing one, it is not offered
-    // against the mock; nothing goes to Google and nothing is queued.
+    // A new draft from any post, also one made at Google (D-094), which brings Google's photos as new
+    // uploads (D-114). Like writing one, it is not offered against the mock; nothing goes to Google's
+    // APIs and nothing is queued.
     router.add(verb::post, "/api/local-posts/{id}/copy", {Access::user, "local_posts.copy"},
-               [api, media_base](const Request& request) -> asio::awaitable<Response> {
+               [api, public_store, &media](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("local post");
                    if (api.options.google_mock) co_return unavailable();
-                   co_return respond(co_await api.change(request, [id = *id, media_base](pqxx::work& tx, audit::Writer& audit) {
-                       return repo::copy_local_post(tx, audit, id, media_base);
-                   }), 201);
+                   co_return co_await copy_post(api, request, *id, public_store, media);
+               });
+
+    // One post read from Google now, when a person opens it (D-114 point 3). It differs from the location's
+    // refresh below, which queues a read of every post; neither writes anything to Google.
+    router.add(verb::post, "/api/local-posts/{id}/refresh", {Access::user, "local_posts.refresh_one"},
+               [api, media_base, &local_posts](const Request& request) -> asio::awaitable<Response> {
+                   const auto id = path_id(request);
+                   if (!id) co_return not_found("local post");
+                   co_return co_await refresh_post(api, request, *id, media_base, local_posts);
                });
 
     // The only way a local post reaches Google: the body is the content the person read.
@@ -265,16 +423,10 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                        const auto info = domain::inspect_image(bytes);
                        if (!info) co_return invalid("The file is neither a JPG or PNG photo nor an MP4 or QuickTime video.");
                        if (const auto problem = domain::photo_problem(bytes, info)) co_return invalid(*problem);
-                       media = {.object_name = {},
-                                .format = "photo",
-                                .content_type = info->content_type,
-                                .bytes = static_cast<std::int64_t>(bytes.size()),
-                                .width = info->width,
-                                .height = info->height,
-                                .duration_ms = std::nullopt};
+                       media = photo_record(bytes, *info);
                        extension = info->extension;
                    }
-                   media.object_name = std::format("p/{}.{}", core::base64url_encode(core::random_bytes(32)), extension);
+                   media.object_name = new_object_name(extension);
                    // The bytes as they came: nothing is resized, converted or stripped.
                    std::string failure;
                    try {

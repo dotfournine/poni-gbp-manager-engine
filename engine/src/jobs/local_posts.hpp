@@ -41,6 +41,11 @@
 //                         not there 15 minutes after the send), and asks one
 //                         by one for posts the list lacks: a post is marked
 //                         removed only when Google answers NOT_FOUND for it.
+//   (no job)              one post, when a person asks (read_one, D-114
+//                         point 3): read as a removal reads it, a get and
+//                         after a NOT_FOUND the location's list under the
+//                         same ids. Nothing is written anywhere; the route
+//                         stores what was proven.
 //   local_posts.sync_due  every few minutes: enqueues the sync for every
 //                         location that was not read for an hour, or that
 //                         holds a send that is not settled. It also gives
@@ -76,6 +81,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -83,6 +89,13 @@
 namespace poni::jobs {
 
 inline constexpr std::string_view kSyncDueLocalPostsKind = "local_posts.sync_due";
+
+// What one read of a post for a person came to (D-114 point 3).
+struct OnePostRead {
+    std::optional<gbp::LocalPost> post;  // Google has it, under the name asked for
+    bool gone = false;                   // a get answered NOT_FOUND and the location's list, read under the same ids, loaded without it
+    std::string error;                   // anything else: nothing is proven
+};
 
 struct LocalPostOptions {
     // The public bucket's address, from which Google fetches a post's photo.
@@ -112,6 +125,10 @@ public:
     // location that is not synced. Throws when Google could not be read, so
     // the job runs again; the error is kept on the location meanwhile.
     boost::asio::awaitable<repo::LocalPostsSyncOutcome> sync(std::int64_t location_id);
+
+    // Reads one post now, as `remove` reads before it deletes: a get under `name`, and after a NOT_FOUND
+    // the location's list under the same ids. Writes nothing anywhere; never throws for Google's answers.
+    boost::asio::awaitable<OnePostRead> read_one(gbp::LocalPostName name);
 
     // Enqueues a sync for each location that is due, and returns approvals
     // (of a post and of an edit) whose job is gone to the drafts. Returns how

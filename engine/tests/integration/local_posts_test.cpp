@@ -8,6 +8,8 @@
 
 #include <gmock/gmock.h>
 
+#include <functional>
+
 using namespace poni;
 using namespace std::chrono_literals;
 
@@ -790,25 +792,6 @@ TEST_F(LocalPosts, ACopyOfAPostWrittenHereIsANewDraftOfTheCallerWithItsUpload) {
     EXPECT_EQ(log[0].at("after").at("content").at("summary").as_string(), "Fall specials start Monday.");
 }
 
-TEST_F(LocalPosts, ACopyOfAPostMadeAtGoogleBringsNoPhotoOrVideoAndSaysToUploadItAgain) {
-    for (const std::string format : {"photo", "video"}) {
-        const auto source = insert_local_post(
-            buffet_, "origin, status, content, google_name, google_state, google_media",
-            "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
-                std::format(R"(, 'accounts/111/locations/9002/localPosts/{}', 'live', '[{{"format": "{}", "url": "https://lh3.googleusercontent.com/p/x"}}]')",
-                            format == "photo" ? 61 : 62, format));
-        const auto copied = post(std::format("/api/local-posts/{}/copy", source), "");
-        ASSERT_EQ(copied.status, 201u) << copied.body;
-        const auto copy = json(copied);
-        EXPECT_EQ(copy.at("location_id").as_int64(), buffet_);
-        EXPECT_EQ(copy.at("origin").as_string(), "system");
-        EXPECT_TRUE(copy.at("media_ids").as_array().empty()) << format;
-        EXPECT_TRUE(copy.at("media").as_array().empty()) << "Google's copy of the file is not shown as the draft's";
-        EXPECT_THAT(std::string(copy.at("status_reason").as_string()), testing::HasSubstr("upload the " + format + " again"));
-    }
-    EXPECT_EQ(count("local_post_media"), 0) << "nothing was fetched";
-}
-
 TEST_F(LocalPosts, WhatADraftCannotHoldIsLeftOutOfACopyAndNamed) {
     // An alert, with a button only Google writes and a time that has passed.
     auto content = test::standard("Closed for the storm today.");
@@ -889,6 +872,232 @@ TEST_F(LocalPosts, ACopyIsRefusedWhereWritingADraftIsRefused) {
     EXPECT_EQ(off.status, 409u);
     EXPECT_EQ(error_code(off), "location_not_synced") << "as writing a draft for that location";
     EXPECT_EQ(count("local_posts"), 1);
+}
+
+// ---- a copy of a post made at Google brings its photos (D-114) --------------------------------
+
+namespace {
+
+// A made-up address of a photo on Google's media host.
+std::string at_google(std::string_view id) { return std::format("https://lh3.googleusercontent.com/p/{}", id); }
+
+class GoogleCopies : public LocalPosts {
+protected:
+    using Outcome = test::FakeMediaDownloader::Outcome;
+
+    // A post of the buffet made in Google's own interface, showing these files ({format, address}) in order.
+    std::int64_t made_at_google(const std::vector<std::pair<std::string, std::string>>& files) {
+        boost::json::array media;
+        for (const auto& [format, url] : files) media.push_back(boost::json::object{{"format", format}, {"url", url}});
+        return insert_local_post(buffet_, "origin, status, content, google_name, google_state, google_media",
+                                 std::format("'google', 'sent', {}, 'accounts/111/locations/9002/localPosts/{}', 'live', '{}'",
+                                             test::content_sql(test::standard("Made at Google.")), ++google_posts_, boost::json::serialize(media)));
+    }
+    http::Response copy_post(std::int64_t id) { return post(std::format("/api/local-posts/{}/copy", id), ""); }
+    // The reason of a copy that left these out.
+    static std::string left_out(std::int64_t source, std::string_view what) { return std::format("Copied from post {}. Left out: {}.", source, what); }
+    // The bytes an upload's object holds in the bucket.
+    std::string stored_bytes(std::int64_t media) {
+        const auto name = value<std::string>(std::format("SELECT object_name FROM local_post_media WHERE id = {}", media));
+        return std::string(store_.objects.at(name).bytes());
+    }
+    // Nothing of a copy was recorded: no draft beyond `posts`, no upload, no audit entry of either.
+    void expect_nothing_recorded(long posts) {
+        EXPECT_EQ(count("local_posts"), posts);
+        EXPECT_EQ(count("local_post_media"), 0);
+        EXPECT_EQ(count("audit_log WHERE action IN ('local_post.copy', 'local_post_media.upload')"), 0);
+    }
+    int google_posts_ = 800;
+};
+
+}  // namespace
+
+TEST_F(GoogleCopies, ACopyOfAPostMadeAtGoogleBringsItsPhotosInOrder) {
+    const std::vector<std::string> photos{png(1200, 900, 20 * 1024), png(900, 900, 300 * 1024), png(250, 4000, 5 * 1024 * 1024)};
+    const std::vector<std::string> addresses{at_google("first"), at_google("second"), at_google("third")};
+    for (std::size_t i = 0; i < photos.size(); ++i) media_.serve(addresses[i], photos[i]);
+    const auto source = made_at_google({{"photo", addresses[0]}, {"photo", addresses[1]}, {"photo", addresses[2]}});
+
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    const auto copy = json(copied);
+    EXPECT_EQ(media_.asked, addresses) << "one after another, in Google's order";
+    EXPECT_EQ(copy.at("status").as_string(), "draft");
+    EXPECT_EQ(copy.at("origin").as_string(), "system");
+    EXPECT_EQ(copy.at("copied_from_id").as_int64(), source);
+    EXPECT_TRUE(copy.at("status_reason").is_null()) << "nothing was left out";
+    const auto& ids = copy.at("media_ids").as_array();
+    ASSERT_EQ(ids.size(), 3u);
+    const auto& shown = copy.at("media").as_array();
+    ASSERT_EQ(shown.size(), 3u);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto media = ids[i].as_int64();
+        EXPECT_EQ(stored_bytes(media), photos[i]) << "file " << i + 1 << " is stored exactly as Google served it";
+        EXPECT_EQ(value<std::int64_t>(std::format("SELECT created_by FROM local_post_media WHERE id = {}", media)), user_)
+            << "an upload of the person copying";
+        EXPECT_EQ(value<std::string>(std::format("SELECT format FROM local_post_media WHERE id = {}", media)), "photo");
+        EXPECT_THAT(std::string(shown[i].at("url").as_string()), testing::StartsWith("https://storage.googleapis.com/poni-public-test/p/"));
+    }
+    EXPECT_EQ(store_.puts, 3);
+    EXPECT_TRUE(std::ranges::all_of(copy.at("checks").as_array(), [](const auto& check) { return check.at("passed").as_bool(); }));
+
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post_media.upload'"), 3);
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post.copy'"), 1);
+    EXPECT_EQ(value<std::string>(std::format("SELECT origin FROM local_posts WHERE id = {}", source)), "google") << "the source is untouched";
+    EXPECT_EQ(status_of(source), "sent");
+    EXPECT_EQ(count("jobs"), 0) << "nothing is queued: the copy waits for an approval like any draft";
+}
+
+TEST_F(GoogleCopies, AVideoIsLeftOutAndNamed) {
+    media_.serve(at_google("one"), png(1200, 900));
+    media_.serve(at_google("three"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("one")}, {"video", at_google("two")}, {"photo", at_google("three")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_EQ(media_.asked, (std::vector<std::string>{at_google("one"), at_google("three")})) << "a video's still is not downloaded";
+    EXPECT_EQ(json(copied).at("media_ids").as_array().size(), 2u);
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source, "file 2 (Google's still of a video): videos are not copied, so upload the video again"));
+}
+
+TEST_F(GoogleCopies, APhotoGoogleNoLongerServesIsLeftOut) {
+    media_.serve(at_google("here"), png(1200, 900));
+    media_.answer(at_google("gone"), Outcome::gone);
+    const auto source = made_at_google({{"photo", at_google("here")}, {"photo", at_google("gone")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_EQ(json(copied).at("media_ids").as_array().size(), 1u);
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source, "file 2 (a photo): Google no longer serves it, so upload the photo again"));
+}
+
+TEST_F(GoogleCopies, AnAddressOfAnotherShapeIsLeftOut) {
+    media_.answer("https://media.example.invalid/photo.jpg", Outcome::not_allowed);
+    const auto source = made_at_google({{"photo", "https://media.example.invalid/photo.jpg"}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_TRUE(json(copied).at("media_ids").as_array().empty());
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source, "file 1 (a photo): Google's address of it is not one the engine downloads from, so upload the photo again"));
+    EXPECT_EQ(count("local_post_media"), 0);
+}
+
+TEST_F(GoogleCopies, APhotoThatFailsTheChecksIsLeftOut) {
+    std::string gif = "GIF89a";
+    gif.resize(20 * 1024, 'x');
+    media_.serve(at_google("small"), png(1200, 900, 5 * 1024));
+    media_.serve(at_google("narrow"), png(1200, 249));
+    media_.serve(at_google("gif"), gif);
+    media_.answer(at_google("large"), Outcome::too_large);
+    const auto source =
+        made_at_google({{"photo", at_google("small")}, {"photo", at_google("narrow")}, {"photo", at_google("gif")}, {"photo", at_google("large")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_TRUE(json(copied).at("media_ids").as_array().empty());
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source,
+                       "file 1 (a photo): it is smaller than 10 KB, so upload a larger copy; "
+                       "file 2 (a photo): it is 1200 by 249 pixels, under 250 on the short side, so upload a larger copy; "
+                       "file 3 (a photo): Google served neither a JPG nor a PNG, so upload the photo again; "
+                       "file 4 (a photo): it is larger than 5 MB at full size, which Google does not take, so upload a smaller copy"));
+    EXPECT_EQ(store_.puts, 0) << "nothing that fails the checks goes into the bucket";
+    EXPECT_EQ(count("local_post_media"), 0);
+}
+
+TEST_F(GoogleCopies, TheCopyStopsWhenItsDownloadsRunTooLong) {
+    media_.serve(at_google("slow"), png(1200, 900));
+    media_.serve(at_google("next"), png(1200, 900));
+    media_.during = [&](const std::string& url) {
+        if (url == at_google("slow")) clock_.advance(61s);
+    };
+    const auto source = made_at_google({{"photo", at_google("slow")}, {"photo", at_google("next")}});
+    const auto posts = count("local_posts");
+    const auto stopped = copy_post(source);
+    EXPECT_EQ(stopped.status, 502u) << stopped.body;
+    EXPECT_EQ(error_code(stopped), "local_post_media_unavailable");
+    EXPECT_EQ(media_.asked, (std::vector<std::string>{at_google("slow")})) << "no download starts after a minute";
+    expect_nothing_recorded(posts);
+}
+
+TEST_F(GoogleCopies, WithoutAPublicBucketEveryPhotoIsLeftOut) {
+    api_public_store_ = nullptr;
+    build({});
+    browser_ = sign_in();
+    const auto source = made_at_google({{"photo", at_google("a")}, {"photo", at_google("b")}});
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_TRUE(media_.asked.empty()) << "nothing is downloaded that could not be kept";
+    EXPECT_TRUE(json(copied).at("media_ids").as_array().empty());
+    EXPECT_EQ(json(copied).at("status_reason").as_string(),
+              left_out(source,
+                       "file 1 (a photo): the engine has no public bucket to keep a copy in, so upload the photo again; "
+                       "file 2 (a photo): the engine has no public bucket to keep a copy in, so upload the photo again"));
+}
+
+TEST_F(GoogleCopies, ADownloadThatMayPassMakesNoCopy) {
+    media_.serve(at_google("fine"), png(1200, 900));
+    media_.answer(at_google("busy"), Outcome::failed);
+    const auto source = made_at_google({{"photo", at_google("fine")}, {"photo", at_google("busy")}});
+    const auto posts = count("local_posts");
+    const auto failed = copy_post(source);
+    EXPECT_EQ(failed.status, 502u) << failed.body;
+    EXPECT_EQ(error_code(failed), "local_post_media_unavailable");
+    expect_nothing_recorded(posts);
+    EXPECT_EQ(store_.puts, 1) << "the photo already put stays in the bucket without a row, as after a failed upload";
+}
+
+TEST_F(GoogleCopies, AStoreThatFailsMakesNoCopy) {
+    media_.serve(at_google("a"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("a")}});
+    const auto posts = count("local_posts");
+    store_.refuse = true;
+    auto failed = copy_post(source);
+    EXPECT_EQ(failed.status, 502u) << failed.body;
+    EXPECT_EQ(error_code(failed), "local_post_media_unavailable");
+    store_.refuse = false;
+    store_.unreachable = true;
+    failed = copy_post(source);
+    EXPECT_EQ(failed.status, 502u) << failed.body;
+    EXPECT_EQ(error_code(failed), "local_post_media_unavailable");
+    expect_nothing_recorded(posts);
+}
+
+TEST_F(GoogleCopies, ASourceWithUploadsSharesThemAndDownloadsNothing) {
+    const auto upload = insert_upload({});
+    auto content = test::standard("Sent from here.");
+    content.media_ids = {upload};
+    // Google shows its own copy of the upload, and maybe other photos set in its interface since.
+    const auto source = insert_local_post(buffet_, "origin, status, content, google_name, google_state, sent_at, google_media",
+                                          std::format("'system', 'sent', {}, 'accounts/111/locations/9002/localPosts/90', 'live', "
+                                                      "'2026-11-01T00:00:00Z', '[{{\"format\": \"photo\", \"url\": \"{}\"}}]'",
+                                                      test::content_sql(content), at_google("changed")));
+    const auto copied = copy_post(source);
+    ASSERT_EQ(copied.status, 201u) << copied.body;
+    EXPECT_EQ(json(copied).at("media_ids"), boost::json::value(boost::json::array{upload}));
+    EXPECT_TRUE(media_.asked.empty());
+    EXPECT_EQ(count("local_post_media"), 1);
+    EXPECT_TRUE(json(copied).at("status_reason").is_null());
+}
+
+TEST_F(GoogleCopies, ASourceDeletedMeanwhileIsNotFound) {
+    media_.serve(at_google("a"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("a")}});
+    media_.during = [&](const std::string&) { exec(std::format("DELETE FROM local_posts WHERE id = {}", source)); };
+    const auto posts = count("local_posts");
+    const auto gone = copy_post(source);
+    EXPECT_EQ(gone.status, 404u) << gone.body;
+    expect_nothing_recorded(posts - 1);
+}
+
+TEST_F(GoogleCopies, ALocationSwitchedOffMeanwhileIsRefused) {
+    media_.serve(at_google("a"), png(1200, 900));
+    const auto source = made_at_google({{"photo", at_google("a")}});
+    media_.during = [&](const std::string&) { exec(std::format("UPDATE locations SET enabled = false WHERE id = {}", buffet_)); };
+    const auto posts = count("local_posts");
+    const auto off = copy_post(source);
+    EXPECT_EQ(off.status, 409u) << off.body;
+    EXPECT_EQ(error_code(off), "location_not_synced");
+    expect_nothing_recorded(posts);
 }
 
 // ---- deleting a draft (D-094) --------------------------------------------------------------------
@@ -1240,6 +1449,28 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     EXPECT_EQ(log[2].at("actor").as_string(), "staff@xvisionmediaus.com");
 }
 
+TEST_F(LocalPostEdits, TheSnapshotIsTakenOnEverySave) {
+    // What Google shows is kept with every save of the edit, also one that says what the edit already said (D-114 point 4).
+    const auto id = at_google();
+    const auto shows = [&](std::string_view items) {
+        exec(std::format("UPDATE local_posts SET google_media_names = ARRAY[{}]::text[] WHERE id = {}", items, id));
+    };
+    const auto snapshot = [&] {
+        return value<std::string>(std::format("SELECT array_to_json(base_google_media_names)::text FROM local_post_edits WHERE local_post_id = {}", id));
+    };
+    shows("'accounts/111/locations/9001/media/localPosts/MADEUP1'");
+    const auto first = put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})"));
+    ASSERT_EQ(first.status, 200u) << first.body;
+    EXPECT_EQ(snapshot(), R"(["accounts/111/locations/9001/media/localPosts/MADEUP1"])");
+
+    // A read brings other items; the same content saved again takes them.
+    shows("'accounts/111/locations/9001/media/localPosts/MADEUP2', 'accounts/111/locations/9001/media/localPosts/MADEUP3'");
+    const auto second = put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})"));
+    ASSERT_EQ(second.status, 200u) << second.body;
+    EXPECT_EQ(snapshot(), R"(["accounts/111/locations/9001/media/localPosts/MADEUP2","accounts/111/locations/9001/media/localPosts/MADEUP3"])");
+    EXPECT_FALSE(json(second).as_object().contains("google_media_names")) << "the API does not show it";
+}
+
 TEST_F(LocalPostEdits, AnEditIsDiscardedAndTheAuditLogKeepsWhatItSaid) {
     const auto id = at_google();
     ASSERT_EQ(put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})")).status, 200u);
@@ -1398,4 +1629,303 @@ TEST_F(LocalPostEdits, AgainstTheGoogleMockNoEditIsWrittenOrApproved) {
     EXPECT_EQ(count("jobs"), 0);
     // What the engine holds can still be read, with the member there.
     EXPECT_TRUE(read(std::format("/api/local-posts/{}", id)).at("edit").is_null());
+}
+
+// ---- a person's read of one post (D-114 point 3) ------------------------------------------
+
+namespace {
+
+using Kind = gbp::ApiError::Kind;
+
+class LocalPostRefresh : public LocalPostEdits {
+protected:
+    // A post made at Google: "Google" holds it, and the engine holds it as the sync stored it.
+    std::int64_t made_at_google(gbp::LocalPost made) {
+        made.raw = boost::json::value_from(made);
+        google_local_posts_.add("9001", made);
+        store(made);
+        return value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_name = '{}'", made.name));
+    }
+    std::int64_t made_at_google(const std::string& summary = "Open late on Fridays.") {
+        return made_at_google(test::make_local_post("111", "9001", std::to_string(++google_ids_), summary));
+    }
+    // The engine stores a read of Google, as the sync does.
+    void store(const gbp::LocalPost& read) {
+        pqxx::work tx{conn()};
+        repo::apply_local_post(tx, spa_, read, clock_.now());
+        tx.commit();
+    }
+
+    // The post as "Google" holds it now; something changes there with `change`.
+    void change_at_google(std::int64_t id, const std::function<void(gbp::LocalPost&)>& change) {
+        auto* held = google_local_posts_.find(value<std::string>(std::format("SELECT google_name FROM local_posts WHERE id = {}", id)));
+        ASSERT_NE(held, nullptr);
+        change(*held);
+        held->updateTime = "2026-11-09T09:00:00Z";
+        held->raw = boost::json::value_from(*held);
+    }
+    void gone_at_google(std::int64_t id) {
+        EXPECT_TRUE(google_local_posts_.remove(value<std::string>(std::format("SELECT google_name FROM local_posts WHERE id = {}", id))));
+    }
+
+    http::Response refresh(std::int64_t id) { return post(std::format("/api/local-posts/{}/refresh", id), ""); }
+    // The post's whole row and its edit's, to show that nothing changed.
+    std::string row(std::int64_t id) {
+        return value<std::string>(std::format("SELECT row_to_json(p)::text || coalesce((SELECT row_to_json(e)::text FROM local_post_edits e "
+                                              "WHERE e.local_post_id = p.id), '') FROM local_posts p WHERE p.id = {}",
+                                              id));
+    }
+    long refreshes() { return count("audit_log WHERE action = 'local_post.refresh'"); }
+    int calls() { return google_local_posts_.get_calls + google_local_posts_.list_calls; }
+
+    // An offer made at Google, with its dates, which a draft (and so an edit) can hold.
+    gbp::LocalPost an_offer() {
+        auto made = test::make_local_post("111", "9001", std::to_string(++google_ids_), "Ten percent off lunch.");
+        made.topicType = "OFFER";
+        made.event = gbp::PostEvent{.title = "Lunch week",
+                                    .schedule = gbp::TimeInterval{.startDate = gbp::Date{2026, 12, 19},
+                                                                  .startTime = gbp::TimeOfDay{11, 0},
+                                                                  .endDate = gbp::Date{2026, 12, 26},
+                                                                  .endTime = gbp::TimeOfDay{15, 30}},
+                                    .recurrenceInfo = std::nullopt};
+        made.offer = gbp::PostOffer{.couponCode = "LUNCH10", .redeemOnlineUrl = std::nullopt, .termsConditions = "Dine-in only."};
+        return made;
+    }
+};
+
+}  // namespace
+
+TEST_F(LocalPostRefresh, GooglesPostIsStoredAndReturned) {
+    const auto id = made_at_google("Open late on Fridays.");
+    change_at_google(id, [](gbp::LocalPost& p) { p.summary = "Open late on Saturdays."; });
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("id").as_int64(), id);
+    EXPECT_EQ(json(answer).at("summary").as_string(), "Open late on Saturdays.");
+    EXPECT_EQ(json(answer).at("status").as_string(), "sent");
+    EXPECT_EQ(value<std::string>(std::format("SELECT content->>'summary' FROM local_posts WHERE id = {}", id)), "Open late on Saturdays.");
+    EXPECT_EQ(google_local_posts_.get_calls, 1);
+    EXPECT_EQ(google_local_posts_.list_calls, 0) << "a post Google answered with needs no list";
+    EXPECT_TRUE(google_local_posts_.updates.empty() && google_local_posts_.deletes.empty() && google_local_posts_.creates.empty())
+        << "nothing is written to Google";
+    const auto log = read("/api/audit-log?action=local_post.refresh").at("items").as_array();
+    ASSERT_EQ(log.size(), 1u);
+    EXPECT_EQ(log[0].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[0].at("object_id").as_string(), std::to_string(id));
+    EXPECT_EQ(log[0].at("after").at("status").as_string(), "sent");
+    EXPECT_EQ(count("jobs"), 0) << "nothing is queued";
+    EXPECT_EQ(count("local_posts"), 1);
+}
+
+TEST_F(LocalPostRefresh, AnOpenEditShowsThePostAsItIsNow) {
+    const auto id = made_at_google(an_offer());
+    const auto written = put(target(id), edit_request(id, R"({"summary": "Fifteen percent off lunch."})"));
+    ASSERT_EQ(written.status, 200u) << written.body;
+    const auto edit_before = value<std::string>("SELECT row_to_json(e)::text FROM local_post_edits e");
+    change_at_google(id, [](gbp::LocalPost& p) { p.offer->termsConditions = "Dine-in and takeaway."; });
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    const auto shown = json(answer);
+    EXPECT_EQ(shown.at("offer").at("terms_conditions").as_string(), "Dine-in and takeaway.");
+    EXPECT_EQ(shown.at("summary").as_string(), "Ten percent off lunch.") << "the post is what Google has";
+    const auto& edit = shown.at("edit");
+    EXPECT_EQ(edit.at("content").at("offer").at("terms_conditions").as_string(), "Dine-in and takeaway.") << "the edit lies over the post as it is now";
+    EXPECT_EQ(edit.at("content").at("summary").as_string(), "Fifteen percent off lunch.");
+    EXPECT_EQ(edit.at("fields"), boost::json::parse(R"(["summary"])"));
+    EXPECT_EQ(value<std::string>("SELECT row_to_json(e)::text FROM local_post_edits e"), edit_before) << "the edit's row is not touched";
+}
+
+TEST_F(LocalPostRefresh, NotFoundAndAListWithoutItMarksItRemoved) {
+    const auto id = made_at_google();
+    gone_at_google(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("status").as_string(), "removed");
+    EXPECT_EQ(status_of(id), "removed");
+    EXPECT_EQ(google_local_posts_.get_calls, 1);
+    EXPECT_EQ(google_local_posts_.list_calls, 1) << "the NOT_FOUND is confirmed by the location's list";
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post.gone_at_google' AND actor_type = 'system'"), 1);
+    EXPECT_EQ(refreshes(), 1);
+    EXPECT_TRUE(google_local_posts_.deletes.empty());
+}
+
+TEST_F(LocalPostRefresh, ARemovedPostIsReturnedWithoutAskingGoogle) {
+    const auto id = made_at_google();
+    {
+        pqxx::work tx{conn()};
+        ASSERT_TRUE(repo::mark_local_post_removed(tx, id, clock_.now()));
+        tx.commit();
+    }
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("status").as_string(), "removed");
+    EXPECT_EQ(calls(), 0);
+    EXPECT_EQ(refreshes(), 0) << "nothing was read, so nothing is recorded";
+}
+
+TEST_F(LocalPostRefresh, NotFoundWhileTheListFailsChangesNothing) {
+    const auto id = made_at_google();
+    gone_at_google(id);
+    google_local_posts_.fail_list = gbp::ApiError{Kind::unavailable, 503, "HTTP 503 UNAVAILABLE"};
+    const auto before = row(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 502u) << answer.body;
+    EXPECT_EQ(error_code(answer), "local_post_unreadable");
+    EXPECT_THAT(error_message(answer), testing::Not(testing::HasSubstr("503"))) << "Google's own words stay in the log";
+    EXPECT_EQ(row(id), before);
+    EXPECT_EQ(refreshes(), 0);
+    EXPECT_EQ(count("audit_log WHERE action = 'local_post.gone_at_google'"), 0);
+}
+
+TEST_F(LocalPostRefresh, NotFoundWhileTheListStillHoldsItChangesNothing) {
+    const auto id = made_at_google();
+    google_local_posts_.fail_get = test::FakeLocalPosts::not_found();
+    const auto before = row(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 502u) << answer.body;
+    EXPECT_EQ(error_code(answer), "local_post_unreadable");
+    EXPECT_EQ(google_local_posts_.list_calls, 1);
+    EXPECT_EQ(row(id), before);
+    EXPECT_EQ(status_of(id), "sent");
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, ATimeoutOrAnErrorOfGooglesChangesNothing) {
+    const auto id = made_at_google();
+    const auto before = row(id);
+    const auto expect_unread = [&](const std::string& what) {
+        const auto answer = refresh(id);
+        EXPECT_EQ(answer.status, 502u) << what << ": " << answer.body;
+        EXPECT_EQ(error_code(answer), "local_post_unreadable") << what;
+        EXPECT_EQ(row(id), before) << what;
+    };
+    google_local_posts_.get_times_out = true;
+    expect_unread("a timeout");
+    google_local_posts_.get_times_out = false;
+    google_local_posts_.fail_get = gbp::ApiError{Kind::unavailable, 500, "HTTP 500 INTERNAL"};
+    expect_unread("a 500");
+    google_local_posts_.fail_get = gbp::ApiError{Kind::permission_denied, 403, "HTTP 403 PERMISSION_DENIED"};
+    expect_unread("a 403");
+    google_local_posts_.fail_get = gbp::ApiError{Kind::rate_limited, 429, "HTTP 429 RESOURCE_EXHAUSTED"};
+    expect_unread("a 429");
+    EXPECT_EQ(google_local_posts_.get_calls, 4);
+    EXPECT_EQ(google_local_posts_.list_calls, 0) << "only a NOT_FOUND asks the list";
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, AnAnswerAboutAnotherPostIsNotStored) {
+    const auto id = made_at_google();
+    // "Google" answers the get with a post of the same id at another location.
+    auto stray = test::make_local_post("111", "9002", std::to_string(google_ids_), "A post of another location.");
+    stray.raw = boost::json::value_from(stray);
+    google_local_posts_.posts["9001"].clear();
+    google_local_posts_.posts["9001"].push_back(stray);
+    const auto before = row(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 502u) << answer.body;
+    EXPECT_EQ(error_code(answer), "local_post_unreadable");
+    EXPECT_EQ(count("local_posts"), 1) << "no row is made for the post Google named";
+    EXPECT_EQ(row(id), before);
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, APostWithoutANameAtGoogleIsRefused) {
+    const auto a_draft = draft(spa_, "Never sent.");
+    const auto never = refresh(a_draft);
+    EXPECT_EQ(never.status, 409u);
+    EXPECT_EQ(error_code(never), "local_post_not_at_google");
+    EXPECT_EQ(error_message(never), "Google does not have this post, so there is nothing to read there.");
+
+    const auto open = refresh(in_status("unknown"));
+    EXPECT_EQ(open.status, 409u);
+    EXPECT_EQ(error_code(open), "local_post_not_at_google");
+    EXPECT_EQ(error_message(open), "It is not known yet whether Google has this post, so there is nothing to read there. Try again in a few minutes.");
+    EXPECT_EQ(calls(), 0);
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, ANameOfAnotherLocationIsRefused) {
+    const auto id = insert_local_post(spa_, "origin, status, content, google_name, google_state",
+                                      "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
+                                          ", 'accounts/111/locations/9002/localPosts/888', 'live'");
+    const auto answer = refresh(id);
+    EXPECT_EQ(answer.status, 409u);
+    EXPECT_EQ(error_code(answer), "local_post_not_at_google");
+    EXPECT_THAT(error_message(answer), testing::HasSubstr("not one of its location's"));
+    EXPECT_EQ(calls(), 0);
+}
+
+TEST_F(LocalPostRefresh, ALocationSwitchedOffOrWithoutAccessIsRefused) {
+    const auto id = made_at_google();
+    switch_location(spa_, false);
+    const auto off = refresh(id);
+    EXPECT_EQ(off.status, 409u);
+    EXPECT_EQ(error_code(off), "location_not_synced");
+
+    switch_location(spa_, true);
+    exec(std::format("UPDATE locations SET access_status = 'lost' WHERE id = {}", spa_));
+    const auto lost = refresh(id);
+    EXPECT_EQ(lost.status, 409u);
+    EXPECT_EQ(error_code(lost), "location_not_synced");
+    EXPECT_EQ(calls(), 0);
+    EXPECT_EQ(refreshes(), 0);
+}
+
+TEST_F(LocalPostRefresh, AgainstTheMockItIsNotOffered) {
+    const auto id = made_at_google();
+    api_options_.google_mock = true;
+    build({});
+    browser_ = sign_in();
+    EXPECT_EQ(refresh(999999).status, 404u);
+    const auto refused = refresh(id);
+    EXPECT_EQ(refused.status, 409u);
+    EXPECT_EQ(error_code(refused), "local_posts_unavailable");
+    EXPECT_EQ(calls(), 0);
+}
+
+TEST_F(LocalPostRefresh, AnUnknownIdIsNotFound) {
+    EXPECT_EQ(refresh(999999).status, 404u);
+    const auto id = made_at_google();
+    EXPECT_EQ(call(verb::post, std::format("/api/local-posts/{}/refresh", id)).status, 401u);
+    EXPECT_EQ(call(verb::post, std::format("/api/local-posts/{}/refresh", id), {.cookie = browser_.cookie, .csrf = ""}).status, 403u)
+        << "a change needs the CSRF token";
+    EXPECT_EQ(calls(), 0);
+}
+
+TEST_F(LocalPostRefresh, ReadUnderTheLocationsCurrentIds) {
+    // Google has the post under the location's account now; the engine stored it under an account the location has left.
+    auto current = test::make_local_post("111", "9001", std::to_string(++google_ids_), "Open late on Fridays.");
+    current.raw = boost::json::value_from(current);
+    google_local_posts_.add("9001", current);
+    auto old = current;
+    old.name = std::format("accounts/110/locations/9001/localPosts/{}", google_ids_);
+    old.raw = boost::json::value_from(old);
+    store(old);
+    const auto id = value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_name = '{}'", old.name));
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(google_local_posts_.get_calls, 1) << "asked once, under account 111: under 110 the fake knows no post";
+    EXPECT_EQ(json(answer).at("google_name").as_string(), current.name);
+    EXPECT_EQ(count("local_posts"), 1);
+}
+
+TEST_F(LocalPostRefresh, ADraftEditStaysOnARemovedPostAndCanBeDiscarded) {
+    const auto id = made_at_google();
+    ASSERT_EQ(put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})")).status, 200u);
+    gone_at_google(id);
+
+    const auto answer = refresh(id);
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("status").as_string(), "removed");
+    EXPECT_EQ(json(answer).at("edit").at("status").as_string(), "draft") << "the refresh does not touch the edit";
+    const auto discarded = del(target(id));
+    EXPECT_EQ(discarded.status, 204u) << discarded.body;
+    EXPECT_EQ(count("local_post_edits"), 0);
 }

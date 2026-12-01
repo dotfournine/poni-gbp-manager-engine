@@ -1,14 +1,15 @@
 // Stand-ins for everything outside the engine, so tests never call Google
 // or a model: a scripted HTTP client, an in-memory GBP account (reads and
 // the reply to a review), a Pub/Sub subscription, an identity provider, an
-// LLM, a notification channel, the Performance API, a bucket, and the local
-// posts of that account (reads, create and delete).
+// LLM, a notification channel, the Performance API, a bucket, the local
+// posts of that account (reads, create and delete), and Google's media host.
 #pragma once
 
 #include "connectors/gbp/local_posts.hpp"
 #include "connectors/gbp/performance.hpp"
 #include "connectors/gbp/reader.hpp"
 #include "connectors/gbp/writer.hpp"
+#include "connectors/google/media.hpp"
 #include "connectors/google/places.hpp"
 #include "connectors/notify/apns.hpp"
 #include "connectors/notify/channel.hpp"
@@ -28,6 +29,7 @@
 #include <boost/beast/http/error.hpp>
 #include <boost/json/value_from.hpp>
 #include <boost/system/system_error.hpp>
+#include <gtest/gtest.h>
 
 #include <unistd.h>
 
@@ -406,12 +408,13 @@ public:
         post.createTime = now;
         post.updateTime = now;
         post.searchUrl = "https://local.google.com/place?id=1&use=posts&lpsid=new";
-        // Google fetches the file and serves it from an address of its own.
+        // Google fetches the file and serves it from an address of its own, and names the item.
         if (const auto* media = body.if_contains("media"); media && media->is_array()) {
             std::vector<gbp::PostMedia> items;
             for (const auto& item : media->get_array()) {
                 items.push_back({.mediaFormat = std::string(item.at("mediaFormat").as_string()),
-                                 .googleUrl = std::format("https://lh3.googleusercontent.com/p/fake{}", next_id_)});
+                                 .googleUrl = std::format("https://lh3.googleusercontent.com/p/fake{}", next_id_),
+                                 .name = std::format("accounts/{}/locations/{}/media/localPosts/fake{}", account, location_id, ++created_media_)});
             }
             post.media = std::move(items);
         }
@@ -457,12 +460,15 @@ public:
             } else if (field == "offer") {
                 post->offer = value ? std::optional(core::from_json<gbp::PostOffer>(*value).value()) : std::nullopt;
             } else if (field == "media") {
-                // Google fetches each file and serves it from an address of its own.
+                // Google fetches each file and serves it from an address of its own, as a new item.
                 std::vector<gbp::PostMedia> items;
                 if (value) {
                     for (const auto& item : value->as_array()) {
+                        ++edited_media_;
                         items.push_back({.mediaFormat = std::string(item.at("mediaFormat").as_string()),
-                                         .googleUrl = std::format("https://lh3.googleusercontent.com/p/edited{}", ++edited_media_)});
+                                         .googleUrl = std::format("https://lh3.googleusercontent.com/p/edited{}", edited_media_),
+                                         .name = std::format("accounts/{}/locations/{}/media/localPosts/edited{}", name.account_id,
+                                                             name.location_id, edited_media_)});
                     }
                 }
                 post->media = items.empty() ? std::nullopt : std::optional(std::move(items));
@@ -585,6 +591,7 @@ private:
 
     std::int64_t next_id_ = 7001;
     int edited_media_ = 0;
+    int created_media_ = 0;
 };
 
 class FakeSubscriber final : public pubsub::Subscriber {
@@ -903,6 +910,43 @@ public:
         const auto key = std::format("{:04}-{:02}", static_cast<int>(month.year()), static_cast<unsigned>(month.month()));
         auto out = keywords[location_id][key];
         co_return out;
+    }
+};
+
+// Google's media host, as a copy downloads a post's photos (D-114): an answer
+// scripted per address, the bytes of a download in a nameless file, and every
+// address asked for, in order. An address no test scripted fails the test and
+// answers `failed`, so that a copy that starts downloading is noticed.
+class FakeMediaDownloader final : public google::MediaDownloader {
+public:
+    using Outcome = google::MediaDownload::Outcome;
+    struct Answer {
+        Outcome outcome = Outcome::downloaded;
+        std::string bytes;  // for `downloaded`
+    };
+    std::map<std::string, Answer> answers;
+    std::vector<std::string> asked;
+    // Run inside download, before it answers: a change made while a copy downloads.
+    std::function<void(const std::string& url)> during;
+
+    // The address serves these bytes.
+    void serve(const std::string& url, std::string bytes) { answers[url] = {.outcome = Outcome::downloaded, .bytes = std::move(bytes)}; }
+    // The address answers this, without bytes.
+    void answer(const std::string& url, Outcome outcome) { answers[url] = {.outcome = outcome, .bytes = {}}; }
+
+    boost::asio::awaitable<google::MediaDownload> download(std::string google_url, std::size_t max_bytes) override {
+        asked.push_back(google_url);
+        if (during) during(google_url);
+        const auto found = answers.find(google_url);
+        if (found == answers.end()) {
+            ADD_FAILURE() << "a download nobody scripted: " << google_url;
+            co_return google::MediaDownload{.outcome = Outcome::failed, .file = nullptr, .detail = "not scripted"};
+        }
+        const auto& answer = found->second;
+        if (answer.outcome != Outcome::downloaded) co_return google::MediaDownload{.outcome = answer.outcome, .file = nullptr, .detail = "scripted"};
+        // As the real one: reading stops at the cap.
+        if (answer.bytes.size() > max_bytes) co_return google::MediaDownload{.outcome = Outcome::too_large, .file = nullptr, .detail = "over the cap"};
+        co_return google::MediaDownload{.outcome = Outcome::downloaded, .file = mapped(answer.bytes), .detail = "HTTP 200"};
     }
 };
 

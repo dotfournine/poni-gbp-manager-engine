@@ -361,6 +361,10 @@ try {
         check(`PUT ${path} (rejected)`, "/api/local-posts/{id}", "PUT", await call("PUT", path, { body: edited, headers: ifMatch(await etagOf(path)) }));
         // Only the refusal: the check never asks for a post at Google to be deleted.
         check(`POST ${path}/remove (not at Google)`, "/api/local-posts/{id}/remove", "POST", await call("POST", `${path}/remove`));
+        // The same for a read of one post (D-114): a draft has no name at Google, so nothing is asked of Google.
+        const refreshed = await call("POST", `${path}/refresh`);
+        check(`POST ${path}/refresh (not at Google)`, "/api/local-posts/{id}/refresh", "POST", refreshed);
+        expectStatus(`POST ${path}/refresh (not at Google)`, refreshed, 409, "local_post_not_at_google");
         // A copy of the rejected draft is a new draft (D-094); both are then deleted, which touches nothing at Google.
         const copy = await call("POST", `${path}/copy`);
         check(`POST ${path}/copy`, "/api/local-posts/{id}/copy", "POST", copy);
@@ -397,6 +401,23 @@ try {
   const seededPost = (localPosts.json?.items ?? []).find(
     (post) => post.status === "sent" && post.client_name === "Contract Check Spa" && post.google_name === "accounts/contract-account-1/locations/contract-location-1/localPosts/contract-post-1",
   );
+  // A copy of the seeded post made at Google (D-114). Its photos' addresses are on media.example.invalid, not on
+  // Google's media host, so the engine leaves both out for their address and downloads nothing. The copy is a
+  // draft, and is deleted again, so that the edit below sees the post as it was.
+  if (seededPost) {
+    const copied = await call("POST", `/api/local-posts/${seededPost.id}/copy`);
+    check(`POST /api/local-posts/${seededPost.id}/copy (made at Google)`, "/api/local-posts/{id}/copy", "POST", copied);
+    if (copied.status === 201) {
+      const reason = copied.json?.status_reason ?? "";
+      if ((reason.match(/address/g) ?? []).length !== 2) fail(`POST /api/local-posts/${seededPost.id}/copy`, `expected both photos left out for their address: ${reason}`);
+      const copyPath = `/api/local-posts/${copied.json.id}`;
+      check(`DELETE ${copyPath} (the copy of a post made at Google)`, "/api/local-posts/{id}", "DELETE",
+        await call("DELETE", copyPath, { headers: ifMatch(await etagOf(copyPath)) }));
+    } else if (copied.json?.error?.code !== "local_posts_unavailable") {
+      // Against the Google mock a copy is refused before anything; anything else is a failure.
+      fail(`POST /api/local-posts/${seededPost.id}/copy`, `expected 201, got ${copied.status}: ${copied.text.slice(0, 200)}`);
+    }
+  }
   if (!seededPost) {
     if (requireData) fail("PUT /api/local-posts/{id}/edit", "the seeded post at Google is missing; was the seed applied?");
     else console.log("skip  the edit of a post at Google: this database has no seeded post, and the check edits no other");
@@ -464,6 +485,7 @@ try {
   check("POST /api/local-post-media (not a video)", "/api/local-post-media", "POST", await call("POST", "/api/local-post-media", { body: "\u0000\u0000\u0000\u0018ftypisom\u0000\u0000\u0000\u0000isomavc1 and nothing more" }));
   check("POST /api/local-posts/0/remove", "/api/local-posts/{id}/remove", "POST", await call("POST", "/api/local-posts/0/remove"));
   check("POST /api/local-posts/0/copy", "/api/local-posts/{id}/copy", "POST", await call("POST", "/api/local-posts/0/copy"));
+  check("POST /api/local-posts/0/refresh", "/api/local-posts/{id}/refresh", "POST", await call("POST", "/api/local-posts/0/refresh"));
   check("DELETE /api/local-posts/0", "/api/local-posts/{id}", "DELETE", await call("DELETE", "/api/local-posts/0"));
   check("POST /api/locations/0/local-posts/refresh", "/api/locations/{id}/local-posts/refresh", "POST", await call("POST", "/api/locations/0/local-posts/refresh"));
   for (const filter of ["?has_reply=true", "?has_reply=false", "?status=removed"]) {
