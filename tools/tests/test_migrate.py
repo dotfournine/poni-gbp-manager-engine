@@ -358,6 +358,39 @@ def test_report_sections_keep_their_order_and_take_only_known_keys(db):
         )
 
 
+def test_googles_media_names_are_kept_from_the_stored_payload(db):
+    shipped = migrate.load_migrations(SHIPPED)
+    assert migrate.apply_migrations(db, shipped[:21])[-1] == 21
+    location = one(
+        db,
+        "INSERT INTO locations (gbp_location_id, gbp_account_id, title, time_zone, raw, first_seen_at, last_seen_at, "
+        "updated_at) VALUES ('9001', '111', 'A Spa', 'America/New_York', '{}', now(), now(), now()) RETURNING id",
+    )
+    content = '{"topic_type": "standard", "summary": "Open late.", "language_code": "en", "media_ids": []}'
+    posts = {}
+    for key, raw in (
+        # The second item has no name; the third has no address, and its name still counts.
+        ("three", '{"media": [{"name": "n1", "googleUrl": "u1"}, {"googleUrl": "u2"}, {"name": "n3"}]}'),
+        ("none", "{}"),
+        ("no_payload", None),
+    ):
+        posts[key] = db.execute(
+            "INSERT INTO local_posts (location_id, origin, status, content, raw, created_at, updated_at) "
+            "VALUES (%s, 'system', 'draft', %s::jsonb, %s::jsonb, now(), now()) RETURNING id",
+            (location, content, raw),
+        ).fetchone()[0]
+    assert migrate.apply_migrations(db, shipped[:22])[-1] == 22
+
+    select = "SELECT google_media_names FROM local_posts WHERE id = %s"
+    names = {key: db.execute(select, (id,)).fetchone()[0] for key, id in posts.items()}
+    assert names == {"three": ["n1", "", "n3"], "none": [], "no_payload": []}
+    column = db.execute(
+        "SELECT data_type, udt_name, is_nullable FROM information_schema.columns "
+        "WHERE table_name = 'local_post_edits' AND column_name = 'base_google_media_names'"
+    ).fetchone()
+    assert column == ("ARRAY", "_text", "YES")
+
+
 @pytest.mark.parametrize(
     "rows",
     [
