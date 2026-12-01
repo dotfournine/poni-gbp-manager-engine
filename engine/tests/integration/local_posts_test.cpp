@@ -1100,6 +1100,31 @@ TEST_F(GoogleCopies, ALocationSwitchedOffMeanwhileIsRefused) {
     expect_nothing_recorded(posts);
 }
 
+TEST_F(GoogleCopies, ACopyNoDraftCanHoldDownloadsNothing) {
+    // An offer with a code longer than a draft takes, and two photos Google would serve.
+    auto offer = test::standard("Two for one.");
+    offer.topic_type = "offer";
+    offer.event = domain::LocalPostEvent{.title = "Two for one",
+                                         .schedule = {.start_date = "2026-12-01", .start_time = "00:00", .end_date = "2026-12-31", .end_time = "23:59"},
+                                         .recurrence = std::nullopt};
+    offer.offer = domain::LocalPostOffer{.coupon_code = std::string(59, 'A'), .redeem_online_url = std::nullopt, .terms_conditions = std::nullopt};
+    media_.serve(at_google("one"), png(1200, 900));
+    media_.serve(at_google("two"), png(1200, 900));
+    const auto source = insert_local_post(
+        buffet_, "origin, status, content, google_name, google_state, google_media",
+        std::format("'google', 'sent', {}, 'accounts/111/locations/9002/localPosts/{}', 'live', "
+                    "'[{{\"format\": \"photo\", \"url\": \"{}\"}}, {{\"format\": \"photo\", \"url\": \"{}\"}}]'",
+                    test::content_sql(offer), ++google_posts_, at_google("one"), at_google("two")));
+    const auto posts = count("local_posts");
+    const auto refused = copy_post(source);
+    EXPECT_EQ(refused.status, 409u) << refused.body;
+    EXPECT_EQ(error_code(refused), "local_post_not_copyable");
+    EXPECT_THAT(refused.body, testing::HasSubstr("The post cannot be copied as a draft:"));
+    EXPECT_TRUE(media_.asked.empty()) << "nothing is downloaded for a copy that is refused";
+    EXPECT_TRUE(store_.objects.empty()) << "and nothing is put into the bucket";
+    expect_nothing_recorded(posts);
+}
+
 // ---- deleting a draft (D-094) --------------------------------------------------------------------
 
 TEST_F(LocalPosts, ADraftOrARejectedPostIsDeletedAndTheAuditLogKeepsWhatItSaid) {

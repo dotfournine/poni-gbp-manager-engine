@@ -138,9 +138,10 @@ struct CopySource {
 BOOST_DESCRIBE_STRUCT(CopySource, (), (location_id, content, synced, has_uploads, google_media))
 
 // The post a copy is made of, read without a lock. `not_found("local post")`
-// without one; `location_not_synced` when its location is not synced, so that
-// nothing is downloaded for a copy that would be refused.
-Result<CopySource> copy_source(pqxx::transaction_base& tx, std::int64_t id);
+// without one; `location_not_synced` when its location is not synced, and
+// `local_post_not_copyable` when no draft can hold its content at `now`, so
+// that nothing is downloaded for a copy that would be refused.
+Result<CopySource> copy_source(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now);
 
 struct NewLocalPostMedia;
 

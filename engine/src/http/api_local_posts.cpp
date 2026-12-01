@@ -183,7 +183,7 @@ asio::awaitable<std::expected<GooglePhotos, Response>> bring_google_photos(std::
 // any transaction, then their uploads and the draft in one transaction, or nothing.
 asio::awaitable<Response> copy_post(const Api& api, const Request& request, std::int64_t id, storage::ObjectStore* public_store,
                                     google::MediaDownloader& media) {
-    auto source = co_await api.query([id](pqxx::work& tx) { return repo::copy_source(tx, id); });
+    auto source = co_await api.query([id, now = api.clock.now()](pqxx::work& tx) { return repo::copy_source(tx, id, now); });
     if (!source) co_return respond(source.error());
     GooglePhotos photos;
     // A post with uploads shares them, whatever Google shows of it now.
