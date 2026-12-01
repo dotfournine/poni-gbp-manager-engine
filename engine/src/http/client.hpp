@@ -204,7 +204,7 @@ std::optional<boost::urls::url> google_mock_address(const boost::urls::url& mock
 bool is_google_address(const boost::urls::url& url);
 
 // The largest body the client reads when a request sets no max_response_bytes.
-inline constexpr std::size_t kMaxResponseBytes = 16 * 1024 * 1024;
+inline constexpr std::size_t kMaxResponseBytes = std::size_t{16} * 1024 * 1024;
 
 struct ClientRequest {
     ClientMethod method = ClientMethod::get;
