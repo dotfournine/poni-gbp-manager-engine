@@ -408,12 +408,13 @@ public:
         post.createTime = now;
         post.updateTime = now;
         post.searchUrl = "https://local.google.com/place?id=1&use=posts&lpsid=new";
-        // Google fetches the file and serves it from an address of its own.
+        // Google fetches the file and serves it from an address of its own, and names the item.
         if (const auto* media = body.if_contains("media"); media && media->is_array()) {
             std::vector<gbp::PostMedia> items;
             for (const auto& item : media->get_array()) {
                 items.push_back({.mediaFormat = std::string(item.at("mediaFormat").as_string()),
-                                 .googleUrl = std::format("https://lh3.googleusercontent.com/p/fake{}", next_id_)});
+                                 .googleUrl = std::format("https://lh3.googleusercontent.com/p/fake{}", next_id_),
+                                 .name = std::format("accounts/{}/locations/{}/media/localPosts/fake{}", account, location_id, ++created_media_)});
             }
             post.media = std::move(items);
         }
@@ -459,12 +460,15 @@ public:
             } else if (field == "offer") {
                 post->offer = value ? std::optional(core::from_json<gbp::PostOffer>(*value).value()) : std::nullopt;
             } else if (field == "media") {
-                // Google fetches each file and serves it from an address of its own.
+                // Google fetches each file and serves it from an address of its own, as a new item.
                 std::vector<gbp::PostMedia> items;
                 if (value) {
                     for (const auto& item : value->as_array()) {
+                        ++edited_media_;
                         items.push_back({.mediaFormat = std::string(item.at("mediaFormat").as_string()),
-                                         .googleUrl = std::format("https://lh3.googleusercontent.com/p/edited{}", ++edited_media_)});
+                                         .googleUrl = std::format("https://lh3.googleusercontent.com/p/edited{}", edited_media_),
+                                         .name = std::format("accounts/{}/locations/{}/media/localPosts/edited{}", name.account_id,
+                                                             name.location_id, edited_media_)});
                     }
                 }
                 post->media = items.empty() ? std::nullopt : std::optional(std::move(items));
@@ -587,6 +591,7 @@ private:
 
     std::int64_t next_id_ = 7001;
     int edited_media_ = 0;
+    int created_media_ = 0;
 };
 
 class FakeSubscriber final : public pubsub::Subscriber {

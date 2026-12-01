@@ -397,6 +397,13 @@ LocalPostContent local_post_with_edit(const LocalPostContent& base, const LocalP
     return out;
 }
 
+EditObstacle changed_at_google(std::string_view member) {
+    return EditObstacle{EditObstacle::Kind::changed_at_google, std::string(member),
+                        std::format("The post changed at Google after the edit was written: its \"{}\" was changed there, and the edit would "
+                                    "write over that change. Nothing is sent. Load the post and save the edit again, against the post as it is now.",
+                                    member)};
+}
+
 std::expected<std::vector<std::string_view>, EditObstacle> local_post_edit_request(const LocalPostContent& base, const LocalPostContent& edit,
                                                                                  const LocalPostContent& at_google) {
     const auto now = as_a_draft_holds(at_google);
@@ -410,11 +417,7 @@ std::expected<std::vector<std::string_view>, EditObstacle> local_post_edit_reque
     for (std::size_t i = 0; i < changes.size(); ++i) {
         if (!changes[i] || !to_write[i]) continue;
         if (moved[i]) {
-            return std::unexpected(EditObstacle{
-                EditObstacle::Kind::changed_at_google, std::string(kLocalPostEditMembers[i]),
-                std::format("The post changed at Google after the edit was written: its \"{}\" was changed there, and the edit would write over "
-                            "that change. Nothing is sent. Load the post and save the edit again, against the post as it is now.",
-                            kLocalPostEditMembers[i])});
+            return std::unexpected(changed_at_google(kLocalPostEditMembers[i]));
         }
         mask.push_back(kLocalPostEditFields[i]);
     }

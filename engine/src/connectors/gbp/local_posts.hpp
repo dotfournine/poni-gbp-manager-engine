@@ -84,11 +84,15 @@ struct PostOffer {
 };
 BOOST_DESCRIBE_STRUCT(PostOffer, (), (couponCode, redeemOnlineUrl, termsConditions))
 
+// Read only: the create and the edit send media built from the uploads (media_array), never this.
 struct PostMedia {
     std::optional<std::string> mediaFormat;  // PHOTO or VIDEO
     std::optional<std::string> googleUrl;
+    // Google's identity of the item ("accounts/{a}/locations/{l}/media/localPosts/{id}"),
+    // which an edit's comparison of what Google shows reads (D-114 point 4).
+    std::optional<std::string> name;
 };
-BOOST_DESCRIBE_STRUCT(PostMedia, (), (mediaFormat, googleUrl))
+BOOST_DESCRIBE_STRUCT(PostMedia, (), (mediaFormat, googleUrl, name))
 
 struct LocalPost {
     std::string name;  // "accounts/{a}/locations/{l}/localPosts/{p}"
