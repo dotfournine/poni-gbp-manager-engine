@@ -1488,19 +1488,18 @@ std::vector<std::int64_t> release_orphaned_local_post_removals(pqxx::transaction
 
 Result<std::variant<model::LocalPost, gbp::LocalPostName>> local_post_refresh_target(pqxx::transaction_base& tx, std::int64_t id,
                                                                                      std::string_view media_base) {
-    const auto post = db::row_as<RemovalRequest>(tx,
-                                                 // A read asks nothing about a removal: `fresh` is not looked at.
-                                                 "SELECT status, google_name, removal_requested_by, location_id, false AS fresh "
-                                                 "FROM local_posts WHERE id = $1",
-                                                 pqxx::params{id});
-    if (!post) return not_found("local post");
+    const auto rows = tx.exec("SELECT status, google_name, location_id FROM local_posts WHERE id = $1", pqxx::params{id});
+    if (rows.empty()) return not_found("local post");
+    const auto status = rows[0]["status"].as<std::string>();
+    const auto google_name = rows[0]["google_name"].as<OptString>();
+    const auto location_id = rows[0]["location_id"].as<std::int64_t>();
     // Google's NOT_FOUND was proven once; nothing makes a removed post come back.
-    if (post->status == "removed") return *get_local_post(tx, id, media_base);
-    if (!post->google_name) return not_at_google(post->status, "read");
-    const auto location = sending_state(tx, post->location_id);
+    if (status == "removed") return *get_local_post(tx, id, media_base);
+    if (!google_name) return not_at_google(status, "read");
+    const auto location = sending_state(tx, location_id);
     if (!location || !location->synced) return conflict("location_not_synced", std::string(kNotSynced));
     // Read under the location's ids, an answer about a post of another location could only prove something about another post.
-    const auto name = gbp::parse_local_post_name(*post->google_name);
+    const auto name = gbp::parse_local_post_name(*google_name);
     if (!name || name->location_id != location->gbp_location_id) {
         return conflict("local_post_not_at_google", "The post's name at Google is not one of its location's, so the engine does not read it.");
     }
