@@ -352,6 +352,24 @@ TEST(LocalPostEditRequest, AFieldChangedOnBothSidesHasNoMaskAndIsNamed) {
     EXPECT_EQ(domain::local_post_edit_request(base, edit, alert).error().kind, Kind::not_editable);
 }
 
+TEST(LocalPostEditRequest, ChangedAtGoogleNamesTheMember) {
+    // The repository stops a media edit with the same obstacle when Google's own items changed (D-114 point 4).
+    const auto media = domain::changed_at_google("media");
+    EXPECT_EQ(media.kind, Kind::changed_at_google);
+    EXPECT_EQ(media.member, "media");
+    EXPECT_THAT(media.message, HasSubstr("\"media\""));
+    // Word for word what local_post_edit_request says for a field changed on both sides, with the member in its place.
+    const auto base = a_base();
+    const auto edit = with(base, [](auto& c) { c.summary = "Open late on Saturdays."; });
+    const auto theirs = with(base, [](auto& c) { c.summary = "Open late on Sundays."; });
+    const auto stopped = domain::local_post_edit_request(base, edit, theirs);
+    ASSERT_FALSE(stopped);
+    EXPECT_EQ(stopped.error().message, domain::changed_at_google("summary").message);
+    auto expected = stopped.error().message;
+    expected.replace(expected.find("\"summary\""), std::string_view("\"summary\"").size(), "\"media\"");
+    EXPECT_EQ(media.message, expected);
+}
+
 TEST(LocalPostEditRequest, TheEditAsItIsShownIsThePostAsItIsNowWithTheChangedFieldsLaidOver) {
     auto base = a_base();
     base.scheduled_time = "2026-12-19T17:00:00.000000Z";

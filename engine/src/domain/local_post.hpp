@@ -208,8 +208,10 @@ struct EditObstacle {
         // The edit differs from the post in a part an edit does not change.
         // `member` names it: "topic_type", "scheduled_time" or "event.recurrence".
         fixed_part,
-        // Only from local_post_edit_request: the post changed at Google since
-        // the edit was written, in a field the edit would write over.
+        // The post changed at Google since the edit was written, in a field
+        // the edit would write over: from local_post_edit_request, and for
+        // "media" also from the repository's comparison of the names of the
+        // items Google shows with those it showed at the edit's save (D-114).
         // `member` names it by the API's name.
         changed_at_google,
     };
@@ -218,6 +220,10 @@ struct EditObstacle {
     // A sentence for the person who asked.
     std::string message;
 };
+
+// The obstacle for `member` (an API name, as kLocalPostEditMembers has it)
+// changed at Google since the edit was written, with the sentence that names it.
+EditObstacle changed_at_google(std::string_view member);
 
 // What an edit changes: the fields, out of kLocalPostEditFields and in that
 // order, in which `edit` differs from `post`, the post's content as the

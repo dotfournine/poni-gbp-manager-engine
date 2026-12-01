@@ -1449,6 +1449,28 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     EXPECT_EQ(log[2].at("actor").as_string(), "staff@xvisionmediaus.com");
 }
 
+TEST_F(LocalPostEdits, TheSnapshotIsTakenOnEverySave) {
+    // What Google shows is kept with every save of the edit, also one that says what the edit already said (D-114 point 4).
+    const auto id = at_google();
+    const auto shows = [&](std::string_view items) {
+        exec(std::format("UPDATE local_posts SET google_media_names = ARRAY[{}]::text[] WHERE id = {}", items, id));
+    };
+    const auto snapshot = [&] {
+        return value<std::string>(std::format("SELECT array_to_json(base_google_media_names)::text FROM local_post_edits WHERE local_post_id = {}", id));
+    };
+    shows("'accounts/111/locations/9001/media/localPosts/MADEUP1'");
+    const auto first = put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})"));
+    ASSERT_EQ(first.status, 200u) << first.body;
+    EXPECT_EQ(snapshot(), R"(["accounts/111/locations/9001/media/localPosts/MADEUP1"])");
+
+    // A read brings other items; the same content saved again takes them.
+    shows("'accounts/111/locations/9001/media/localPosts/MADEUP2', 'accounts/111/locations/9001/media/localPosts/MADEUP3'");
+    const auto second = put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})"));
+    ASSERT_EQ(second.status, 200u) << second.body;
+    EXPECT_EQ(snapshot(), R"(["accounts/111/locations/9001/media/localPosts/MADEUP2","accounts/111/locations/9001/media/localPosts/MADEUP3"])");
+    EXPECT_FALSE(json(second).as_object().contains("google_media_names")) << "the API does not show it";
+}
+
 TEST_F(LocalPostEdits, AnEditIsDiscardedAndTheAuditLogKeepsWhatItSaid) {
     const auto id = at_google();
     ASSERT_EQ(put(target(id), edit_request(id, R"({"summary": "Open late on Saturdays."})")).status, 200u);

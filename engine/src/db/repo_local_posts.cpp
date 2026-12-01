@@ -854,6 +854,15 @@ boost::json::value content_of_post(pqxx::transaction_base& tx, std::int64_t id) 
     return boost::json::parse(tx.query_value<std::string>("SELECT content::text FROM local_posts WHERE id = $1", pqxx::params{id}));
 }
 
+// Whether the items Google shows for the post (their names, in order) are other than those it showed
+// when the post's edit was last saved. An edit saved before migration 0022 kept none: not compared.
+// The caller holds the post's lock.
+bool media_changed_at_google(pqxx::transaction_base& tx, std::int64_t id) {
+    return tx.query_value<bool>("SELECT e.base_google_media_names IS NOT NULL AND e.base_google_media_names IS DISTINCT FROM p.google_media_names "
+                                "FROM local_post_edits e JOIN local_posts p ON p.id = e.local_post_id WHERE e.local_post_id = $1",
+                                pqxx::params{id});
+}
+
 }  // namespace
 
 Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
@@ -891,10 +900,15 @@ Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit
     const auto report = edit_checks_for(tx, base, *normalized, audit.now(), media_base);
     // Every save rewrites the edit whole, also one that says what the edit already said: its writer, its
     // time and the post it was written against. What was approved before does not outlive it.
-    tx.exec("INSERT INTO local_post_edits (local_post_id, status, content, base_content, fields, checks, written_by, written_at) "
-            "VALUES ($1, 'draft', $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7::timestamptz) "
+    // And the names of what Google shows now, from the post's row under the lock held: an edit that
+    // changes the media stops when they change (D-114 point 4).
+    tx.exec("INSERT INTO local_post_edits (local_post_id, status, content, base_content, base_google_media_names, fields, checks, "
+            "written_by, written_at) "
+            "VALUES ($1, 'draft', $2::jsonb, $3::jsonb, (SELECT google_media_names FROM local_posts WHERE id = $1), $4::jsonb, $5::jsonb, "
+            "$6, $7::timestamptz) "
             "ON CONFLICT (local_post_id) DO UPDATE SET status = 'draft', status_reason = NULL, content = EXCLUDED.content, "
-            "base_content = EXCLUDED.base_content, fields = EXCLUDED.fields, checks = EXCLUDED.checks, written_by = EXCLUDED.written_by, "
+            "base_content = EXCLUDED.base_content, base_google_media_names = EXCLUDED.base_google_media_names, fields = EXCLUDED.fields, "
+            "checks = EXCLUDED.checks, written_by = EXCLUDED.written_by, "
             "written_at = EXCLUDED.written_at, decided_by = NULL, decided_at = NULL, approved_content = NULL, send_started_at = NULL",
             pqxx::params{id, json_text(*normalized), boost::json::serialize(post->content), boost::json::serialize(members_of(*changes)),
                          json_text(report.results), audit.user_id(), to_timestamptz(audit.now())})
@@ -960,6 +974,11 @@ Result<model::LocalPost> approve_local_post_edit(pqxx::transaction_base& tx, aud
         return conflict("local_post_edit_unchanged", "The edit says what the post already says, so there is nothing to send. Discard it.");
     }
     if (!to_send) return conflict("local_post_changed", to_send.error().message);
+    // An upload id says nothing of Google's own copies: an edit that replaces the media also stops when
+    // what Google shows changed since the edit was saved (D-114 point 4).
+    if (std::ranges::contains(*changes, std::string_view("media")) && media_changed_at_google(tx, id)) {
+        return conflict("local_post_changed", domain::changed_at_google("media").message);
+    }
     if (to_send->empty()) {
         return conflict("local_post_edit_unchanged", "The post already says what the edit changes, so there is nothing to send. Discard it.");
     }
@@ -1102,6 +1121,13 @@ LocalPostEditRequest prepare_local_post_edit(pqxx::transaction_base& tx, std::in
     if (!mask) {
         const auto why = mask.error().kind == domain::EditObstacle::Kind::changed_at_google ? mask.error().message
                                                                                              : std::format("{} Nothing was sent.", mask.error().message);
+        cancel_edit(tx, id, why, now);
+        return settled(why);
+    }
+    // The same for Google's own copies, against this read's names, which the row now holds (D-114 point 4).
+    if (const auto changes = domain::local_post_edit_mask(read_content(edit.base_content), read_content(edit.content));
+        changes && std::ranges::contains(*changes, std::string_view("media")) && media_changed_at_google(tx, id)) {
+        const auto why = domain::changed_at_google("media").message;
         cancel_edit(tx, id, why, now);
         return settled(why);
     }
@@ -1528,12 +1554,18 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
     if (!std::ranges::contains(kLocalPostTopicTypes, std::string_view(content.topic_type))) content.topic_type = "standard";
     const auto state = gbp::to_google_state(post);
     boost::json::array media;
+    // Google's identity of each item, in order, also of one without an address (D-114 point 4). An item
+    // without a name is kept as its address (a name never begins with "https://"), so that unnamed items
+    // do not all compare equal whatever photos they are; with neither, ''.
+    std::vector<std::string> media_names;
     if (post.media) {
         for (const auto& item : *post.media) {
+            media_names.push_back(item.name.value_or(item.googleUrl.value_or("")));
             if (!item.googleUrl) continue;
             media.push_back(boost::json::object{{"format", item.mediaFormat == "VIDEO" ? "video" : "photo"}, {"url", *item.googleUrl}});
         }
     }
+    const auto names = json_text(media_names);
     const auto created = post.createTime ? domain::canonical_timestamp(*post.createTime) : OptString{};
     const auto updated = post.updateTime ? domain::canonical_timestamp(*post.updateTime) : OptString{};
     const auto raw = boost::json::serialize(post.raw);
@@ -1547,12 +1579,13 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
                                   "ORDER BY (google_name = $1) DESC, id LIMIT 1 FOR UPDATE",
                                   pqxx::params{post.name, location_id, parsed ? parsed->post_id : std::string{}});
     if (existing.empty()) {
-        tx.exec("INSERT INTO local_posts (location_id, origin, status, google_name, google_state, search_url, google_media, "
-                "google_created_at, google_updated_at, raw, synced_at, created_at, updated_at, content) "
-                "VALUES ($1, 'google', 'sent', $2, $3, $4, $5::jsonb, $6::timestamptz, $7::timestamptz, $8::jsonb, "
-                "$9::timestamptz, $9::timestamptz, $9::timestamptz, $10::jsonb)",
+        tx.exec(std::format("INSERT INTO local_posts (location_id, origin, status, google_name, google_state, search_url, google_media, "
+                            "google_media_names, google_created_at, google_updated_at, raw, synced_at, created_at, updated_at, content) "
+                            "VALUES ($1, 'google', 'sent', $2, $3, $4, $5::jsonb, {}, $6::timestamptz, $7::timestamptz, $8::jsonb, "
+                            "$9::timestamptz, $9::timestamptz, $9::timestamptz, $10::jsonb)",
+                            db::text_array("$11")),
                 pqxx::params{location_id, post.name, state, post.searchUrl, boost::json::serialize(media), created, updated, raw, now_text,
-                             json_text(content)})
+                             json_text(content), names})
             .no_rows();
         return {.inserted = true, .rejected_now = false};
     }
@@ -1563,13 +1596,14 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
     // The content is Google's from now on, so a change made at Google shows.
     // What was approved stays in approved_content and in the audit log. Which
     // uploads the post carries stay too (the UPDATE keeps the row's own): that is ours to know, Google's post does not say.
-    tx.exec("UPDATE local_posts SET google_name = $9, google_state = $2, search_url = $3, google_media = $4::jsonb, "
-            "google_created_at = $5::timestamptz, google_updated_at = $6::timestamptz, "
-            "updated_at = CASE WHEN raw IS DISTINCT FROM $7::jsonb THEN $8::timestamptz ELSE updated_at END, "
-            "raw = $7::jsonb, synced_at = $8::timestamptz, "
-            "content = jsonb_set($10::jsonb, '{media_ids}', coalesce(content->'media_ids', '[]'::jsonb)) WHERE id = $1",
+    tx.exec(std::format("UPDATE local_posts SET google_name = $9, google_state = $2, search_url = $3, google_media = $4::jsonb, "
+                        "google_media_names = {}, google_created_at = $5::timestamptz, google_updated_at = $6::timestamptz, "
+                        "updated_at = CASE WHEN raw IS DISTINCT FROM $7::jsonb THEN $8::timestamptz ELSE updated_at END, "
+                        "raw = $7::jsonb, synced_at = $8::timestamptz, "
+                        "content = jsonb_set($10::jsonb, '{{media_ids}}', coalesce(content->'media_ids', '[]'::jsonb)) WHERE id = $1",
+                        db::text_array("$11")),
             pqxx::params{id, state, post.searchUrl, boost::json::serialize(media), created, updated, raw, now_text, post.name,
-                         json_text(content)})
+                         json_text(content), names})
         .no_rows();
     if (rejected_now) {
         system_audit(tx, "local_post.rejected_by_google", id, {{"google_name", post.name}}, now);
