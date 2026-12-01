@@ -204,12 +204,16 @@ DraftCopy fit_for_draft(LocalPostContent content, core::TimePoint now) {
 }
 
 std::optional<MediaLeftOut> photo_left_out(std::string_view bytes, const std::optional<ImageInfo>& info) {
-    // In photo_problem's order, so that a copy and an upload name the same limit first.
-    if (!info) return MediaLeftOut::not_an_image;
-    if (bytes.size() < kPhotoMinBytes) return MediaLeftOut::too_small;
-    if (bytes.size() > kPhotoMaxBytes) return MediaLeftOut::too_large;
-    if (std::min(info->width, info->height) < kPhotoMinSide) return MediaLeftOut::too_narrow;
-    return std::nullopt;
+    const auto limit = broken_photo_limit(bytes, info);
+    if (!limit) return std::nullopt;
+    // No default: a new limit does not build until a copy can name it.
+    switch (*limit) {
+        case PhotoLimit::not_an_image: return MediaLeftOut::not_an_image;
+        case PhotoLimit::too_small: return MediaLeftOut::too_small;
+        case PhotoLimit::too_large: return MediaLeftOut::too_large;
+        case PhotoLimit::too_narrow: return MediaLeftOut::too_narrow;
+    }
+    std::unreachable();
 }
 
 std::string media_left_out(MediaLeftOut why, std::size_t position, const std::optional<ImageInfo>& info) {

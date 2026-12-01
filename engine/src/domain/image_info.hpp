@@ -30,6 +30,14 @@ inline constexpr std::size_t kPhotoMinBytes = 10 * 1024;
 inline constexpr std::size_t kPhotoMaxBytes = 5 * 1024 * 1024;
 inline constexpr int kPhotoMinSide = 250;
 
+// Which of those limits a file breaks.
+enum class PhotoLimit { not_an_image, too_small, too_large, too_narrow };
+
+// The first of Google's limits for a post's photo that the file breaks,
+// asked in the one order every caller names them in (an upload and a copy
+// alike); nothing if the file is inside every limit.
+std::optional<PhotoLimit> broken_photo_limit(std::string_view bytes, const std::optional<ImageInfo>& info);
+
 // Why the file can't be a post's photo, as a sentence for the person who
 // uploaded it; nothing if it can.
 std::optional<std::string> photo_problem(std::string_view bytes, const std::optional<ImageInfo>& info);

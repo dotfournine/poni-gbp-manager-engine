@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <utility>
 
 namespace poni::domain {
 
@@ -65,14 +66,26 @@ std::optional<ImageInfo> inspect_image(std::string_view bytes) {
     return inspect_jpeg(bytes);
 }
 
-std::optional<std::string> photo_problem(std::string_view bytes, const std::optional<ImageInfo>& info) {
-    if (!info) return "The file is not a JPG or a PNG image.";
-    if (bytes.size() < kPhotoMinBytes) return "The photo is smaller than 10 KB, which Google does not take.";
-    if (bytes.size() > kPhotoMaxBytes) return "The photo is larger than 5 MB, which Google does not take.";
-    if (std::min(info->width, info->height) < kPhotoMinSide) {
-        return std::format("The photo is {} by {} pixels; Google wants at least 250 on the short side.", info->width, info->height);
-    }
+std::optional<PhotoLimit> broken_photo_limit(std::string_view bytes, const std::optional<ImageInfo>& info) {
+    if (!info) return PhotoLimit::not_an_image;
+    if (bytes.size() < kPhotoMinBytes) return PhotoLimit::too_small;
+    if (bytes.size() > kPhotoMaxBytes) return PhotoLimit::too_large;
+    if (std::min(info->width, info->height) < kPhotoMinSide) return PhotoLimit::too_narrow;
     return std::nullopt;
+}
+
+std::optional<std::string> photo_problem(std::string_view bytes, const std::optional<ImageInfo>& info) {
+    const auto limit = broken_photo_limit(bytes, info);
+    if (!limit) return std::nullopt;
+    // No default: a new limit does not build until it has its sentence.
+    switch (*limit) {
+        case PhotoLimit::not_an_image: return "The file is not a JPG or a PNG image.";
+        case PhotoLimit::too_small: return "The photo is smaller than 10 KB, which Google does not take.";
+        case PhotoLimit::too_large: return "The photo is larger than 5 MB, which Google does not take.";
+        case PhotoLimit::too_narrow:
+            return std::format("The photo is {} by {} pixels; Google wants at least 250 on the short side.", info->width, info->height);
+    }
+    std::unreachable();
 }
 
 }  // namespace poni::domain
