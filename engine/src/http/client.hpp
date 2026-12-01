@@ -203,6 +203,9 @@ std::optional<boost::urls::url> google_mock_address(const boost::urls::url& mock
 // no media host, so against it a post's photo is never fetched.
 bool is_google_address(const boost::urls::url& url);
 
+// The largest body the client reads when a request sets no max_response_bytes.
+inline constexpr std::size_t kMaxResponseBytes = 16 * 1024 * 1024;
+
 struct ClientRequest {
     ClientMethod method = ClientMethod::get;
     boost::urls::url url;  // https://, or http:// for loopback and the metadata server
@@ -215,7 +218,7 @@ struct ClientRequest {
     std::shared_ptr<const core::MappedFile> file;
     // Applied to each stage (connect, TLS handshake, write, read) separately.
     std::chrono::seconds timeout{30};
-    // The largest body read; unset keeps the client's 16 MB.
+    // The largest body read; unset keeps the client's kMaxResponseBytes.
     std::optional<std::size_t> max_response_bytes;
     // The answer's body goes into a nameless file on disk instead of ClientResponse::body
     // (D-101's way, for the photo of a copy, D-114). Only for a GET.

@@ -79,7 +79,7 @@ public:
             refused.push_back(std::move(request));
             throw std::invalid_argument(std::string(*refusal));
         }
-        const auto limit = request.max_response_bytes.value_or(kMaxResponseBytes);
+        const auto limit = request.max_response_bytes.value_or(http::kMaxResponseBytes);
         const bool to_file = request.response_to_file;
         requests.push_back(std::move(request));
         if (responses_.empty()) {
@@ -134,8 +134,6 @@ public:
     std::vector<std::size_t> h2_batches;
 
 private:
-    static constexpr std::size_t kMaxResponseBytes = 16 * 1024 * 1024;  // the real client's, when a request sets none
-
     static http::ClientResponse as_read(http::ClientResponse response, std::size_t limit, bool to_file) {
         if (response.body.size() > limit) throw boost::system::system_error(boost::beast::http::error::body_limit);
         if (to_file) {

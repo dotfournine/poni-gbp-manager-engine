@@ -46,7 +46,12 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr std::size_t kMaxResponseBytes = 16 * 1024 * 1024;
+// Whether the URL's host is `domain` or a name under it, whatever its case and trailing dots.
+bool host_under(const boost::urls::url& url, std::string_view domain) {
+    std::string host = text::ascii_lower(url.host());
+    while (host.ends_with('.')) host.pop_back();
+    return host == domain || (host.ends_with(domain) && host[host.size() - domain.size() - 1] == '.');
+}
 
 bhttp::request<bhttp::string_body> build(ClientRequest& request, const std::string& host) {
     const auto verb = request.method == ClientMethod::post    ? bhttp::verb::post
@@ -144,10 +149,8 @@ std::optional<boost::urls::url> google_mock_address(const boost::urls::url& mock
 }
 
 bool is_google_address(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
     for (const std::string_view domain : {"googleapis.com", "google.com", "google.internal", "googleusercontent.com"}) {
-        if (host == domain || (host.ends_with(domain) && host[host.size() - domain.size() - 1] == '.')) return true;
+        if (host_under(url, domain)) return true;
     }
     return false;
 }
@@ -506,11 +509,7 @@ std::optional<std::string_view> why_storage_refused(ClientMethod method, const b
 namespace {
 
 // googleusercontent.com or any host under it, however it is written (case, trailing dots): Google's media hosts.
-bool is_media_host(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
-    return host == kMediaDomain || (host.ends_with(kMediaDomain) && host[host.size() - kMediaDomain.size() - 1] == '.');
-}
+bool is_media_host(const boost::urls::url& url) { return host_under(url, kMediaDomain); }
 
 // The Google hosts the client only reads from, each one request wide.
 std::optional<std::string_view> why_read_only_host_refused(ClientMethod method, const boost::urls::url& url) {

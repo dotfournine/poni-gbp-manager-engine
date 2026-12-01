@@ -1579,6 +1579,10 @@ TEST(OutboundMedia, OnlyTheSuffixMakesAMediaHost) {
     const auto refusal = http::why_refused(http::ClientMethod::get, boost::urls::url("https://evil.googleusercontent.com/x"));
     ASSERT_TRUE(refusal);
     EXPECT_THAT(std::string(*refusal), HasSubstr(kMediaRule));
+    // The host however it is written: case and a trailing dot do not make another host.
+    const auto written_otherwise = http::why_refused(http::ClientMethod::get, boost::urls::url("https://EVIL.GoogleUserContent.com./x"));
+    ASSERT_TRUE(written_otherwise);
+    EXPECT_THAT(std::string(*written_otherwise), HasSubstr(kMediaRule));
 }
 
 TEST(OutboundMedia, TheClientRefusesThemBeforeOpeningAConnection) {

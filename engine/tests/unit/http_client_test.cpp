@@ -302,6 +302,10 @@ TEST(GoogleMockAddress, KeepsThePathAndQueryUnderTheGoogleHost) {
     EXPECT_TRUE(http::is_google_address(boost::urls::url("https://pubsub.googleapis.com/v1")));
     EXPECT_TRUE(http::is_google_address(boost::urls::url("http://metadata.google.internal/x")));
     EXPECT_FALSE(http::is_google_address(boost::urls::url("https://notgoogleapis.com/x")));
+    // Whatever the case and a trailing dot; the domain itself counts, a name that only begins with it does not.
+    EXPECT_TRUE(http::is_google_address(boost::urls::url("https://LH3.GoogleUserContent.COM./p/x")));
+    EXPECT_TRUE(http::is_google_address(boost::urls::url("https://googleapis.com/x")));
+    EXPECT_FALSE(http::is_google_address(boost::urls::url("https://googleapis.com.evil.example/x")));
     // Google's media hosts (D-114): against the mock a post's photo is refused, never fetched.
     EXPECT_TRUE(http::is_google_address(boost::urls::url("https://lh3.googleusercontent.com/p/x=s0")));
     EXPECT_FALSE(http::is_google_address(boost::urls::url("https://notgoogleusercontent.com/x")));
