@@ -1451,6 +1451,22 @@ TEST_F(LocalPostsEdit, ContentThatIsNotTheContentApprovedIsNotSent) {
     EXPECT_EQ(problems(), 0);
 }
 
+TEST_F(LocalPostsEdit, AnEditWithoutAMaskIsNotSent) {
+    // The edit's own content comes to differ from its base in a part an edit does not change. What the post
+    // would say is still what was approved (that part is the post's), so only the mask can stop it.
+    const auto id = at_google(kSpaPosts, 1, "Open late on Fridays.");
+    approved_edit(id, [](auto& c) { c.summary = "Open late on Saturdays."; });
+    exec(std::format(R"(UPDATE local_post_edits SET content = jsonb_set(content, '{{scheduled_time}}', '"2027-01-05T09:00:00.000000Z"') )"
+                     "WHERE local_post_id = {}",
+                     id));
+    run_jobs();
+    EXPECT_TRUE(google_.updates.empty());
+    EXPECT_EQ(edit(id, "status"), "draft");
+    EXPECT_EQ(edit(id, "status_reason"),
+              "\"scheduled_time\" is not the post's: an edit does not change the time Google publishes a post at. "
+              "To change it, copy the post and remove it. Nothing was sent.");
+}
+
 TEST_F(LocalPostsEdit, AnApprovalIsCarriedOutPromptlyOrNotAtAll) {
     // The engine was down, or the queue was behind, or the database came back from a backup: the job runs
     // long after the approval. What a person approved half an hour ago is not sent without them.
@@ -2397,7 +2413,7 @@ TEST_F(LocalPostsEdit, ACopyTakesThePostsContentAndNotItsOpenEdit) {
     const auto id = at_google(kSpaPosts, 1, "Open late on Fridays.");
     ASSERT_TRUE(write(id, [](auto& c) { c.summary = "Open late on Saturdays."; }));
     const auto copy = as_staff([&](pqxx::work& tx, audit::Writer& audit) -> repo::Result<model::LocalPost> {
-        const auto source = repo::copy_source(tx, id);
+        const auto source = repo::copy_source(tx, id, audit.now());
         if (!source) return std::unexpected(source.error());
         return repo::copy_local_post(tx, audit, id, *source, {}, {}, test::kMediaBase);
     });

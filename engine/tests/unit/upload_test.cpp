@@ -27,6 +27,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -118,6 +119,27 @@ TEST(ImageInfo, GooglesRequirementsForAPostsPhoto) {
     EXPECT_THAT(problem(jpeg(249, 4000)).value(), HasSubstr("249 by 4000")) << "the short side counts, whichever it is";
     EXPECT_THAT(problem(jpeg(4000, 249)).value(), HasSubstr("at least 250"));
     EXPECT_THAT(problem(std::string(20000, 'x')).value(), HasSubstr("not a JPG or a PNG"));
+}
+
+TEST(ImageInfo, TheFirstLimitBrokenIsNamedInOneOrder) {
+    using domain::PhotoLimit;
+    const domain::ImageInfo narrow{.content_type = "image/png", .extension = "png", .width = 1200, .height = 249};
+    const domain::ImageInfo fine{.content_type = "image/png", .extension = "png", .width = 1200, .height = 900};
+    const struct {
+        std::string bytes;
+        std::optional<domain::ImageInfo> info;
+        std::optional<PhotoLimit> limit;
+    } cases[] = {
+        {std::string(20000, 'x'), std::nullopt, PhotoLimit::not_an_image},
+        {std::string(10, 'x'), narrow, PhotoLimit::too_small},
+        {std::string(domain::kPhotoMaxBytes + 1, 'x'), narrow, PhotoLimit::too_large},
+        {std::string(domain::kPhotoMinBytes, 'x'), narrow, PhotoLimit::too_narrow},
+        {std::string(domain::kPhotoMinBytes, 'x'), fine, std::nullopt},
+    };
+    for (const auto& c : cases) {
+        EXPECT_EQ(domain::broken_photo_limit(c.bytes, c.info), c.limit) << c.bytes.size() << " bytes";
+        EXPECT_EQ(domain::photo_problem(c.bytes, c.info).has_value(), c.limit.has_value()) << "an upload says why exactly when a limit is broken";
+    }
 }
 
 // ---- what a video is (D-090) -----------------------------------------------------------------

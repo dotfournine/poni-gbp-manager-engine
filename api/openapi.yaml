@@ -2547,13 +2547,11 @@ paths:
         400 that names the member. To change those, copy the post and
         remove it.
 
-        `media_ids` names uploads, in the order the post shows them. The
-        post's own list (`LocalPost.media_ids`) keeps its photos and videos
-        as they are; any other list, a new order included, replaces all of
-        them at Google, and `[]` takes them away. `media_ids` equal to the
-        post's own leave its media alone; any other list replaces everything
-        it shows at Google, `[]` included, which takes every photo and video
-        away from a post that has uploads. A post made at Google has
+        `media_ids` names uploads, in the order the post shows them. A list
+        equal to the post's own (`LocalPost.media_ids`) leaves its photos and
+        videos as they are; any other list, a new order included, replaces
+        everything the post shows at Google, and `[]` takes every photo and
+        video away from a post that has uploads. A post made at Google has
         no uploads: `[]` leaves what it shows at Google untouched, and a
         list of uploads replaces everything it shows there, Google's own
         copies of files included (D-101).
@@ -2720,14 +2718,15 @@ paths:
         A new `draft` for the same location with the post's content as the
         engine holds it now, written by the caller (D-094). Any post can be
         copied, whatever its status, also one made in Google's own
-        interface. Nothing goes to Google and nothing is queued: the copy is
-        approved like any other draft.
+        interface. Nothing is written to Google and nothing is queued: the
+        copy is approved like any other draft.
 
         What a draft cannot hold is left out, and the draft's
         `status_reason` names each thing: an alert becomes an update, a
         button outside the six a draft has is dropped, a time to publish at
         that has passed is dropped. The checks run on the copy as on any
-        draft.
+        draft. A post whose content no draft can hold at all is refused
+        (409 `local_post_not_copyable`) before any photo is downloaded.
 
         A post that has uploads (`media_ids`) shares them with its copy, as
         it always has. A post without uploads whose photos Google shows
@@ -4145,15 +4144,18 @@ components:
         the post is no longer a `draft`, so it can't be edited, approved or
         rejected; or it is not a `draft` or a `rejected` post, so it can't be
         deleted. `local_post_not_copyable`: the post's content can't be held
-        by a draft at all (a part longer than a draft takes). `local_post_changed`: the content sent is not the stored
-        content. `checks_failed`: a check fails on the content.
-        `posting_disabled`: the global or the location's posting switch is
-        off. `location_not_synced`: the location is switched off
+        by a draft at all (a part longer than a draft takes), or more than
+        ten of the photos it shows at Google would come along (a post has at
+        most ten photos and videos). `local_post_changed`: the content sent
+        is not the stored content. `checks_failed`: a check fails on the
+        content. `posting_disabled`: the global or the location's posting
+        switch is off. `location_not_synced`: the location is switched off
         (`Location.enabled`), or the engine has lost access to it.
         `local_post_not_at_google`: the post was never sent, or the engine
-        does not yet know its name at Google, so there is nothing to
-        delete or to read there. `no_public_bucket`: the engine has no public bucket
-        (`PONI_PUBLIC_BUCKET`), so a post can have no media.
+        does not yet know its name at Google, so there is nothing to delete
+        or to read there; or, for a read, its stored name at Google is not
+        one of its location's. `no_public_bucket`: the engine has no public
+        bucket (`PONI_PUBLIC_BUCKET`), so a post can have no media.
         `too_few_reviews`: fewer than 10 analysed reviews in the last 90
         days, so no ideas are asked for. `local_posts_unavailable`: the
         engine runs against the Google mock, which has no posts.
