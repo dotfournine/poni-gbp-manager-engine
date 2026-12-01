@@ -369,8 +369,9 @@ def test_googles_media_names_are_kept_from_the_stored_payload(db):
     content = '{"topic_type": "standard", "summary": "Open late.", "language_code": "en", "media_ids": []}'
     posts = {}
     for key, raw in (
-        # The second item has no name; the third has no address, and its name still counts.
-        ("three", '{"media": [{"name": "n1", "googleUrl": "u1"}, {"googleUrl": "u2"}, {"name": "n3"}]}'),
+        # The second item has no name and is kept as its address; the third has neither; the fourth has no
+        # address, and its name still counts.
+        ("four", '{"media": [{"name": "n1", "googleUrl": "u1"}, {"googleUrl": "u2"}, {}, {"name": "n4"}]}'),
         ("none", "{}"),
         ("no_payload", None),
     ):
@@ -383,7 +384,7 @@ def test_googles_media_names_are_kept_from_the_stored_payload(db):
 
     select = "SELECT google_media_names FROM local_posts WHERE id = %s"
     names = {key: db.execute(select, (id,)).fetchone()[0] for key, id in posts.items()}
-    assert names == {"three": ["n1", "", "n3"], "none": [], "no_payload": []}
+    assert names == {"four": ["n1", "u2", "", "n4"], "none": [], "no_payload": []}
     column = db.execute(
         "SELECT data_type, udt_name, is_nullable FROM information_schema.columns "
         "WHERE table_name = 'local_post_edits' AND column_name = 'base_google_media_names'"

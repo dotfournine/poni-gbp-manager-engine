@@ -749,14 +749,37 @@ TEST_F(LocalPostsEdit, ANewAddressForTheSameItemsIsNotAChange) {
     EXPECT_THAT(google_.updates[0].mask, ElementsAre("media"));
 }
 
+TEST_F(LocalPostsEdit, AnUnnamedPhotoReplacedAtGoogleIsAChange) {
+    // Should Google give items without a name, each is compared by its address: two unnamed photos
+    // replaced by two others are a change, not two equal blanks.
+    const auto unnamed = [](std::string_view address) {
+        return gbp::PostMedia{.mediaFormat = "PHOTO", .googleUrl = std::format("https://lh3.googleusercontent.com/p/{}", address), .name = {}};
+    };
+    const auto id = with_photos({unnamed("A"), unnamed("B")});
+    const auto upload_id = upload("p/new.jpg");
+    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
+    at_google_change(id, [&](auto& p) { p.media = std::vector{unnamed("C"), unnamed("D")}; });
+    sync(buffet_);
+    const auto refused = approve(id);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, "local_post_changed");
+    EXPECT_THAT(refused.error().message, HasSubstr("\"media\""));
+    EXPECT_EQ(count("jobs WHERE kind = 'local_posts.edit'"), 0);
+    EXPECT_TRUE(google_.updates.empty());
+}
+
 TEST_F(LocalPostsEdit, GooglesMediaNamesAreKeptInOrder) {
-    // An item without a name is '', and one without an address still has its name there.
+    // An item without a name is there as its address, one with neither is '', and one without an address
+    // still has its name there.
     auto unnamed = photo("B");
     unnamed.name.reset();
+    gbp::PostMedia neither{.mediaFormat = "PHOTO", .googleUrl = std::nullopt, .name = std::nullopt};
     auto no_address = photo("C");
     no_address.googleUrl.reset();
-    const auto id = with_photos({photo("A"), unnamed, no_address});
-    EXPECT_EQ(media_names(id), names_of({"A", "", "C"}));
+    const auto id = with_photos({photo("A"), unnamed, neither, no_address});
+    auto expected = names_of({"A", "", "", "C"});
+    expected.as_array()[1] = "https://lh3.googleusercontent.com/p/B";
+    EXPECT_EQ(media_names(id), expected);
     EXPECT_EQ(post(id, "jsonb_array_length(google_media)"), "2") << "the addresses Google serves, as before";
 
     // The edit job's own read is stored, names included.

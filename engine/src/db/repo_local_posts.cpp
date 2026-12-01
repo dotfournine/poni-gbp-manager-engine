@@ -1554,11 +1554,13 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
     if (!std::ranges::contains(kLocalPostTopicTypes, std::string_view(content.topic_type))) content.topic_type = "standard";
     const auto state = gbp::to_google_state(post);
     boost::json::array media;
-    // Google's identity of each item, in order, also of one without an address (D-114 point 4).
+    // Google's identity of each item, in order, also of one without an address (D-114 point 4). An item
+    // without a name is kept as its address (a name never begins with "https://"), so that unnamed items
+    // do not all compare equal whatever photos they are; with neither, ''.
     std::vector<std::string> media_names;
     if (post.media) {
         for (const auto& item : *post.media) {
-            media_names.push_back(item.name.value_or(""));
+            media_names.push_back(item.name.value_or(item.googleUrl.value_or("")));
             if (!item.googleUrl) continue;
             media.push_back(boost::json::object{{"format", item.mediaFormat == "VIDEO" ? "video" : "photo"}, {"url", *item.googleUrl}});
         }
