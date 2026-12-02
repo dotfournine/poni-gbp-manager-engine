@@ -21,23 +21,23 @@ Status: ready to deploy, not deployed. Nothing has been created in Google Cloud.
 ## Decided (D-052)
 
 - **The VM**: `e2-medium` (x86_64, 2 shared vCPU, 4 GB of memory). Region: close to the clients, for example `us-east4`.
-- **The dashboard's web address**: `gbp.xvisionmediaus.com`. The domain's DNS is hosted at Wix; the owner adds an A record there that points the name at the VM's static IP address.
+- **The dashboard's web address**: `gbp.heyponi.com`. The owner adds an A record in the domain's DNS that points the name at the VM's static IP address.
 
 ## Decisions the owner still has to make
 
 1. **When to deploy**, and who creates the Google Cloud resources (the owner in the console, or an AI session with `gcloud` after the owner has signed in).
-2. **Where images are stored.** Suggested: an Artifact Registry Docker repository in the `xvisionmedia-gbp` project (`us-docker.pkg.dev/xvisionmedia-gbp/poni`).
-3. **The backup bucket**: a name (suggested: `xvisionmedia-gbp-backups`), and how long backups are kept (suggested: a lifecycle rule that deletes objects after 90 days).
-4. **Who can reach the dashboard.** It is built to face the internet (Google sign-in limited to `xvisionmediaus.com` and `xvisionus.com`, sessions, attempt limits). Putting it behind Cloudflare Access or Tailscale as well is an optional extra layer (architecture section 8).
+2. **Where images are stored.** Suggested: an Artifact Registry Docker repository in the `poni-gbp` project (`us-docker.pkg.dev/poni-gbp/poni`).
+3. **The backup bucket**: a name (suggested: `poni-gbp-backups`), and how long backups are kept (suggested: a lifecycle rule that deletes objects after 90 days).
+4. **Who can reach the dashboard.** It is built to face the internet (Google sign-in limited to `heyponi.com`, sessions, attempt limits). Putting it behind Cloudflare Access or Tailscale as well is an optional extra layer (architecture section 8).
 5. **The two Google OAuth clients** below have to be created by someone who can open the Google Cloud console of the project.
-6. **The knowledge bucket**: a name (suggested: `xvisionmedia-gbp-knowledge`). Archives are a few kilobytes each and are never replaced, so no lifecycle rule is needed.
-7. **The public bucket** (D-085, D-091 point 2, D-104): for report pages and the photos and videos of local posts (suggested: `xvisionmedia-gbp-public`; the owner chose a `-public` name because other public artifacts may follow). A report's numbers are kept in the database, not in a bucket. The bucket needs an exception to the project's domain-restricted sharing, which the owner accepted.
+6. **The knowledge bucket**: a name (suggested: `poni-gbp-knowledge`). Archives are a few kilobytes each and are never replaced, so no lifecycle rule is needed.
+7. **The public bucket** (D-085, D-091 point 2, D-104): for report pages and the photos and videos of local posts (suggested: `poni-gbp-public`; the owner chose a `-public` name because other public artifacts may follow). A report's numbers are kept in the database, not in a bucket. The bucket needs an exception to the project's domain-restricted sharing, which the owner accepted.
 
 ## One-time setup
 
 ### Google sign-in for staff (dashboard)
 
-In the Google Cloud console, project `xvisionmedia-gbp`: **Google Auth Platform → Clients → Create client**.
+In the Google Cloud console, project `poni-gbp`: **Google Auth Platform → Clients → Create client**.
 
 - Application type: **Web application**. Name: `PONI GBP Manager dashboard sign-in`.
 - Authorized redirect URIs:
@@ -47,7 +47,7 @@ In the Google Cloud console, project `xvisionmedia-gbp`: **Google Auth Platform 
 
 The client ID and the client secret go into `PONI_GOOGLE_SIGNIN_CLIENT_ID` and `PONI_GOOGLE_SIGNIN_CLIENT_SECRET`: on the server in `/etc/poni-gbp/poni.env`, locally in `~/.config/poni-gbp/engine.env`. Never into the repository.
 
-The existing app is "External" and "In production" with only the `business.manage` scope. Sign-in adds the scopes `openid`, `email` and `profile`, which need no Google review. The engine itself refuses every account that isn't a verified Google Workspace account of `xvisionmediaus.com` or `xvisionus.com` (`PONI_SIGNIN_DOMAINS`, D-053), so the app's audience setting doesn't have to change, and a second domain needs nothing new in the Google Cloud console.
+The existing app is "External" and "In production" with only the `business.manage` scope. Sign-in adds the scopes `openid`, `email` and `profile`, which need no Google review. The engine itself refuses every account that isn't a verified Google Workspace account of `heyponi.com` (`PONI_SIGNIN_DOMAIN`, D-053), so the app's audience setting doesn't have to change.
 
 ### Connecting the GBP managing account and the sending mailbox (dashboard)
 
@@ -66,22 +66,22 @@ Until the status page's **Connect** was used, the engine syncs nothing and the s
 
 #### The mailbox notifications are sent from
 
-Notifications (escalations, approvals, system problems) are sent as email through the Gmail API from the mailbox connected on the status page, at the address its sign-in named (D-066, D-100); today that is `host@xvisionmediaus.com`. A mailbox connected before the engine kept the address sends nothing until it is connected again. The engine needs a token of that mailbox with one permission, sending mail. Until the steps below are done, and after them until sending is switched on in the dashboard, every notification is recorded in the dashboard's **Delivery log** as not sent and no email leaves.
+Notifications (escalations, approvals, system problems) are sent as email through the Gmail API from the mailbox connected on the status page, at the address its sign-in named (D-066, D-100); today that is `gbp@heyponi.com`. A mailbox connected before the engine kept the address sends nothing until it is connected again. The engine needs a token of that mailbox with one permission, sending mail. Until the steps below are done, and after them until sending is switched on in the dashboard, every notification is recorded in the dashboard's **Delivery log** as not sent and no email leaves.
 
-In the Google Cloud console of the project (`xvisionmedia-gbp`), signed in as someone who can edit it:
+In the Google Cloud console of the project (`poni-gbp`), signed in as someone who can edit it:
 
 1. **APIs & Services → Library**: find **Gmail API** and enable it.
 2. **Google Auth Platform → Data access → Add or remove scopes**: add `https://www.googleapis.com/auth/gmail.send` and save. Google lists it as a sensitive scope. The app is "External" and "In production", so until Google has verified the app for this scope, the consent screen shows "Google hasn't verified this app" and the sign-in goes on through **Advanced → Go to … (unsafe)**. That is acceptable for one mailbox of our own; verification is only needed to remove the warning. If the Workspace admin has restricted third-party apps, the app's client ID has to be marked as trusted in the Admin console (**Security → API controls → App access control**).
 
-Then, in the dashboard: **System status → Notification email → Connect**. Pick `host@xvisionmediaus.com` (or whichever mailbox should send) in Google's account chooser and allow "Send email on your behalf". The engine takes the account that signed in, checks that the permission was granted, and stores the token encrypted under its own name (the GBP token is not touched). Connecting switches no sending on.
+Then, in the dashboard: **System status → Notification email → Connect**. Pick `gbp@heyponi.com` (or whichever mailbox should send) in Google's account chooser and allow "Send email on your behalf". The engine takes the account that signed in, checks that the permission was granted, and stores the token encrypted under its own name (the GBP token is not touched). Connecting switches no sending on.
 
 Last, in the dashboard: add at least one rule under **Notification rules** (for example event "System problems", all clients, your own address), switch on **Send notification emails** under **Posting and sending**, and press **Send test email** on the **Delivery log** page. The test message should arrive within a few seconds and show as sent in the log.
 
-The `reports@` send-as alias (FR-7) is not set up: mail comes from `host@` itself. Mail is sent from the connected mailbox's own address; an alias would need a way to name it, which is not built.
+The `reports@` send-as alias (FR-7) is not set up: mail comes from `gbp@` itself. Mail is sent from the connected mailbox's own address; an alias would need a way to name it, which is not built.
 
 #### The Workspace administrator the staff check asks as
 
-The staff check (D-106) reads the Workspace directory's list of users as an administrator of the Workspace connected on the status page. The engine can read the directory and never change it: it asks Google for `https://www.googleapis.com/auth/admin.directory.user.readonly` and for nothing that can write. The account should hold a custom admin role with **Users → Read** and nothing more, not be a super admin: the engine accepts either, because the token can only read, but the role is what keeps the account itself small. Its address must be of the sign-in domains (`PONI_SIGNIN_DOMAINS`), or the connection is refused.
+The staff check (D-106) reads the Workspace directory's list of users as an administrator of the Workspace connected on the status page. The engine can read the directory and never change it: it asks Google for `https://www.googleapis.com/auth/admin.directory.user.readonly` and for nothing that can write. The account should hold a custom admin role with **Users → Read** and nothing more, not be a super admin: the engine accepts either, because the token can only read, but the role is what keeps the account itself small. Its address must be of the sign-in domain (`PONI_SIGNIN_DOMAIN`), or the connection is refused.
 
 In the Google Cloud console of the project, signed in as someone who can edit it:
 
@@ -93,9 +93,9 @@ In the Google Admin console, as a super administrator of the Workspace:
 3. **Account → Admin roles → Create new role**: a custom role with the Admin console privilege **Users → Read** only. Assign it to the account that will connect, **for the whole organization** (the top organizational unit). A role given for one organizational unit lists only that unit, and the staff check disables everyone the list does not hold.
 4. If third-party apps are restricted, mark the app's client ID as trusted (**Security → API controls → App access control**).
 
-Before connecting, everyone who uses the engine signs in once with their account of the Workspace being connected: within five minutes of the connection, the staff check disables every user whose account is not in that Workspace's list, including anyone still signing in with an account of another Workspace, such as today's testing domains.
+Before connecting, everyone who uses the engine signs in once with their account of the Workspace being connected: within five minutes of the connection, the staff check disables every user whose account is not in that Workspace's list, including anyone still signing in with an account of another Workspace.
 
-Then, in the dashboard: **System status → Workspace directory → Connect**, and sign in as that account. The engine checks that the permission was granted, that the address is of the sign-in domains, and that the directory's list, read with the new token, holds the account as an administrator, and only then stores the token encrypted under its own name (the other two tokens are not touched).
+Then, in the dashboard: **System status → Workspace directory → Connect**, and sign in as that account. The engine checks that the permission was granted, that the address is of the sign-in domain, and that the directory's list, read with the new token, holds the account as an administrator, and only then stores the token encrypted under its own name (the other two tokens are not touched).
 
 ### Google Places: a new location's time zone
 
@@ -187,7 +187,7 @@ Without `PONI_PUBLIC_BUCKET` the engine builds no report (a person's "generate" 
 From a clean checkout of the commit to deploy, on a machine with Docker:
 
 ```bash
-deploy/build-images.sh --push us-docker.pkg.dev/xvisionmedia-gbp/poni/poni-gbp
+deploy/build-images.sh --push us-docker.pkg.dev/poni-gbp/poni/poni-gbp
 ```
 
 This builds `…-engine`, `…-tools` and `…-backup` for both architectures and tags them with the commit. The web image (`…-web`: Caddy with the built dashboard) is built in the dashboard's repository with the same prefix; when its tag differs from the engine's, set `PONI_WEB_IMAGE_TAG` as well. It prints the two lines to put into `poni.env`. Without arguments it builds for the local machine only, which is what the trial below uses.

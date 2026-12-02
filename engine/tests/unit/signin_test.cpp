@@ -23,9 +23,9 @@ boost::json::object claims() {
     return {{"iss", "https://accounts.google.com"},
             {"aud", "client-id"},
             {"sub", "1234567890"},
-            {"email", "staff@xvisionmediaus.com"},
+            {"email", "staff@heyponi.com"},
             {"email_verified", true},
-            {"hd", "xvisionmediaus.com"},
+            {"hd", "heyponi.com"},
             {"name", "Staff Member"},
             {"nonce", "the-nonce"},
             {"exp", epoch(test::t0()) + 3600}};
@@ -52,9 +52,9 @@ std::string token_answer(std::string_view token) {
 
 identity::Identity workspace_user() {
     return {.subject = "1",
-            .email = "staff@xvisionmediaus.com",
+            .email = "staff@heyponi.com",
             .email_verified = true,
-            .hosted_domain = "xvisionmediaus.com",
+            .hosted_domain = "heyponi.com",
             .name = "Staff",
             .picture_url = std::nullopt};
 }
@@ -71,9 +71,9 @@ TEST(IdTokenClaims, MapToAnIdentity) {
     const auto identity = identity::identity_from_claims(claims(), "client-id", "the-nonce", test::t0());
     ASSERT_TRUE(identity) << identity.error();
     EXPECT_EQ(identity->subject, "1234567890");
-    EXPECT_EQ(identity->email, "staff@xvisionmediaus.com");
+    EXPECT_EQ(identity->email, "staff@heyponi.com");
     EXPECT_TRUE(identity->email_verified);
-    EXPECT_EQ(identity->hosted_domain, "xvisionmediaus.com");
+    EXPECT_EQ(identity->hosted_domain, "heyponi.com");
 }
 
 TEST(IdTokenClaims, AreCheckedForIssuerAudienceNonceAndExpiry) {
@@ -91,7 +91,7 @@ TEST(IdTokenClaims, AreCheckedForIssuerAudienceNonceAndExpiry) {
 }
 
 TEST_F(GoogleProvider, SendsTheBrowserToGoogleWithPkceAndTheDomainHint) {
-    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", {"xvisionmediaus.com"});
+    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", "heyponi.com");
     const boost::urls::url url(provider.authorization_url(
         {.redirect_uri = "https://gbp.example/api/auth/google/callback", .state = "s", .nonce = "n", .code_challenge = "c"}));
     EXPECT_EQ(url.host(), "accounts.google.com");
@@ -100,28 +100,16 @@ TEST_F(GoogleProvider, SendsTheBrowserToGoogleWithPkceAndTheDomainHint) {
     EXPECT_EQ(param("redirect_uri"), "https://gbp.example/api/auth/google/callback");
     EXPECT_EQ(param("scope"), "openid email profile");
     EXPECT_EQ(param("code_challenge_method"), "S256");
-    EXPECT_EQ(param("hd"), "xvisionmediaus.com");
+    EXPECT_EQ(param("hd"), "heyponi.com");
     EXPECT_FALSE(url.params().contains("client_secret"));
 }
 
-TEST_F(GoogleProvider, WithSeveralDomainsTheHintAsksForAnyWorkspaceAccount) {
-    const identity::AuthorizationRequest request{
-        .redirect_uri = "https://gbp.example/api/auth/google/callback", .state = "s", .nonce = "n", .code_challenge = "c"};
-
-    const identity::GoogleProvider two(http_, clock_, limiter_, "client-id", "client-secret", {"xvisionmediaus.com", "xvisionus.com"});
-    const boost::urls::url url(two.authorization_url(request));
-    EXPECT_EQ((*url.params().find("hd")).value, "*");
-
-    const identity::GoogleProvider none(http_, clock_, limiter_, "client-id", "client-secret", {});
-    EXPECT_FALSE(boost::urls::url(none.authorization_url(request)).params().contains("hd"));
-}
-
 TEST_F(GoogleProvider, RedeemsACodeAndVerifiesTheIdToken) {
-    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", {"xvisionmediaus.com"});
+    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", "heyponi.com");
     http_.reply(200, token_answer(id_token(claims())));
     const auto identity = await(provider.redeem("the-code", "the-verifier", "https://gbp.example/cb", "the-nonce"));
     ASSERT_TRUE(identity) << identity.error();
-    EXPECT_EQ(identity->email, "staff@xvisionmediaus.com");
+    EXPECT_EQ(identity->email, "staff@heyponi.com");
     ASSERT_EQ(http_.requests.size(), 1u) << "one request: the code exchange. No keys are fetched";
     const auto& request = http_.requests.at(0);
     EXPECT_EQ(request.method, http::ClientMethod::post);
@@ -146,8 +134,8 @@ TEST_F(GoogleProvider, RedeemsACodeAndVerifiesTheIdToken) {
 // token is the token endpoint's own answer to the engine's code exchange.
 // What the token claims is checked as before, and so is who may sign in.
 TEST_F(GoogleProvider, ATokenIsStillRefusedForWhatItClaims) {
-    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", {"xvisionmediaus.com"});
-    const std::vector<std::string> allowed{"xvisionmediaus.com"};
+    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", "heyponi.com");
+    const std::string allowed = "heyponi.com";
     const auto redeem = [&](const boost::json::object& token_claims) {
         http_.reply(200, token_answer(id_token(token_claims)));
         return await(provider.redeem("the-code", "the-verifier", "https://gbp.example/cb", "the-nonce"));
@@ -185,12 +173,12 @@ TEST_F(GoogleProvider, ATokenIsStillRefusedForWhatItClaims) {
 }
 
 TEST(SignInDomain, OnlyVerifiedWorkspaceAccountsOfTheDomainPass) {
-    const std::vector<std::string> one{"xvisionmediaus.com"};
+    const std::string one = "heyponi.com";
     EXPECT_TRUE(http::domain_allowed(workspace_user(), one));
 
     auto upper = workspace_user();
-    upper.email = "Staff@XVisionMediaUS.com";
-    upper.hosted_domain = "XVISIONMEDIAUS.COM";
+    upper.email = "Staff@HeyPoni.com";
+    upper.hosted_domain = "HEYPONI.COM";
     EXPECT_TRUE(http::domain_allowed(upper, one));
 
     auto unverified = workspace_user();
@@ -208,46 +196,23 @@ TEST(SignInDomain, OnlyVerifiedWorkspaceAccountsOfTheDomainPass) {
     EXPECT_FALSE(http::domain_allowed(other, one));
 
     auto lookalike = workspace_user();
-    lookalike.email = "staff@xvisionmediaus.com.evil.example";
-    lookalike.hosted_domain = "xvisionmediaus.com.evil.example";
+    lookalike.email = "staff@heyponi.com.evil.example";
+    lookalike.hosted_domain = "heyponi.com.evil.example";
     EXPECT_FALSE(http::domain_allowed(lookalike, one));
 
     auto mismatch = workspace_user();
     mismatch.email = "staff@elsewhere.example";
     EXPECT_FALSE(http::domain_allowed(mismatch, one));
 
-    EXPECT_FALSE(http::domain_allowed(workspace_user(), std::vector<std::string>{})) << "no domains, nobody gets in";
-}
-
-TEST(SignInDomain, SeveralDomainsMayBeAllowed) {
-    const std::vector<std::string> one{"xvisionmediaus.com"};
-    const std::vector<std::string> both{"xvisionmediaus.com", "xvisionus.com"};
-
-    auto second = workspace_user();
-    second.email = "staff@xvisionus.com";
-    second.hosted_domain = "xvisionus.com";
-    EXPECT_TRUE(http::domain_allowed(second, both));
-    EXPECT_FALSE(http::domain_allowed(second, one));
-    EXPECT_TRUE(http::domain_allowed(workspace_user(), both)) << "the first domain still works";
-
-    // An address on one allowed domain in the organization of the other: Google
-    // may name the organization's main domain for its other domains.
-    auto secondary = workspace_user();
-    secondary.email = "staff@xvisionus.com";
-    EXPECT_TRUE(http::domain_allowed(secondary, both));
-    EXPECT_FALSE(http::domain_allowed(secondary, one)) << "the address's own domain must be allowed too";
-
-    // Either half outside the list is refused.
+    // Either half outside the domain is refused.
     auto foreign_org = workspace_user();
-    foreign_org.email = "staff@xvisionus.com";
     foreign_org.hosted_domain = "elsewhere.example";
-    EXPECT_FALSE(http::domain_allowed(foreign_org, both));
-    auto consumer = second;
-    consumer.hosted_domain.reset();
-    EXPECT_FALSE(http::domain_allowed(consumer, both));
+    EXPECT_FALSE(http::domain_allowed(foreign_org, one));
     auto no_domain = workspace_user();
     no_domain.email = "staff@";
-    EXPECT_FALSE(http::domain_allowed(no_domain, both));
+    EXPECT_FALSE(http::domain_allowed(no_domain, one));
+
+    EXPECT_FALSE(http::domain_allowed(workspace_user(), "")) << "no domain, nobody gets in";
 }
 
 TEST(LoginThrottle, LocksAnAddressOutAfterTooManyAttempts) {
@@ -280,21 +245,21 @@ TEST(AuthOptions, RefuseInsecureSettings) {
     const auto refused = [](core::Environment env) { return !core::load_config(env, std::nullopt).has_value(); };
     EXPECT_FALSE(refused({})) << "the default is local development on http://localhost:5173";
 
-    EXPECT_FALSE(refused({{"PONI_PUBLIC_URL", "https://gbp.xvisionmediaus.com"}}));
-    EXPECT_TRUE(http::served_over_https({.public_url = "https://gbp.xvisionmediaus.com"}));
+    EXPECT_FALSE(refused({{"PONI_PUBLIC_URL", "https://gbp.heyponi.com"}}));
+    EXPECT_TRUE(http::served_over_https({.public_url = "https://gbp.heyponi.com"}));
 
-    EXPECT_TRUE(refused({{"PONI_PUBLIC_URL", "https://gbp.xvisionmediaus.com"}, {"PONI_DEV_LOGIN_EMAIL", "dev@localhost"}}))
+    EXPECT_TRUE(refused({{"PONI_PUBLIC_URL", "https://gbp.heyponi.com"}, {"PONI_DEV_LOGIN_EMAIL", "dev@localhost"}}))
         << "development sign-in can't be on behind an https address";
 
     // (An empty value is no value: the default address is used.)
-    for (const auto* bad : {"http://gbp.xvisionmediaus.com", "https://gbp.example/", "https://gbp.example/app", "gbp.example",
+    for (const auto* bad : {"http://gbp.heyponi.com", "https://gbp.example/", "https://gbp.example/app", "gbp.example",
                             "ftp://gbp.example"}) {
         EXPECT_TRUE(refused({{"PONI_PUBLIC_URL", bad}})) << bad;
     }
     EXPECT_FALSE(refused({{"PONI_PUBLIC_URL", "http://127.0.0.1:5173"}}));
 
-    EXPECT_TRUE(refused({{"PONI_SIGNIN_DOMAINS", " , "}})) << "sign-in needs at least one allowed domain";
-    EXPECT_TRUE(refused({{"PONI_SIGNIN_DOMAINS", "xvisionmediaus.com, bad domain"}}));
+    EXPECT_TRUE(refused({{"PONI_SIGNIN_DOMAIN", " , "}})) << "sign-in needs a domain";
+    EXPECT_TRUE(refused({{"PONI_SIGNIN_DOMAIN", "bad domain"}}));
 }
 
 TEST(ClientIp, TrustsForwardedForOnlyWhenTold) {

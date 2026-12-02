@@ -1180,14 +1180,14 @@ TEST(ObjectStore, ABucketIsANameAndAFolderHasASlash) {
         config.public_bucket = std::move(setting);
         return config.public_bucket_is_folder();
     };
-    EXPECT_FALSE(is_folder("xvisionmedia-gbp-public"));
+    EXPECT_FALSE(is_folder("poni-gbp-public"));
     EXPECT_TRUE(is_folder("/tmp/poni-public"));
     EXPECT_TRUE(is_folder("./public"));
 }
 
 TEST_F(PerformanceHttp, AnObjectIsUploadedInOnePostWithItsNameTypeAndCacheRule) {
     http_.reply(200, R"({"name": "r/abc.html"})");
-    storage::GcsStore store(api_, "xvisionmedia-gbp-public");
+    storage::GcsStore store(api_, "poni-gbp-public");
     const auto stored = test::run(io_, store.put({.name = "r/abc.html", .content_type = "text/html; charset=utf-8", .body = "<p>page</p>"}));
     ASSERT_TRUE(stored) << stored.error().message;
 
@@ -1195,27 +1195,27 @@ TEST_F(PerformanceHttp, AnObjectIsUploadedInOnePostWithItsNameTypeAndCacheRule) 
     const auto& request = http_.requests[0];
     EXPECT_EQ(request.method, http::ClientMethod::post);
     EXPECT_EQ(std::string(request.url.buffer()),
-              "https://storage.googleapis.com/upload/storage/v1/b/xvisionmedia-gbp-public/o?uploadType=multipart");
+              "https://storage.googleapis.com/upload/storage/v1/b/poni-gbp-public/o?uploadType=multipart");
     EXPECT_THAT(request.content_type, testing::StartsWith("multipart/related; boundary=poni-"));
     const auto boundary = request.content_type.substr(request.content_type.find('=') + 1);
     EXPECT_THAT(request.body, testing::StartsWith("--" + boundary + "\r\nContent-Type: application/json"));
     EXPECT_THAT(request.body, HasSubstr(R"({"name":"r/abc.html","contentType":"text/html; charset=utf-8","cacheControl":"no-store"})"));
     EXPECT_THAT(request.body, HasSubstr("\r\n\r\n<p>page</p>\r\n--" + boundary + "--\r\n"));
     EXPECT_EQ(http_.header(0, "Authorization"), "Bearer token-1");
-    EXPECT_EQ(store.base_url(), "https://storage.googleapis.com/xvisionmedia-gbp-public/");
+    EXPECT_EQ(store.base_url(), "https://storage.googleapis.com/poni-gbp-public/");
 }
 
 TEST_F(PerformanceHttp, AnUploadOnDiskIsTheBodyOfAMediaUpload) {
     // A post's photo or video is never read into memory (D-101): the file is the request's body, and the
     // object's name travels in the address. Without metadata, Cloud Storage serves it as a public object.
     http_.reply(200, R"({"name": "p/abc.jpg"})");
-    storage::GcsStore store(api_, "xvisionmedia-gbp-public");
+    storage::GcsStore store(api_, "poni-gbp-public");
     const auto stored = test::run(io_, store.put({.name = "p/abc.jpg", .content_type = "image/jpeg", .file = test::mapped("JPEG bytes")}));
     ASSERT_TRUE(stored) << stored.error().message;
     ASSERT_EQ(http_.requests.size(), 1u);
     const auto& request = http_.requests[0];
     EXPECT_EQ(request.method, http::ClientMethod::post);
-    EXPECT_EQ(std::string(request.url.encoded_path()), "/upload/storage/v1/b/xvisionmedia-gbp-public/o");
+    EXPECT_EQ(std::string(request.url.encoded_path()), "/upload/storage/v1/b/poni-gbp-public/o");
     EXPECT_EQ((*request.url.params().find("uploadType")).value, "media");
     EXPECT_EQ((*request.url.params().find("name")).value, "p/abc.jpg");
     EXPECT_EQ(request.content_type, "image/jpeg");
@@ -1225,7 +1225,7 @@ TEST_F(PerformanceHttp, AnUploadOnDiskIsTheBodyOfAMediaUpload) {
 }
 
 TEST_F(PerformanceHttp, ARefusedUploadAndABadNameAreErrorsAndNothingElseIsSent) {
-    storage::GcsStore store(api_, "xvisionmedia-gbp-public");
+    storage::GcsStore store(api_, "poni-gbp-public");
     const auto bad = test::run(io_, store.put({.name = "../etc/passwd", .content_type = "text/plain", .body = "x"}));
     EXPECT_FALSE(bad);
     EXPECT_TRUE(http_.requests.empty());
@@ -1237,7 +1237,7 @@ TEST_F(PerformanceHttp, ARefusedUploadAndABadNameAreErrorsAndNothingElseIsSent) 
 }
 
 TEST_F(PerformanceHttp, CloudStorageIsLeftAloneAfterARateLimit) {
-    storage::GcsStore store(api_, "xvisionmedia-gbp-public");
+    storage::GcsStore store(api_, "poni-gbp-public");
     http_.reply(429, R"({"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}})");
     EXPECT_EQ(test::run(io_, store.put({.name = "r/abc.html", .content_type = "text/html", .body = "x"})).error().kind,
               google::ApiError::Kind::rate_limited);
@@ -1285,7 +1285,7 @@ constexpr std::string_view kArchiveToken = "zYxWvUtSrQpOnMlKjIhGfEdCbA9876543210
 static_assert(kPageToken.size() == 43 && kArchiveToken.size() == 43);
 const std::string kPage = std::format("r/{}.html", kPageToken);
 const std::string kArchive = std::format("a/{}.html", kArchiveToken);
-constexpr std::string_view kPublicBucket = "xvisionmedia-gbp-public";
+constexpr std::string_view kPublicBucket = "poni-gbp-public";
 
 // Names that are no report's page: neither deleted nor copied from.
 std::vector<std::string> not_a_page() {
@@ -1358,7 +1358,7 @@ TEST_F(PerformanceHttp, AReportsPageIsCopiedToItsArchiveInOneCall) {
     const auto& request = http_.requests[0];
     EXPECT_EQ(request.method, http::ClientMethod::post);
     EXPECT_EQ(std::string(request.url.buffer()),
-              std::format("https://storage.googleapis.com/storage/v1/b/xvisionmedia-gbp-public/o/r%2F{}.html/rewriteTo/b/xvisionmedia-gbp-public/o/"
+              std::format("https://storage.googleapis.com/storage/v1/b/poni-gbp-public/o/r%2F{}.html/rewriteTo/b/poni-gbp-public/o/"
                           "a%2F{}.html",
                           kPageToken, kArchiveToken));
     EXPECT_FALSE(request.url.has_query());
@@ -1403,7 +1403,7 @@ TEST_F(PerformanceHttp, AReportsPageIsDeletedInOneDelete) {
     const auto& request = http_.requests[0];
     EXPECT_EQ(request.method, http::ClientMethod::del);
     EXPECT_EQ(std::string(request.url.buffer()),
-              std::format("https://storage.googleapis.com/storage/v1/b/xvisionmedia-gbp-public/o/r%2F{}.html", kPageToken));
+              std::format("https://storage.googleapis.com/storage/v1/b/poni-gbp-public/o/r%2F{}.html", kPageToken));
     EXPECT_TRUE(request.body.empty());
     EXPECT_FALSE(request.file);
 }
@@ -1411,7 +1411,7 @@ TEST_F(PerformanceHttp, AReportsPageIsDeletedInOneDelete) {
 TEST_F(PerformanceHttp, GooglesAnswerKeepsItsKindAndLosesItsWordsWhichMayNameTheObject) {
     http_.public_bucket = kPublicBucket;
     storage::GcsStore store(api_, std::string(kPublicBucket));
-    const auto quoted = std::format("No such object: xvisionmedia-gbp-public/{}", kPage);
+    const auto quoted = std::format("No such object: poni-gbp-public/{}", kPage);
     const auto expect_nameless = [&](const google::Result<void>& result, google::ApiError::Kind kind, unsigned status) {
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().kind, kind);

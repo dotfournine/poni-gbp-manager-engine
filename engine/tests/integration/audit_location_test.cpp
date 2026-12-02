@@ -17,7 +17,7 @@ protected:
         ApiTest::SetUp();
         browser_ = sign_in();
         spa_and_buffet();
-        user_ = value<std::int64_t>("SELECT id FROM users WHERE email = 'staff@xvisionmediaus.com'");
+        user_ = value<std::int64_t>("SELECT id FROM users WHERE email = 'staff@heyponi.com'");
     }
 
     // The location of the newest entry with this action.

@@ -56,7 +56,7 @@ protected:
                              jobs::LocalPostOptions{.media_base = api_public_store_ ? api_public_store_->base_url() : std::string{}});
         http::add_api_routes(*router_, db(), clock_, api_options_, api_pipeline_ ? *api_pipeline_ : *own_pipeline_,
                              api_reporter_ ? *api_reporter_ : *own_reporter_, api_public_store_,
-                             api_advisor_ ? *api_advisor_ : *own_advisor_, media_, *local_posts_, directory_, config_.signin_domains);
+                             api_advisor_ ? *api_advisor_ : *own_advisor_, media_, *local_posts_, directory_, config_.signin_domain);
     }
 
     // What the engine was started with; set before build().
@@ -228,11 +228,11 @@ protected:
         return set_cookie_header.substr(0, set_cookie_header.find(';'));
     }
 
-    static identity::Identity staff(std::string email = "staff@xvisionmediaus.com") {
+    static identity::Identity staff(std::string email = "staff@heyponi.com") {
         return {.subject = "sub-" + email,
                 .email = std::move(email),
                 .email_verified = true,
-                .hosted_domain = "xvisionmediaus.com",
+                .hosted_domain = "heyponi.com",
                 .name = "Staff Member",
                 .picture_url = std::nullopt};
     }

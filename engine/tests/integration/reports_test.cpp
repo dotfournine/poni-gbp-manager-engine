@@ -293,8 +293,8 @@ TEST_F(Reports, AReportCountsTheReviewsOfItsLocationAndPeriodInTheLocationsTimeZ
     EXPECT_DOUBLE_EQ(listed.at("items").at(0).at("response_rate").to_number<double>(), 0.25);
     EXPECT_DOUBLE_EQ(report(id).at("average_rating").to_number<double>(), 3.75);
     EXPECT_DOUBLE_EQ(report(id).at("response_rate").to_number<double>(), 0.25);
-    EXPECT_EQ(listed.at("items").at(0).at("requested_by").as_string(), "staff@xvisionmediaus.com");
-    EXPECT_EQ(count("audit_log WHERE action = 'report.create' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(listed.at("items").at(0).at("requested_by").as_string(), "staff@heyponi.com");
+    EXPECT_EQ(count("audit_log WHERE action = 'report.create' AND actor = 'staff@heyponi.com'"), 1);
 }
 
 // Which item types are people is read from the seeded profile (D-086): the
@@ -1012,7 +1012,7 @@ TEST_F(Reports, AReportIsSentToEachRecipientOfItsLocationApart) {
         EXPECT_EQ(delivery.at("event_type").as_string(), "location_report");
         EXPECT_EQ(delivery.at("report_id").as_int64(), id);
         EXPECT_EQ(delivery.at("location_id").as_int64(), chelsea_);
-        EXPECT_EQ(delivery.at("requested_by").as_string(), "staff@xvisionmediaus.com");
+        EXPECT_EQ(delivery.at("requested_by").as_string(), "staff@heyponi.com");
         EXPECT_EQ(delivery.at("channel").as_string(), "email");
         EXPECT_EQ(delivery.at("status").as_string(), "sent");
         EXPECT_TRUE(delivery.at("status_reason").is_null());
@@ -1029,7 +1029,7 @@ TEST_F(Reports, AReportIsSentToEachRecipientOfItsLocationApart) {
 
     // The audit entry counts and names no address.
     EXPECT_EQ(value<std::string>(std::format("SELECT after::text FROM audit_log WHERE action = 'report.send' AND object_id = '{}' "
-                                             "AND actor = 'staff@xvisionmediaus.com'",
+                                             "AND actor = 'staff@heyponi.com'",
                                              id)),
               R"({"sent": 2, "failed": 0, "recipients": 2})");
     EXPECT_EQ(count("audit_log WHERE action = 'report.send' AND after::text LIKE '%@%'"), 0);
@@ -1162,7 +1162,7 @@ TEST_F(Reports, TheDeliveryLogShowsAReportsSends) {
     EXPECT_EQ(log.at("total").as_int64(), 2);
     for (const auto& item : log.at("items").as_array()) {
         EXPECT_EQ(item.at("report_id").as_int64(), id);
-        EXPECT_EQ(item.at("requested_by").as_string(), "staff@xvisionmediaus.com");
+        EXPECT_EQ(item.at("requested_by").as_string(), "staff@heyponi.com");
     }
     EXPECT_EQ(read(std::format("/api/notification-deliveries?report_id={}", other)).at("total").as_int64(), 1);
     EXPECT_EQ(get("/api/notification-deliveries?report_id=x", browser_).status, 400u);
@@ -1190,7 +1190,7 @@ TEST_F(Reports, ADiscardCopiesTheReadyPageToTheArchiveAndThenDeletesIt) {
     EXPECT_EQ(original.cache_control, "no-store");
 
     // One entry, in the person's name, written when the discard began; no object's name or address in it.
-    EXPECT_EQ(count(std::format("audit_log WHERE action = 'report.discard' AND object_id = '{}' AND actor = 'staff@xvisionmediaus.com'", id)), 1);
+    EXPECT_EQ(count(std::format("audit_log WHERE action = 'report.discard' AND object_id = '{}' AND actor = 'staff@heyponi.com'", id)), 1);
     EXPECT_EQ(audited_status(id, "before"), "ready");
     EXPECT_EQ(audited_status(id, "after"), "discarding");
     for (const auto& text : {page, archive_object(id), std::string(kPublicBase)}) {
@@ -1450,12 +1450,12 @@ TEST_F(Reports, AnotherPersonFinishesADiscardAndTheEntryStaysTheFirstPersons) {
     public_.refuse_copy = true;
     ASSERT_EQ(discard(id).status, 502u);
     public_.refuse_copy = false;
-    const auto other = sign_in(staff("colleague@xvisionmediaus.com"));
+    const auto other = sign_in(staff("colleague@heyponi.com"));
     const auto finished = call(verb::post, std::format("/api/reports/{}/discard", id), other, "{}");
     ASSERT_EQ(finished.status, 200u) << finished.body;
     EXPECT_EQ(json(finished).at("status").as_string(), "discarded");
     EXPECT_EQ(discard_entries(id), 1);
-    EXPECT_EQ(count(std::format("audit_log WHERE action = 'report.discard' AND object_id = '{}' AND actor = 'staff@xvisionmediaus.com'", id)), 1);
+    EXPECT_EQ(count(std::format("audit_log WHERE action = 'report.discard' AND object_id = '{}' AND actor = 'staff@heyponi.com'", id)), 1);
 }
 
 TEST_F(Reports, ADiscardedReportIsNotSentAndKeepsItsDeliveries) {

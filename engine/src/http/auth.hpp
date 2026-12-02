@@ -78,17 +78,17 @@ inline domain::SessionLifetimes session_lifetimes(const core::Config& config) {
 }
 
 // True if the identity is a verified Google Workspace account whose
-// organization and email address both belong to `domains`.
-bool domain_allowed(const identity::Identity& identity, std::span<const std::string> domains);
+// organization and email address both belong to `domain`.
+bool domain_allowed(const identity::Identity& identity, std::string_view domain);
 
-// True if the part of `email` after its last "@" is one of `domains`,
-// without regard to case: an address of the sign-in domains.
-bool address_in_domains(std::string_view email, std::span<const std::string> domains);
+// True if the part of `email` after its last "@" is `domain`, without regard
+// to case: an address of the sign-in domain.
+bool address_in_domain(std::string_view email, std::string_view domain);
 
 class AuthService {
 public:
     // `provider` may be null: Google sign-in is then not configured. Reads the
-    // public address, the sign-in domains, the session lifetimes, development
+    // public address, the sign-in domain, the session lifetimes, development
     // sign-in and the Google mock (D-087, shown on every page) from `config`,
     // which must outlive the service.
     AuthService(db::Database& db, const core::Clock& clock, identity::Provider* provider, const core::Config& config);

@@ -56,7 +56,7 @@ protected:
 // ---- escalations ---------------------------------------------------------------------
 
 TEST_F(Notifications, ASeverityFlagOpensAnEscalationAndAlertsAtOnce) {
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com", "manager@xvisionmediaus.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com", "manager@heyponi.com"});
     // The whole path as main runs it: the poll stores the review, which
     // queues the sweep, which queues the analysis, which raises the alert,
     // whose delivery is a job of its own.
@@ -80,7 +80,7 @@ TEST_F(Notifications, ASeverityFlagOpensAnEscalationAndAlertsAtOnce) {
     EXPECT_EQ(count("notification_deliveries WHERE event_type = 'escalation' AND status = 'sent'"), 2);
     EXPECT_LE(clock_.now() - synced_at, 5min);
     const auto& message = channel_.sent[0];
-    EXPECT_EQ(message.recipient, "owner@xvisionmediaus.com");
+    EXPECT_EQ(message.recipient, "owner@heyponi.com");
     EXPECT_THAT(message.subject, HasSubstr("Escalation: Gangnam AYCE Buffet"));
     EXPECT_THAT(message.subject, HasSubstr("Illness or food poisoning"));
     EXPECT_THAT(message.subject, Not(HasSubstr("throwing up"))) << "a reviewer's words never go into a header";
@@ -95,7 +95,7 @@ TEST_F(Notifications, ASeverityFlagOpensAnEscalationAndAlertsAtOnce) {
 }
 
 TEST_F(Notifications, AnEscalationAlertsOncePerOpening) {
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com"});
     const auto id = flagged_review();
     await(pipeline_->process(id, false, false));
     await(pipeline_->process(id, false, false));  // the job ran twice
@@ -110,8 +110,8 @@ TEST_F(Notifications, AnEscalationAlertsOncePerOpening) {
 }
 
 TEST_F(Notifications, EveryDeliveryOfAnEscalationCarriesItsIdAndTheFilterReturnsThoseOnly) {
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com", "manager@xvisionmediaus.com"});
-    rule("approval_needed", spa_, {"spa-team@xvisionmediaus.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com", "manager@heyponi.com"});
+    rule("approval_needed", spa_, {"spa-team@heyponi.com"});
     waiting_draft("r1", kSpa);
     const auto id = flagged_review();
     await(pipeline_->process(id, false, false));
@@ -141,7 +141,7 @@ TEST_F(Notifications, EveryDeliveryOfAnEscalationCarriesItsIdAndTheFilterReturns
 }
 
 TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfTheReviewIsFlaggedAgain) {
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com"});
     const auto id = flagged_review();
     await(pipeline_->process(id, false, false));
     const auto case_id = value<std::int64_t>("SELECT id FROM cases");
@@ -150,7 +150,7 @@ TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfT
             return repo::assign_escalation(tx, audit, case_id, user_);
         });
         ASSERT_TRUE(assigned);
-        EXPECT_EQ(assigned->assignee->email, "staff@xvisionmediaus.com");
+        EXPECT_EQ(assigned->assignee->email, "staff@heyponi.com");
         EXPECT_EQ(assigned->review.id, id);
         const auto nobody = as_staff_without_ip([&](pqxx::work& tx, audit::Writer& audit) {
             auto result = repo::assign_escalation(tx, audit, case_id, 99999);
@@ -170,7 +170,7 @@ TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfT
         ASSERT_TRUE(closed);
         EXPECT_EQ(closed->status, "closed");
         EXPECT_EQ(closed->close_reason, "resolved");
-        EXPECT_EQ(closed->closed_by, "staff@xvisionmediaus.com");
+        EXPECT_EQ(closed->closed_by, "staff@heyponi.com");
         const auto again = as_staff_without_ip([&](pqxx::work& tx, audit::Writer& audit) {
             auto result = repo::close_escalation(tx, audit, case_id, "resolved", "");
             audit.nothing_changed();
@@ -178,7 +178,7 @@ TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfT
         });
         EXPECT_EQ(again.error().code, "escalation_closed");
     }
-    EXPECT_EQ(count("audit_log WHERE action IN ('escalation.assign', 'escalation.close') AND actor = 'staff@xvisionmediaus.com'"), 2);
+    EXPECT_EQ(count("audit_log WHERE action IN ('escalation.assign', 'escalation.close') AND actor = 'staff@heyponi.com'"), 2);
     run_jobs();
     ASSERT_EQ(channel_.sent.size(), 1u);
 
@@ -197,7 +197,7 @@ TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfT
 }
 
 TEST_F(Notifications, AFlaggedDraftFromBeforeEscalationsExistedGetsOneOnTheNextPass) {
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com"});
     const auto id = flagged_review();
     await(pipeline_->process(id, false, false));
     run_jobs();
@@ -226,9 +226,9 @@ TEST_F(Notifications, AFlaggedReviewThatAlreadyHasAReplyOpensNothing) {
 // ---- approval needed ------------------------------------------------------------------
 
 TEST_F(Notifications, ANewDraftTellsTheLocationsRecipientsThatApprovalIsNeeded) {
-    rule("approval_needed", spa_, {"spa-team@xvisionmediaus.com"});
-    rule("approval_needed", std::nullopt, {"everyone@xvisionmediaus.com", "spa-team@xvisionmediaus.com"});
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com"});
+    rule("approval_needed", spa_, {"spa-team@heyponi.com"});
+    rule("approval_needed", std::nullopt, {"everyone@heyponi.com", "spa-team@heyponi.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com"});
     waiting_draft("r1", kSpa);
     run_jobs();
     // The location's rule and the rule for every location both apply; an address named twice is written to once.
@@ -245,7 +245,7 @@ TEST_F(Notifications, ANewDraftTellsTheLocationsRecipientsThatApprovalIsNeeded) 
     waiting_draft("r2", kBuffet);
     run_jobs();
     ASSERT_EQ(channel_.sent.size(), 2u) << "the spa's own rule does not apply to the buffet";
-    EXPECT_EQ(channel_.sent[0].recipient, "everyone@xvisionmediaus.com");
+    EXPECT_EQ(channel_.sent[0].recipient, "everyone@heyponi.com");
 }
 
 // ---- rules and the delivery log -------------------------------------------------------
@@ -259,15 +259,15 @@ TEST_F(Notifications, AnEventNobodyIsToldAboutIsStillInTheLog) {
 }
 
 TEST_F(Notifications, ADisabledRuleAndARuleOfAnotherEventDoNotApply) {
-    const auto id = rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
-    rule("escalation", std::nullopt, {"owner@xvisionmediaus.com"});
+    const auto id = rule("system_problem", std::nullopt, {"ops@heyponi.com"});
+    rule("escalation", std::nullopt, {"owner@heyponi.com"});
     exec("UPDATE notification_rules SET enabled = false WHERE id = " + std::to_string(id));
     emit(problem("p1"));
     EXPECT_EQ(delivery("recipient"), "");
 }
 
 TEST_F(Notifications, WithSendingSwitchedOffNothingLeavesAndTheLogSaysWhy) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     exec("UPDATE system_settings SET email_sending_enabled = false");
     emit(problem("p1"));
     run_jobs();
@@ -281,7 +281,7 @@ TEST_F(Notifications, WithSendingSwitchedOffNothingLeavesAndTheLogSaysWhy) {
 }
 
 TEST_F(Notifications, WithoutASignedInSenderTheDeliveryIsNotSent) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     channel_.failures.push_back({notify::SendError::Kind::not_configured, "the sending mailbox is not signed in"});
     emit(problem("p1"));
     run_jobs();
@@ -291,7 +291,7 @@ TEST_F(Notifications, WithoutASignedInSenderTheDeliveryIsNotSent) {
 }
 
 TEST_F(Notifications, AFailureThatMayPassIsRetriedWithBackoff) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     channel_.failures.push_back({notify::SendError::Kind::transient, "HTTP 503"});
     channel_.failures.push_back({notify::SendError::Kind::transient, "network error: timed out"});
     emit(problem("p1"));
@@ -311,7 +311,7 @@ TEST_F(Notifications, AFailureThatMayPassIsRetriedWithBackoff) {
 }
 
 TEST_F(Notifications, ARefusalAndTheLastFailedAttemptEndAsFailed) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     channel_.failures.push_back({notify::SendError::Kind::permanent, "HTTP 403 PERMISSION_DENIED"});
     emit(problem("p1"));
     run_jobs();
@@ -336,9 +336,9 @@ TEST_F(Notifications, RulesTakeOnlyRealAddressesAndOneRulePerEventAndLocation) {
             return result;
         });
     };
-    const auto made = create({.event_type = "escalation", .location_id = std::nullopt, .recipients = {" Owner@XVisionMediaUS.com ", "owner@xvisionmediaus.com"}});
+    const auto made = create({.event_type = "escalation", .location_id = std::nullopt, .recipients = {" Owner@HeyPoni.com ", "owner@heyponi.com"}});
     ASSERT_TRUE(made);
-    EXPECT_THAT(made->recipients, testing::ElementsAre("owner@xvisionmediaus.com"));
+    EXPECT_THAT(made->recipients, testing::ElementsAre("owner@heyponi.com"));
     EXPECT_EQ(create({.event_type = "escalation", .location_id = std::nullopt, .recipients = {"x@example.com"}}).error().code, "rule_exists");
     EXPECT_EQ(create({.event_type = "escalation", .location_id = 99999, .recipients = {"x@example.com"}}).error().code,
               "location_not_found");
@@ -350,7 +350,7 @@ TEST_F(Notifications, RulesTakeOnlyRealAddressesAndOneRulePerEventAndLocation) {
         EXPECT_FALSE(repo::valid_email(bad)) << bad;
         EXPECT_EQ(create({.event_type = "approval_needed", .location_id = std::nullopt, .recipients = {bad}}).error().kind, repo::Failure::Kind::invalid);
     }
-    EXPECT_TRUE(repo::valid_email("host@xvisionmediaus.com"));
+    EXPECT_TRUE(repo::valid_email("gbp@heyponi.com"));
 }
 
 TEST_F(Notifications, ARulesRecipientsKeepTheirOrderAndAreEachOnce) {
@@ -383,7 +383,7 @@ TEST_F(Notifications, ARuleCannotHoldANullAddress) {
 // ---- system problems ------------------------------------------------------------------
 
 TEST_F(Notifications, LosingAccessToAnEnabledLocationIsReported) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     std::erase_if(gbp_.locations, [](const gbp::Location& location) { return location.name == "locations/9002"; });
     await(sync_->discover_locations());
     EXPECT_EQ(count("notification_deliveries"), 0) << "one miss can be a hiccup";
@@ -435,7 +435,7 @@ TEST_F(Notifications, AJobWhoseLockExpiresOnItsLastAttemptCallsTheFailureHook) {
 
 // CORE-3: what the engine raises for a job given up on.
 TEST_F(Notifications, AJobGivenUpOnIsASystemProblemOncePerKindAndDay) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     const auto give_up = [&](std::string kind, std::int64_t id) {
         tx([&](pqxx::work& tx) {
             repo::emit_job_failed(tx, {.id = id, .kind = std::move(kind), .payload = {}, .attempts = 4, .max_attempts = 4}, "broken", clock_.now());
@@ -457,7 +457,7 @@ TEST_F(Notifications, AJobGivenUpOnIsASystemProblemOncePerKindAndDay) {
 
 // CORE-3: what a refresh of the GBP token comes to.
 TEST_F(Notifications, AGbpTokenThatStopsWorkingIsOnTheStatusPageAndReportedOnceADay) {
-    rule("system_problem", std::nullopt, {"ops@xvisionmediaus.com"});
+    rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     const auto refreshed = [&](std::optional<std::string> error) {
         tx([&](pqxx::work& tx) { repo::record_gbp_token_health(tx, error, clock_.now()); });
     };

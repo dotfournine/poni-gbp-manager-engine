@@ -6,7 +6,7 @@
 #   deploy/build-images.sh --push PREFIX      build both architectures and push
 #
 # PREFIX is the registry path the image names start with, for example
-#   us-docker.pkg.dev/xvisionmedia-gbp/poni/poni-gbp
+#   us-docker.pkg.dev/poni-gbp/poni/poni-gbp
 # which gives ...-engine, ...-tools and ...-backup (the fourth, ...-web, is
 # built in the dashboard's repository with the same prefix). Pushing needs `docker login`
 # for that registry first (for Artifact Registry: `gcloud auth configure-docker

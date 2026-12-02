@@ -40,7 +40,7 @@ TEST_F(Posting, AnApprovedDraftIsPostedOnceAndLaterConfirmedAsPublished) {
     const auto approved = approve(draft_id);
     ASSERT_TRUE(approved);
     EXPECT_EQ(approved->status, "approved");
-    EXPECT_EQ(approved->decided_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(approved->decided_by, "staff@heyponi.com");
     EXPECT_TRUE(gbp_.puts.empty()) << "the approval itself sends nothing";
 
     run_jobs();
@@ -74,7 +74,7 @@ TEST_F(Posting, AnApprovedDraftIsPostedOnceAndLaterConfirmedAsPublished) {
     EXPECT_EQ(count("review_events WHERE kind = 'reply_added' AND source = 'posting' AND detail->>'origin' = 'system'"), 1);
 
     // Who did what is in the audit log: the person approved, the engine posted.
-    EXPECT_EQ(count("audit_log WHERE action = 'draft.approve' AND actor_type = 'user' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'draft.approve' AND actor_type = 'user' AND actor = 'staff@heyponi.com'"), 1);
     EXPECT_EQ(count("audit_log WHERE action = 'reply.post_started' AND actor = 'system:reply-posting'"), 1);
     EXPECT_EQ(count("audit_log WHERE action = 'reply.posted'"), 1);
     EXPECT_EQ(count("audit_log WHERE action = 'reply.published'"), 1);
@@ -558,7 +558,7 @@ TEST_F(Posting, AnEditIsCheckedAgainAndAFailedCheckBlocksApproval) {
     };
     const auto with_link = edit("Thank you so much! Book your next visit at https://example.com/book today, we would love to see you.");
     ASSERT_TRUE(with_link);
-    EXPECT_EQ(with_link->edited_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(with_link->edited_by, "staff@heyponi.com");
     EXPECT_NE(with_link->generated_text, with_link->text) << "what the model wrote is kept next to the edit";
     const auto failed = std::ranges::find(with_link->checks, false, &domain::CheckResult::passed);
     ASSERT_NE(failed, with_link->checks.end());

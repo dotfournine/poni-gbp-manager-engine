@@ -57,7 +57,7 @@ protected:
     }
     core::TimePoint utc(year_month_day day, minutes time_of_day) { return core::TimePoint(sys_days{day} + time_of_day); }
 
-    audit::Actor person() { return audit::Actor::user(user_, "staff@xvisionmediaus.com", "203.0.113.10"); }
+    audit::Actor person() { return audit::Actor::user(user_, "staff@heyponi.com", "203.0.113.10"); }
     // A person's save of the location's reply settings (D-110): what is stored, with `members` laid on it.
     repo::Result<domain::ReplySettings> save(std::int64_t location, std::string_view members) {
         return as_staff([&](pqxx::work& tx, audit::Writer& audit) -> repo::Result<domain::ReplySettings> {
@@ -597,7 +597,7 @@ TEST_F(AutoReply, APersonCanTakeAScheduledReplyBack) {
         ASSERT_TRUE(taken);
         EXPECT_EQ(taken->status, "draft");
     }
-    EXPECT_EQ(count("audit_log WHERE action = 'draft.unschedule' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'draft.unschedule' AND actor = 'staff@heyponi.com'"), 1);
     clock_.advance(30min);
     run_jobs();
     EXPECT_TRUE(gbp_.puts.empty());
@@ -819,7 +819,7 @@ TEST_F(AutoReply, ChecksThatKeepFailingPauseTheLocationUntilAPersonResumesIt) {
     // A person resumes it. The old failures don't pause it again.
     resume(spa_);
     EXPECT_EQ(location_value(spa_, "auto_reply_paused_at"), "");
-    EXPECT_EQ(count("audit_log WHERE action = 'location.auto_reply_resumed' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'location.auto_reply_resumed' AND actor = 'staff@heyponi.com'"), 1);
     clock_.advance(1min);
     const auto after = drafted("r5");
     EXPECT_EQ(draft(after, "status"), "scheduled");
@@ -963,7 +963,7 @@ TEST_F(AutoReply, ATokenThatGoogleRefusesPausesEveryLocation) {
     {
         as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::resume_all_auto_reply(tx, audit).paused; });
     }
-    EXPECT_EQ(count("audit_log WHERE action = 'auto_reply.resumed' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'auto_reply.resumed' AND actor = 'staff@heyponi.com'"), 1);
     EXPECT_EQ(draft(drafted("b2", kBuffet), "status"), "scheduled");
     run_jobs();
     EXPECT_EQ(gbp_.puts.size(), puts + 1);
@@ -993,10 +993,10 @@ TEST_F(AutoReply, SwitchingOnNeedsNoFirstPostByAPersonButNothingGoesOutBeforeAGo
     ASSERT_TRUE(on) << on.error().message;
     EXPECT_TRUE(on->auto_reply_enabled);
     EXPECT_EQ(shown(spa_).go_live_state, "not_tested") << "the page says why nothing is posted yet";
-    EXPECT_EQ(count("audit_log WHERE action = 'location.auto_reply_enabled' AND actor = 'staff@xvisionmediaus.com' "
+    EXPECT_EQ(count("audit_log WHERE action = 'location.auto_reply_enabled' AND actor = 'staff@heyponi.com' "
                     "AND object_type = 'location' AND before->>'auto_reply_enabled' = 'false' AND after->>'auto_reply_enabled' = 'true'"),
               1);
-    EXPECT_EQ(count("audit_log WHERE action = 'reply_settings.update' AND actor = 'staff@xvisionmediaus.com'"), 1)
+    EXPECT_EQ(count("audit_log WHERE action = 'reply_settings.update' AND actor = 'staff@heyponi.com'"), 1)
         << "besides the save's own entry";
     EXPECT_EQ(reply_value(buffet_, "auto_reply_enabled"), "false") << "one location at a time";
 

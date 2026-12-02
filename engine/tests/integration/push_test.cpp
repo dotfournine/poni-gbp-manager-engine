@@ -78,20 +78,20 @@ protected:
 // ---- rules -----------------------------------------------------------------------------
 
 TEST_F(Push, APushRuleIsForEscalationsAndSystemProblemsOnAnEngineThatCanPush) {
-    const auto made = make_rule("escalation", "push", {"Owner@XVisionMediaUS.com"});
+    const auto made = make_rule("escalation", "push", {"Owner@HeyPoni.com"});
     ASSERT_TRUE(made);
     EXPECT_EQ(made->channel, "push");
-    EXPECT_THAT(made->recipients, testing::ElementsAre("owner@xvisionmediaus.com"));
-    EXPECT_TRUE(make_rule("system_problem", "push", {"owner@xvisionmediaus.com"}));
+    EXPECT_THAT(made->recipients, testing::ElementsAre("owner@heyponi.com"));
+    EXPECT_TRUE(make_rule("system_problem", "push", {"owner@heyponi.com"}));
     // The same event by email is a rule of its own.
-    EXPECT_TRUE(make_rule("escalation", "email", {"owner@xvisionmediaus.com"}));
-    EXPECT_EQ(make_rule("escalation", "push", {"x@xvisionmediaus.com"}).error().code, "rule_exists");
+    EXPECT_TRUE(make_rule("escalation", "email", {"owner@heyponi.com"}));
+    EXPECT_EQ(make_rule("escalation", "push", {"x@heyponi.com"}).error().code, "rule_exists");
 
-    EXPECT_EQ(make_rule("approval_needed", "push", {"x@xvisionmediaus.com"}).error().kind, repo::Failure::Kind::invalid);
+    EXPECT_EQ(make_rule("approval_needed", "push", {"x@heyponi.com"}).error().kind, repo::Failure::Kind::invalid);
     // No rule is for a location's reports at all (D-111).
-    EXPECT_EQ(make_rule("location_report", "push", {"x@xvisionmediaus.com"}).error().kind, repo::Failure::Kind::invalid);
-    EXPECT_EQ(make_rule("escalation", "sms", {"x@xvisionmediaus.com"}).error().kind, repo::Failure::Kind::invalid);
-    EXPECT_EQ(make_rule("system_problem", "push", {"x@xvisionmediaus.com"}, false).error().code, "push_not_configured");
+    EXPECT_EQ(make_rule("location_report", "push", {"x@heyponi.com"}).error().kind, repo::Failure::Kind::invalid);
+    EXPECT_EQ(make_rule("escalation", "sms", {"x@heyponi.com"}).error().kind, repo::Failure::Kind::invalid);
+    EXPECT_EQ(make_rule("system_problem", "push", {"x@heyponi.com"}, false).error().code, "push_not_configured");
     // The database holds the same rule.
     EXPECT_THROW(exec("INSERT INTO notification_rules (event_type, channel, recipients, created_at, updated_at) "
                       "VALUES ('approval_needed', 'push', '{}', now(), now())"),
@@ -101,10 +101,10 @@ TEST_F(Push, APushRuleIsForEscalationsAndSystemProblemsOnAnEngineThatCanPush) {
 // ---- a delivery -------------------------------------------------------------------------
 
 TEST_F(Push, AnEscalationPushesItsSubjectAndIdsToEveryDeviceOfThePerson) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
-    phone("owner@xvisionmediaus.com", 'b');
-    phone("someone.else@xvisionmediaus.com", 'c');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
+    phone("owner@heyponi.com", 'b');
+    phone("someone.else@heyponi.com", 'c');
     emit(escalation());
     run_jobs();
 
@@ -119,14 +119,14 @@ TEST_F(Push, AnEscalationPushesItsSubjectAndIdsToEveryDeviceOfThePerson) {
     EXPECT_THAT(push_.sent[0].payload, Not(HasSubstr("throwing up"))) << "a lock screen never shows what a review says";
     // One row for the person, as for email.
     EXPECT_EQ(count("notification_deliveries WHERE channel = 'push'"), 1);
-    EXPECT_EQ(push_delivery("recipient || ' ' || status || ' ' || status_reason"), "owner@xvisionmediaus.com sent reached 2 of 2 device(s)");
+    EXPECT_EQ(push_delivery("recipient || ' ' || status || ' ' || status_reason"), "owner@heyponi.com sent reached 2 of 2 device(s)");
     EXPECT_EQ(push_delivery("escalation_id"), "7");
     EXPECT_TRUE(channel_.sent.empty());
 }
 
 TEST_F(Push, AFlaggedReviewPushesTheEscalationItOpened) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
     await(sync_->full_sync(buffet_));
     run_jobs();
     llm_.analyzer = FakeLlm::always(test::kSevereAnswer);
@@ -145,9 +145,9 @@ TEST_F(Push, AFlaggedReviewPushesTheEscalationItOpened) {
 }
 
 TEST_F(Push, ADeviceAppleCallsGoneIsDroppedAndTheOthersStillGetIt) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
-    phone("owner@xvisionmediaus.com", 'b');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
+    phone("owner@heyponi.com", 'b');
     push_.answers = {{Kind::device_gone, "410 Unregistered"}, {Kind::accepted, ""}};
     emit(escalation());
     run_jobs();
@@ -157,8 +157,8 @@ TEST_F(Push, ADeviceAppleCallsGoneIsDroppedAndTheOthersStillGetIt) {
 }
 
 TEST_F(Push, WhenEveryDeviceIsGoneNothingWasSent) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
     push_.answers = {{Kind::device_gone, "400 BadDeviceToken"}};
     emit(escalation());
     run_jobs();
@@ -167,9 +167,9 @@ TEST_F(Push, WhenEveryDeviceIsGoneNothingWasSent) {
 }
 
 TEST_F(Push, AnAnswerThatMayPassSendsAgainToEveryDevice) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
-    phone("owner@xvisionmediaus.com", 'b');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
+    phone("owner@heyponi.com", 'b');
     push_.answers = {{Kind::accepted, ""}, {Kind::retry, "503 ServiceUnavailable"}};
     emit(escalation());
     run_jobs();
@@ -184,8 +184,8 @@ TEST_F(Push, AnAnswerThatMayPassSendsAgainToEveryDevice) {
 }
 
 TEST_F(Push, ANetworkFailureIsRetriedAndThenSent) {
-    ASSERT_TRUE(make_rule("system_problem", "push", {"owner@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
+    ASSERT_TRUE(make_rule("system_problem", "push", {"owner@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
     push_.failures.push_back({notify::SendError::Kind::transient, "network error: timed out"});
     emit({.type = "system_problem", .key = "p1", .location_id = std::nullopt, .review_id = std::nullopt,
           .subject = "Lost access to a location", .body = "Details.", .link_path = "/#/status"});
@@ -201,9 +201,9 @@ TEST_F(Push, ANetworkFailureIsRetriedAndThenSent) {
 }
 
 TEST_F(Push, SettingsAppleRefusesFailTheDeliveryAndAreASystemProblemOnceADay) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    ASSERT_TRUE(make_rule("system_problem", "email", {"ops@xvisionmediaus.com"}));
-    phone("owner@xvisionmediaus.com", 'a');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    ASSERT_TRUE(make_rule("system_problem", "email", {"ops@heyponi.com"}));
+    phone("owner@heyponi.com", 'a');
     push_.answers = {{Kind::sender_refused, "403 InvalidProviderToken"}, {Kind::sender_refused, "403 InvalidProviderToken"}};
     emit(escalation("case:7:opened:1"));
     emit(escalation("case:8:opened:2"));
@@ -218,7 +218,7 @@ TEST_F(Push, SettingsAppleRefusesFailTheDeliveryAndAreASystemProblemOnceADay) {
 // ---- who has a device -------------------------------------------------------------------
 
 TEST_F(Push, APersonWithoutADeviceIsNotSentTo) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
     emit(escalation());
     run_jobs();
     EXPECT_EQ(push_delivery("status || ' ' || status_reason"), "not_sent the person has no device signed in to the phone app");
@@ -226,10 +226,10 @@ TEST_F(Push, APersonWithoutADeviceIsNotSentTo) {
 }
 
 TEST_F(Push, AnEndedSessionOrADisabledUserStopsThePushes) {
-    ASSERT_TRUE(make_rule("escalation", "push", {"owner@xvisionmediaus.com"}));
-    const auto signed_out = phone("owner@xvisionmediaus.com", 'a');
-    const auto idle = phone("owner@xvisionmediaus.com", 'b');
-    phone("owner@xvisionmediaus.com", 'c');
+    ASSERT_TRUE(make_rule("escalation", "push", {"owner@heyponi.com"}));
+    const auto signed_out = phone("owner@heyponi.com", 'a');
+    const auto idle = phone("owner@heyponi.com", 'b');
+    phone("owner@heyponi.com", 'c');
     // Signing out deletes the session, and the device with it.
     tx([&](pqxx::work& tx) { repo::delete_session(tx, signed_out); });
     EXPECT_EQ(count("devices"), 2);
@@ -240,7 +240,7 @@ TEST_F(Push, AnEndedSessionOrADisabledUserStopsThePushes) {
     ASSERT_EQ(push_.sent.size(), 1u);
     EXPECT_EQ(push_.sent[0].device_token, token_of('c'));
 
-    exec("UPDATE users SET status = 'disabled' WHERE email = 'owner@xvisionmediaus.com'");
+    exec("UPDATE users SET status = 'disabled' WHERE email = 'owner@heyponi.com'");
     emit(escalation("case:8:opened:2"));
     run_jobs();
     EXPECT_EQ(push_.sent.size(), 1u);
@@ -248,7 +248,7 @@ TEST_F(Push, AnEndedSessionOrADisabledUserStopsThePushes) {
 }
 
 TEST_F(Push, ATokenBelongsToOneSessionAndARegistrationThatChangesNothingWritesNothing) {
-    const auto first = phone("owner@xvisionmediaus.com", 'a');
+    const auto first = phone("owner@heyponi.com", 'a');
     EXPECT_EQ(count("audit_log WHERE action = 'device.register'"), 1);
     // The app registers on every launch.
     as_test([&](pqxx::work& tx, audit::Writer& audit) {
@@ -260,11 +260,11 @@ TEST_F(Push, ATokenBelongsToOneSessionAndARegistrationThatChangesNothingWritesNo
     EXPECT_EQ(count("audit_log WHERE after::text LIKE '%" + token_of('a') + "%'"), 0) << "a token is in no audit entry";
 
     // The phone changes hands: the same token, another person's session.
-    phone("manager@xvisionmediaus.com", 'a');
+    phone("manager@heyponi.com", 'a');
     EXPECT_EQ(count("devices"), 1);
     EXPECT_EQ(value<std::string>("SELECT u.email FROM devices d JOIN sessions s ON s.token_hash = d.session_token_hash "
                                  "JOIN users u ON u.id = s.user_id"),
-              "manager@xvisionmediaus.com");
+              "manager@heyponi.com");
 
     const auto refused = [&](repo::NewDevice device, std::optional<core::ApnsEnvironment> environment) {
         return as_test([&](pqxx::work& tx, audit::Writer& audit) {

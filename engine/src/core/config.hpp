@@ -100,9 +100,9 @@ struct Config {
     // slash: https, or http on localhost in development. Decides the cookie
     // flags and the Google redirect addresses ({public_url}/api/auth/google/callback).
     std::string public_url = "http://localhost:5173";
-    // Only Google Workspace accounts of these domains may sign in (D-033,
-    // D-053). PONI_SIGNIN_DOMAINS is a comma-separated list.
-    std::vector<std::string> signin_domains = {"xvisionmediaus.com", "xvisionus.com"};
+    // Only Google Workspace accounts of this domain may sign in (D-033,
+    // D-053).
+    std::string signin_domain = "heyponi.com";
     // OAuth web client for dashboard sign-in. Empty: Google sign-in is off.
     std::string google_signin_client_id;
     std::string google_signin_client_secret;

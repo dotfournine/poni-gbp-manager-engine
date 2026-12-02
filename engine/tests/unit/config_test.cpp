@@ -129,7 +129,7 @@ TEST(Config, Phase1DefaultsAreSafeForLocalDevelopment) {
     ASSERT_TRUE(c) << c.error();
     EXPECT_FALSE(c->secret_box);
     EXPECT_EQ(c->public_url, "http://localhost:5173");
-    EXPECT_EQ(c->signin_domains, (std::vector<std::string>{"xvisionmediaus.com", "xvisionus.com"}));
+    EXPECT_EQ(c->signin_domain, "heyponi.com");
     EXPECT_TRUE(c->dev_login_email.empty()) << "development sign-in is off unless asked for";
     EXPECT_TRUE(c->google_signin_client_id.empty());
     EXPECT_FALSE(c->trust_forwarded_for);
@@ -177,7 +177,7 @@ TEST(Config, TheOldAuthCommandsSettingIsGone) {
 
 // The sending mailbox is the account connected on the status page (D-100): no setting names it any more.
 TEST(Config, TheSendersAddressIsNoSetting) {
-    const ConfigFile file("PONI_EMAIL_FROM=host@xvisionmediaus.com\n");
+    const ConfigFile file("PONI_EMAIL_FROM=gbp@heyponi.com\n");
     EXPECT_THAT(load_config(env_of({}), file.path()).error(), HasSubstr("unknown setting PONI_EMAIL_FROM"));
     const ConfigFile name_only("PONI_EMAIL_FROM_NAME=PONI\n");
     const auto loaded = load_config(env_of({}), name_only.path());
@@ -207,20 +207,15 @@ TEST(Config, RejectsBadPhase1Values) {
     EXPECT_THAT(load_config(env_of({{"PONI_LOG_FORMAT", "xml"}}), std::nullopt).error(), HasSubstr("unknown log format 'xml'"));
 }
 
-TEST(Config, SignInDomainsAreACommaSeparatedList) {
-    const auto c = load_config(env_of({{"PONI_SIGNIN_DOMAINS", " Example.com ,second.example,, example.com "}}), std::nullopt);
+TEST(Config, TheSignInDomainIsOneDomainName) {
+    const auto c = load_config(env_of({{"PONI_SIGNIN_DOMAIN", " Example.com "}}), std::nullopt);
     ASSERT_TRUE(c) << c.error();
-    EXPECT_EQ(c->signin_domains, (std::vector<std::string>{"example.com", "second.example"}))
-        << "trimmed, lower-cased, without repeats";
+    EXPECT_EQ(c->signin_domain, "example.com") << "trimmed and lower-cased";
 
-    const auto single = load_config(env_of({{"PONI_SIGNIN_DOMAINS", "example.com"}}), std::nullopt);
-    ASSERT_TRUE(single) << single.error();
-    EXPECT_EQ(single->signin_domains, std::vector<std::string>{"example.com"});
-
-    for (const auto* bad : {" , ", "example", "staff@example.com", "example.com.", ".example.com", "exa mple.com"}) {
-        const auto refused = load_config(env_of({{"PONI_SIGNIN_DOMAINS", bad}}), std::nullopt);
+    for (const auto* bad : {" ", "example", "staff@example.com", "example.com.", ".example.com", "exa mple.com", "example.com,second.example"}) {
+        const auto refused = load_config(env_of({{"PONI_SIGNIN_DOMAIN", bad}}), std::nullopt);
         ASSERT_FALSE(refused) << bad;
-        EXPECT_THAT(refused.error(), HasSubstr("PONI_SIGNIN_DOMAINS")) << bad;
+        EXPECT_THAT(refused.error(), HasSubstr("PONI_SIGNIN_DOMAIN")) << bad;
     }
 }
 
@@ -375,7 +370,7 @@ TEST(Config, APublicFolderIsServedOnlyFromAFolderOnThisMachineInDevelopment) {
         return c.error();
     };
     const std::string served = "http://127.0.0.1:8088";
-    EXPECT_THAT(refused({{"PONI_PUBLIC_BUCKET", "xvisionmedia-gbp-public"}, {"PONI_PUBLIC_FOLDER_URL", served}}),
+    EXPECT_THAT(refused({{"PONI_PUBLIC_BUCKET", "poni-gbp-public"}, {"PONI_PUBLIC_FOLDER_URL", served}}),
                 HasSubstr("PONI_PUBLIC_FOLDER_URL"));
     EXPECT_THAT(refused({{"PONI_PUBLIC_FOLDER_URL", served}}), HasSubstr("PONI_PUBLIC_FOLDER_URL"));
     for (const auto* bad : {"https://127.0.0.1:8088", "http://10.0.0.5:8088", "http://files.example:8088", "http://127.0.0.1",

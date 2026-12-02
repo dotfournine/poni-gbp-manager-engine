@@ -80,7 +80,7 @@ TEST_F(DevicesApi, OnlyTheAppOnAnEngineThatPushesToItsEnvironmentRegisters) {
 TEST_F(DevicesApi, APersonRemovesTheirOwnDeviceAndSigningOutTakesItAlong) {
     const auto mine = app_sign_in();
     const auto id = json(as_app(verb::post, "/api/devices", mine, registration('a'))).at("id").as_int64();
-    const auto theirs = app_sign_in(staff("manager@xvisionmediaus.com"));
+    const auto theirs = app_sign_in(staff("manager@heyponi.com"));
     const auto other_id = json(as_app(verb::post, "/api/devices", theirs, registration('b'))).at("id").as_int64();
 
     EXPECT_EQ(as_app(verb::delete_, "/api/devices/" + std::to_string(other_id), mine).status, 404u);
@@ -94,14 +94,14 @@ TEST_F(DevicesApi, APersonRemovesTheirOwnDeviceAndSigningOutTakesItAlong) {
 
 // What a push rule may be is tested on the repository (Push.APushRule...); here, only that the API carries the channel and the setting.
 TEST_F(DevicesApi, APushRuleIsMadeOnTheWebAndRefusedWithoutTheApnsSettings) {
-    const auto made = post("/api/notification-rules", R"({"event_type":"escalation","channel":"push","recipients":["owner@xvisionmediaus.com"]})");
+    const auto made = post("/api/notification-rules", R"({"event_type":"escalation","channel":"push","recipients":["owner@heyponi.com"]})");
     ASSERT_EQ(made.status, 201u) << made.body;
     EXPECT_EQ(json(made).at("channel").as_string(), "push");
 
     api_options_.push_environment.reset();
     build({});
     browser_ = sign_in();
-    const auto refused = post("/api/notification-rules", R"({"event_type":"system_problem","channel":"push","recipients":["a@xvisionmediaus.com"]})");
+    const auto refused = post("/api/notification-rules", R"({"event_type":"system_problem","channel":"push","recipients":["a@heyponi.com"]})");
     EXPECT_EQ(refused.status, 409u);
     EXPECT_THAT(refused.body, HasSubstr("push_not_configured"));
 }

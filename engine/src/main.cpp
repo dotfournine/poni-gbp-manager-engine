@@ -310,7 +310,7 @@ int run(const core::Config& config) {
     std::optional<identity::GoogleProvider> google_signin;
     if (!config.google_signin_client_id.empty() && !config.google_signin_client_secret.empty()) {
         google_signin.emplace(http_client, clock, limiter, config.google_signin_client_id, config.google_signin_client_secret,
-                              config.signin_domains);
+                              config.signin_domain);
     } else {
         log::warn("Google sign-in is not configured (PONI_GOOGLE_SIGNIN_CLIENT_ID / _SECRET): staff can't sign in");
     }
@@ -349,7 +349,7 @@ int run(const core::Config& config) {
                           .google_mock = config.google_mock(),
                           .push_environment = config.apns ? std::optional(config.apns->environment) : std::nullopt},
                          pipeline, reporter, public_store.get(), post_advisor, media_downloader, local_posts, directory,
-                         config.signin_domains);
+                         config.signin_domain);
 
     std::optional<http::Server> server;
     try {

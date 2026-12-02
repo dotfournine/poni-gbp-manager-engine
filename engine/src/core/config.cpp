@@ -65,21 +65,13 @@ std::expected<long long, std::string> parse_int(std::string_view key, std::strin
     return n;
 }
 
-// "a.example, B.example" -> {"a.example", "b.example"}.
-std::expected<std::vector<std::string>, std::string> parse_domains(std::string_view key, std::string_view value) {
-    std::vector<std::string> domains;
-    for (const auto part : value | std::views::split(',')) {
-        const auto item = trim(std::string_view(part.begin(), part.end()));
-        if (item.empty()) continue;
-        auto domain = text::ascii_lower(item);
-        const bool valid =
-            domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') &&
-            std::ranges::all_of(domain, [](unsigned char ch) { return std::isalnum(ch) != 0 || ch == '-' || ch == '.'; });
-        if (!valid) return std::unexpected(std::format("{}: '{}' is not a domain name such as example.com", key, item));
-        if (!std::ranges::contains(domains, domain)) domains.push_back(std::move(domain));
-    }
-    if (domains.empty()) return std::unexpected(std::format("{}: name at least one domain", key));
-    return domains;
+// " Example.com " -> "example.com".
+std::expected<std::string, std::string> parse_domain(std::string_view key, std::string_view value) {
+    auto domain = text::ascii_lower(trim(value));
+    const bool valid = domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') &&
+                       std::ranges::all_of(domain, [](unsigned char ch) { return std::isalnum(ch) != 0 || ch == '-' || ch == '.'; });
+    if (!valid) return std::unexpected(std::format("{}: '{}' is not a domain name such as example.com", key, domain));
+    return domain;
 }
 
 // "http://127.0.0.1:8090" (a trailing slash is dropped); a message that names
@@ -408,7 +400,7 @@ std::expected<Config, std::string> load_config(const Environment& env, const std
         return std::move(*box);
     });
     s.text("PONI_PUBLIC_URL", c.public_url);
-    s.parsed("PONI_SIGNIN_DOMAINS", c.signin_domains, [](std::string_view v) { return parse_domains("PONI_SIGNIN_DOMAINS", v); });
+    s.parsed("PONI_SIGNIN_DOMAIN", c.signin_domain, [](std::string_view v) { return parse_domain("PONI_SIGNIN_DOMAIN", v); });
     s.text("PONI_GOOGLE_SIGNIN_CLIENT_ID", c.google_signin_client_id);
     s.text("PONI_GOOGLE_SIGNIN_CLIENT_SECRET", c.google_signin_client_secret);
     s.text("PONI_DEV_LOGIN_EMAIL", c.dev_login_email);

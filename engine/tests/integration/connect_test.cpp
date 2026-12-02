@@ -26,11 +26,11 @@ using testing::Not;
 
 namespace {
 
-constexpr std::string_view kMailbox = "host@xvisionmediaus.com";
-constexpr std::string_view kManager = "gbp-manager@xvisionmediaus.com";
+constexpr std::string_view kMailbox = "gbp@heyponi.com";
+constexpr std::string_view kManager = "gbp-manager@heyponi.com";
 constexpr std::string_view kRefreshToken = "1//refresh-token-of-the-account";
 constexpr std::string_view kClientSecret = "the-oauth-client-secret";
-// The Workspace administrator, made up: its address is of the sign-in domains the fixture configures, and its id is
+// The Workspace administrator, made up: its address is of the sign-in domain the fixture configures, and its id is
 // the `sub` of its sign-in and its Directory id (D-106 point 2).
 constexpr std::string_view kAdministrator = "directory-admin@example.com";
 constexpr std::string_view kAdministratorId = "104000000000000000042";
@@ -59,7 +59,7 @@ protected:
         connect_config_.gbp_oauth_client_id = with_client ? "client-id.apps.googleusercontent.com" : "";
         connect_config_.gbp_oauth_client_secret = with_client ? std::string(kClientSecret) : "";
         connect_config_.google_mock_url = std::move(google_mock_url);
-        connect_config_.signin_domains = {"example.com"};
+        connect_config_.signin_domain = "example.com";
         connect_ = std::make_unique<http::ConnectService>(db(), clock_, google_, limiter_, connect_config_,
                                                           [this](std::string_view account) { connected_.emplace_back(account); });
         connect_->add_routes(*router_);
@@ -280,7 +280,7 @@ TEST_F(Connect, TheManagingAccountIsCheckedEncryptedStoredAndAuditedInThePersons
     EXPECT_FALSE(status().at("gbp").at("last_ok_at").is_null());
     EXPECT_THAT(connected_, testing::ElementsAre("gbp")) << "the engine drops the access token it cached for the account before";
     EXPECT_EQ(count("audit_log WHERE action = 'credential.store' AND object_id = 'gbp' AND actor_type = 'user' "
-                    "AND actor = 'staff@xvisionmediaus.com' AND ip = '203.0.113.10'"),
+                    "AND actor = 'staff@heyponi.com' AND ip = '203.0.113.10'"),
               1);
     const auto after = value<std::string>("SELECT after::text FROM audit_log WHERE action = 'credential.store'");
     EXPECT_THAT(after, HasSubstr("\"locations\": 2"));
@@ -293,7 +293,7 @@ TEST_F(Connect, TheManagingAccountIsCheckedEncryptedStoredAndAuditedInThePersons
 
 // Switching to another managing account is connecting it: one connection at a time (D-100).
 TEST_F(Connect, ConnectingAgainReplacesTheStoredTokenAndItsAccount) {
-    for (const auto& [token, email] : {std::pair{"1//the-first", "personal@gmail.com"}, std::pair{"1//the-second", "gbp@xvisionmediaus.com"}}) {
+    for (const auto& [token, email] : {std::pair{"1//the-first", "personal@gmail.com"}, std::pair{"1//the-second", "gbp@heyponi.com"}}) {
         const auto started = start("gbp");
         google_.reply(200, std::format(R"({{"access_token": "at", "expires_in": 3600, "refresh_token": "{}"{}}})", token, with_id_token(email)));
         google_refreshes();
@@ -442,7 +442,7 @@ TEST_F(Connect, APersonWhoCancelsAtGoogleOrSignsOutMeanwhileConnectsNothing) {
 TEST_F(Connect, AnAttemptStartedWithATokenStandsOnThatTokensSession) {
     // Every route takes the app's token (D-095). Whether the person who started is still signed in is asked of
     // the kind of session that started: a token's session here, with its own lifetime.
-    const auto token = app_sign_in(staff("phone@xvisionmediaus.com"));
+    const auto token = app_sign_in(staff("phone@heyponi.com"));
     auto started = start("gbp", token);
     clock_.advance(9min);
     google_accepts_the_code();
@@ -450,7 +450,7 @@ TEST_F(Connect, AnAttemptStartedWithATokenStandsOnThatTokensSession) {
     google_lists_one_account_with_two_locations();
     EXPECT_EQ(location(finish("gbp", started)), "http://localhost:5173/#/status?connected=gbp");
     EXPECT_TRUE(stored(repo::kGbpCredential));
-    EXPECT_EQ(count("audit_log WHERE actor = 'phone@xvisionmediaus.com' AND action NOT LIKE 'session.%'"), 1) << "in that person's name";
+    EXPECT_EQ(count("audit_log WHERE actor = 'phone@heyponi.com' AND action NOT LIKE 'session.%'"), 1) << "in that person's name";
 
     started = start("gbp", token);
     ASSERT_EQ(as_app(verb::post, "/api/auth/logout", token).status, 204u);
@@ -479,26 +479,26 @@ TEST_F(Connect, TheMailboxIsTheAccountThatSignedInWithPermissionToSend) {
 
     // Any account with the permission: no setting names the mailbox (D-100). Its address is kept as Google wrote it.
     started = start("gmail");
-    google_accepts_the_mailbox("Host@XVisionMediaUS.com");
+    google_accepts_the_mailbox("Host@HeyPoni.com");
     google_refreshes();
     EXPECT_EQ(location(finish("gmail", started)), "http://localhost:5173/#/status?connected=gmail");
     EXPECT_EQ(stored(repo::kGmailCredential)->refresh_token, kRefreshToken);
     EXPECT_FALSE(stored(repo::kGbpCredential)) << "the two accounts have a token each";
     EXPECT_TRUE(status().at("email").at("connected").as_bool());
-    EXPECT_EQ(status().at("email").at("account_email").as_string(), "Host@XVisionMediaUS.com");
-    EXPECT_EQ(count("audit_log WHERE action = 'credential.store' AND object_id = 'gmail' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(status().at("email").at("account_email").as_string(), "Host@HeyPoni.com");
+    EXPECT_EQ(count("audit_log WHERE action = 'credential.store' AND object_id = 'gmail' AND actor = 'staff@heyponi.com'"), 1);
     EXPECT_THAT(connected_, testing::ElementsAre("gmail"));
     EXPECT_THAT(value<std::string>("SELECT after::text FROM audit_log WHERE action = 'credential.store'"),
-                HasSubstr("Host@XVisionMediaUS.com"));
-    EXPECT_EQ(await(http::stored_mailbox_address(db())()).value(), "Host@XVisionMediaUS.com") << "email is sent from it";
+                HasSubstr("Host@HeyPoni.com"));
+    EXPECT_EQ(await(http::stored_mailbox_address(db())()).value(), "Host@HeyPoni.com") << "email is sent from it";
 
     // Another mailbox replaces it.
     started = start("gmail");
-    google_accepts_the_mailbox("alerts@xvisionus.com");
+    google_accepts_the_mailbox("alerts@second.example");
     google_refreshes();
     EXPECT_EQ(location(finish("gmail", started)), "http://localhost:5173/#/status?connected=gmail");
-    EXPECT_EQ(status().at("email").at("account_email").as_string(), "alerts@xvisionus.com");
-    EXPECT_EQ(await(http::stored_mailbox_address(db())()).value(), "alerts@xvisionus.com");
+    EXPECT_EQ(status().at("email").at("account_email").as_string(), "alerts@second.example");
+    EXPECT_EQ(await(http::stored_mailbox_address(db())()).value(), "alerts@second.example");
 
     // Connecting the mailbox switches no sending on (D-066): that stays a person's choice.
     EXPECT_FALSE(status().at("email").at("sending_enabled").as_bool());
@@ -563,7 +563,7 @@ TEST_F(Connect, TheWorkspaceAccountIsAnAdministratorThatCanReadTheDirectory) {
     EXPECT_TRUE(shown.at("last_error").is_null());
     EXPECT_THAT(connected_, testing::ElementsAre("workspace"));
     EXPECT_EQ(count("audit_log WHERE action = 'credential.store' AND object_type = 'credential' AND object_id = 'workspace' "
-                    "AND actor = 'staff@xvisionmediaus.com'"),
+                    "AND actor = 'staff@heyponi.com'"),
               1);
     const auto after = value<std::string>("SELECT after::text FROM audit_log WHERE action = 'credential.store'");
     EXPECT_THAT(after, HasSubstr("\"source\": \"dashboard\""));

@@ -43,7 +43,7 @@ Decided in D-106. What is left is the owner's.
 
 ### Connect the real Workspace (the owner)
 
-**What and why.** The staff check needs a Workspace administrator connected in production. The sign-in domains of today are testing domains; this waits for the new company domain's account to be set up. Nothing is built here.
+**What and why.** The staff check needs a Workspace administrator connected in production. The sign-in domain is `heyponi.com` (D-053); this waits for an administrator account of that Workspace to be set up. Nothing is built here.
 
 **Owner's steps**, each when the real account is set up:
 
@@ -52,22 +52,21 @@ Decided in D-106. What is left is the owner's.
 - Add `https://<the dashboard address>/api/connections/workspace/callback` and `http://localhost:5173/api/connections/workspace/callback` to the client's redirect addresses.
 - Create a custom admin role with "Users: Read" only, and assign it **for the whole organization** to the account that will connect. A role for one organizational unit leaves everyone outside it out of the list, and the check disables them (D-106 point 5).
 - If app access is restricted in the Admin console, mark the client as trusted.
-- Put the new company domain into `PONI_SIGNIN_DOMAINS`.
-- **Before connecting, everyone who uses the engine signs in once with their account of the Workspace being connected.** Within five minutes of the connection the check disables every user whose account is not in that Workspace's list: today's testing domains included, and the person who pressed Connect too if they signed in with one (one notice each).
+- **Before connecting, everyone who uses the engine signs in once with their account of the Workspace being connected.** Within five minutes of the connection the check disables every user whose account is not in that Workspace's list, the person who pressed Connect included if their account is not in it (one notice each).
 - Connect.
 - Then one trial with a throwaway account of the real Workspace: make it and list the directory at once, to see how soon a new account is listed (a person missing from the list is disabled); suspend it, unsuspend it, delete it, restore it. The suspended account should be in the list with its flag and the deleted one not, as D-106 point 5 expects, before the check is relied on.
 
 **Done when:** an administrator of the real Workspace is connected, and the trial's answers are what D-106 point 5 expects.
 
-**Touches:** `deploy/README.md`; `PONI_SIGNIN_DOMAINS`; D-106 points 2 and 5.
+**Touches:** `deploy/README.md`; D-053; D-106 points 2 and 5.
 
 ## First deployment
 
-The system runs locally only. The owner postponed the first deployment (D-052); the VM type (`e2-medium`) and the address (`gbp.xvisionmediaus.com`) are decided.
+The system runs locally only. The owner postponed the first deployment (D-052); the VM type (`e2-medium`) and the address (`gbp.heyponi.com`) are decided.
 
 ### The owner's decisions for the deployment
 
-**What.** The open list in `deploy/README.md`, "Decisions the owner still has to make": when to deploy and who creates the Google Cloud resources; where images are stored (suggested: Artifact Registry in `xvisionmedia-gbp`); the backup bucket and its retention; whether the dashboard sits behind an extra layer such as Cloudflare Access or Tailscale; the two Google OAuth web clients (staff sign-in, and connecting the GBP account and the mailbox) with the production redirect addresses; the knowledge bucket (exists: `xvisionmedia-gbp-knowledge`) and the public bucket for shared reports and post media. The organization admin also still has to restore the domain-sharing policy on the Google Cloud project, with the exception the public bucket needs.
+**What.** The open list in `deploy/README.md`, "Decisions the owner still has to make": when to deploy and who creates the Google Cloud resources; where images are stored (suggested: Artifact Registry in `poni-gbp`); the backup bucket and its retention; whether the dashboard sits behind an extra layer such as Cloudflare Access or Tailscale; the two Google OAuth web clients (staff sign-in, and connecting the GBP account and the mailbox) with the production redirect addresses; the knowledge bucket (`poni-gbp-knowledge`) and the public bucket for shared reports and post media. The organization admin also still has to restore the domain-sharing policy on the Google Cloud project, with the exception the public bucket needs.
 
 **Done when:** each point has an answer in `deploy/README.md` and the resources exist.
 
@@ -75,7 +74,7 @@ The system runs locally only. The owner postponed the first deployment (D-052); 
 
 ### Bring up production
 
-**What.** On the VM: the Compose stack of `deploy/docker-compose.prod.yml` with images built for x86_64 (`build-images.sh --push`, never tried), `migrate` and then `seed` from the knowledge bucket (the first real `publish` and the first `seed` from a bucket were tested only against a stand-in), read access to the knowledge bucket for the VM's service account, the report buckets and the public bucket without a lifecycle rule (D-104 point 8), nightly backups, and the DNS record at Wix. Then, on each real database once it is migrated: connect the GBP managing account and the sending mailbox in the dashboard.
+**What.** On the VM: the Compose stack of `deploy/docker-compose.prod.yml` with images built for x86_64 (`build-images.sh --push`, never tried), `migrate` and then `seed` from the knowledge bucket (the first real `publish` and the first `seed` from a bucket were tested only against a stand-in), read access to the knowledge bucket for the VM's service account, the report buckets and the public bucket without a lifecycle rule (D-104 point 8), nightly backups, and the DNS record for `gbp.heyponi.com`. Then, on each real database once it is migrated: connect the GBP managing account and the sending mailbox in the dashboard.
 
 **Done when:** the dashboard is served at its address with a real certificate, the System status page is green (knowledge base, GBP token, discovery, Pub/Sub), a backup is written and restored once, and staff sign in from a phone.
 
@@ -107,7 +106,7 @@ The owner's steps, in this order, once the system is deployed. The engine switch
 
 ### Email notifications on
 
-**What.** Connect `host@xvisionmediaus.com` on the production database, add rules, switch on "Send notification emails" and send the test message. Then measure the time from a review's sync to the escalation email in the inbox (target: 5 minutes; the alert is written in the same run as the analysis).
+**What.** Connect `gbp@heyponi.com` on the production database, add rules, switch on "Send notification emails" and send the test message. Then measure the time from a review's sync to the escalation email in the inbox (target: 5 minutes; the alert is written in the same run as the analysis).
 
 **Done when:** a real escalation email arrived and its delay is known.
 

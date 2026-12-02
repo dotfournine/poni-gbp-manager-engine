@@ -147,9 +147,9 @@ TEST_F(GoLive, APassingTestAndOnlyThatLetsAutoReplyStart) {
     EXPECT_EQ(during.real_reviews, 3) << "own1, own2 and r1; not the one without text, the 3-star one or the ignored one";
     EXPECT_EQ(during.cases_total, static_cast<std::int64_t>(corpus_cases("wellness")) + 3);
     EXPECT_EQ(during.repeats, 3);
-    EXPECT_EQ(during.started_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(during.started_by, "staff@heyponi.com");
     EXPECT_FALSE(open(spa_)) << "a running test is not a pass";
-    EXPECT_EQ(count("audit_log WHERE action = 'go_live.start' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'go_live.start' AND actor = 'staff@heyponi.com'"), 1);
 
     run_jobs();
     const auto done = run(run_id);
@@ -654,7 +654,7 @@ TEST_F(GoLive, ACancelledTestMakesNoFurtherModelCallsAndCountsForNothing) {
     ASSERT_TRUE(cancelled) << cancelled.error().message;
     EXPECT_EQ(cancelled->status, "cancelled");
     EXPECT_EQ(cancelled->cases_done, 1) << "what was done stays recorded";
-    EXPECT_EQ(count("audit_log WHERE action = 'go_live.cancel' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'go_live.cancel' AND actor = 'staff@heyponi.com'"), 1);
 
     run_jobs();
     EXPECT_EQ(llm_.requests.size(), calls) << "the cases still in the queue asked no model";

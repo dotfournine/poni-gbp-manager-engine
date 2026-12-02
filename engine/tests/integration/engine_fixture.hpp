@@ -82,12 +82,12 @@ protected:
     // ... as the staff member (user_), signed in from the tests' address.
     template <class F>
     auto as_staff(F&& f) {
-        return transact(audit::Actor::user(user_, "staff@xvisionmediaus.com", "203.0.113.10"), std::forward<F>(f));
+        return transact(audit::Actor::user(user_, "staff@heyponi.com", "203.0.113.10"), std::forward<F>(f));
     }
     // ... as the staff member, with no address recorded.
     template <class F>
     auto as_staff_without_ip(F&& f) {
-        return transact(audit::Actor::user(user_, "staff@xvisionmediaus.com", ""), std::forward<F>(f));
+        return transact(audit::Actor::user(user_, "staff@heyponi.com", ""), std::forward<F>(f));
     }
 
     std::int64_t make_client(const std::string& name) {
@@ -217,7 +217,7 @@ protected:
     // The staff member, as a row in users (user_).
     void add_staff() {
         exec("INSERT INTO users (google_sub, email, name, created_at, last_login_at) "
-             "VALUES ('sub-1', 'staff@xvisionmediaus.com', 'Staff Member', now(), now())");
+             "VALUES ('sub-1', 'staff@heyponi.com', 'Staff Member', now(), now())");
         user_ = value<std::int64_t>("SELECT id FROM users WHERE google_sub = 'sub-1'");
     }
 

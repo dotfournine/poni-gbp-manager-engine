@@ -50,13 +50,13 @@ std::expected<Identity, std::string> identity_from_claims(const boost::json::obj
 }
 
 GoogleProvider::GoogleProvider(http::Client& http, const core::Clock& clock, core::RateLimiter& limiter, std::string client_id,
-                               std::string client_secret, std::vector<std::string> hosted_domains)
+                               std::string client_secret, std::string hosted_domain)
     : http_(http),
       clock_(clock),
       limiter_(limiter),
       client_id_(std::move(client_id)),
       client_secret_(std::move(client_secret)),
-      hosted_domains_(std::move(hosted_domains)) {}
+      hosted_domain_(std::move(hosted_domain)) {}
 
 std::string GoogleProvider::authorization_url(const AuthorizationRequest& request) const {
     boost::urls::url url("https://accounts.google.com/o/oauth2/v2/auth");
@@ -70,12 +70,7 @@ std::string GoogleProvider::authorization_url(const AuthorizationRequest& reques
     params.append({"code_challenge", request.code_challenge});
     params.append({"code_challenge_method", "S256"});
     params.append({"prompt", "select_account"});
-    // "hd" takes one domain; "*" asks Google for any Workspace account.
-    if (hosted_domains_.size() == 1) {
-        params.append({"hd", hosted_domains_.front()});
-    } else if (!hosted_domains_.empty()) {
-        params.append({"hd", "*"});
-    }
+    params.append({"hd", hosted_domain_});
     return std::string(url.buffer());
 }
 

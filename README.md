@@ -93,7 +93,7 @@ Replies are posted only when a person approves a draft in the dashboard's **Appr
 
 With the token stored, the engine discovers the account's locations within a minute. Reviews are synced for locations that are linked to a client, which is done in the dashboard.
 
-Optional: `PONI_PUBSUB_SUBSCRIPTION=projects/xvisionmedia-gbp/subscriptions/gbp-notifications-engine` in `engine.env` adds review notifications. Locally they use gcloud's application-default credentials (`gcloud auth application-default login`), which Workspace expires about once a day; the System status page says so when that happens, and polling carries on regardless.
+Optional: `PONI_PUBSUB_SUBSCRIPTION=projects/poni-gbp/subscriptions/gbp-notifications-engine` in `engine.env` adds review notifications. Locally they use gcloud's application-default credentials (`gcloud auth application-default login`), which Workspace expires about once a day; the System status page says so when that happens, and polling carries on regardless.
 
 To sign in with a real Google account locally, add the dashboard sign-in client's `PONI_GOOGLE_SIGNIN_CLIENT_ID` and `PONI_GOOGLE_SIGNIN_CLIENT_SECRET` to `engine.env` (creating the client: [deploy/README.md](deploy/README.md)).
 
@@ -122,7 +122,7 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 | `PONI_MIGRATIONS_DIR` | `engine/migrations` of the build | Where the migration files are |
 | `PONI_SECRET_KEY` | none | Base64 of 32 random bytes; encrypts the stored GBP token. Without it nothing syncs |
 | `PONI_PUBLIC_URL` | `http://localhost:5173` | The dashboard's address as staff type it. Decides the cookie flags and the Google sign-in redirect address. Must be `https://…` except on localhost |
-| `PONI_SIGNIN_DOMAINS` | `xvisionmediaus.com,xvisionus.com` | Only Google Workspace accounts of these domains may sign in (comma-separated, D-053) |
+| `PONI_SIGNIN_DOMAIN` | `heyponi.com` | Only Google Workspace accounts of this domain may sign in (D-053) |
 | `PONI_GOOGLE_SIGNIN_CLIENT_ID` / `_SECRET` | none | Google OAuth web client for staff sign-in. Without it Google sign-in is off |
 | `PONI_DEV_LOGIN_EMAIL` | none | Local development only: sign in as this address without Google. Refused with an `https` public URL |
 | `PONI_SESSION_TTL_HOURS` / `PONI_SESSION_IDLE_HOURS` | `168` / `24` | A dashboard session ends after this long, or after this long without use |

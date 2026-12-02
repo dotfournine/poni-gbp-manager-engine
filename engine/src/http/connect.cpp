@@ -328,8 +328,8 @@ asio::awaitable<std::optional<std::string>> ConnectService::connect(const Attemp
         }
         // An administrator of another Workspace (a test tenant picked in the chooser) would pass every other
         // check, and the engine would then find none of its users.
-        if (!address_in_domains(account_email, config_.signin_domains)) {
-            co_return refuse("no_access", "the account is not of the sign-in domains");
+        if (!address_in_domain(account_email, config_.signin_domain)) {
+            co_return refuse("no_access", "the account is not of the sign-in domain");
         }
         // The id the directory knows the account by, from the ID token of the engine's own exchange (D-091 point 12). Logged nowhere.
         const auto* claim = exchanged->id_token_claims ? exchanged->id_token_claims->if_contains("sub") : nullptr;

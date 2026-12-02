@@ -56,7 +56,7 @@ TEST_F(LocalPostsRemove, APersonRemovesAPostAndTheAuditLogKeepsWhatItSaid) {
     const auto requested = request(id);
     ASSERT_TRUE(requested) << requested.error().message;
     EXPECT_EQ(requested->status, "sent") << "it is still at Google until Google has deleted it";
-    EXPECT_EQ(requested->removal_requested_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(requested->removal_requested_by, "staff@heyponi.com");
     EXPECT_TRUE(google_.deletes.empty()) << "the request itself deletes nothing";
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.remove'"), 1);
 
@@ -71,7 +71,7 @@ TEST_F(LocalPostsRemove, APersonRemovesAPostAndTheAuditLogKeepsWhatItSaid) {
     const auto entry = [&](const std::string& expression) {
         return value<std::string>("SELECT " + expression + " FROM audit_log WHERE action = 'local_post.remove_requested'");
     };
-    EXPECT_EQ(entry("actor"), "staff@xvisionmediaus.com");
+    EXPECT_EQ(entry("actor"), "staff@heyponi.com");
     EXPECT_EQ(entry("after->'content'->>'summary'"), "Now open late on Fridays.");
     EXPECT_EQ(entry("after->'content'->>'scheduled_time'"), "2026-12-19T17:00:00.000000Z");
     EXPECT_EQ(entry("jsonb_array_length(after->'media')::text"), "2");
