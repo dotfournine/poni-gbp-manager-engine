@@ -5,7 +5,8 @@
 // first.
 //
 // Both directory routes read the connector's one GET, the list of users, and
-// write nothing at Google. A user is made from the list's own entry for the
+// write nothing at Google. Neither offers nor makes a user of a role account,
+// an account in the Workspace's role accounts' unit (D-115). A user is made from the list's own entry for the
 // id the request names: nothing about the person is taken from the request.
 // Nothing here writes a user's status (the staff check alone does).
 
@@ -110,7 +111,7 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
                    const auto needle = text::ascii_lower(q);
                    std::vector<workspace::DirectoryUser> found;
                    for (auto& person : *people) {
-                       if (!can_be_user(person, signin_domain)) continue;
+                       if (!can_be_user(person, signin_domain) || person.role_account(api.options.role_account_unit)) continue;
                        if (!text::ascii_lower(person.full_name).contains(needle) && !text::ascii_lower(person.primary_email).contains(needle)) {
                            continue;
                        }
@@ -151,6 +152,9 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
                    }
                    if (!address_in_domain(person->primary_email, signin_domain)) {
                        co_return respond(repo::conflict("domain_not_allowed", "This address is not of the domain that may sign in.").error());
+                   }
+                   if (person->role_account(api.options.role_account_unit)) {
+                       co_return respond(repo::conflict("role_account", "This account is a role account, not a person.").error());
                    }
                    const auto made = co_await api.change(request, [person = *person](pqxx::work& tx, audit::Writer& audit) {
                        return repo::create_directory_user(tx, audit, person);

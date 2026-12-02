@@ -85,15 +85,16 @@ services:
       PONI_PUBLIC_URL: https://${PONI_SITE_ADDRESS}
       PONI_SECRET_KEY: ${PONI_SECRET_KEY:?set PONI_SECRET_KEY (openssl rand -base64 32)}
       PONI_SIGNIN_DOMAIN: ${PONI_SIGNIN_DOMAIN:-heyponi.com}
-      PONI_GOOGLE_SIGNIN_CLIENT_ID: ${PONI_GOOGLE_SIGNIN_CLIENT_ID:-}
-      PONI_GOOGLE_SIGNIN_CLIENT_SECRET: ${PONI_GOOGLE_SIGNIN_CLIENT_SECRET:-}
+      PONI_SIGNIN_OAUTH_CLIENT_ID: ${PONI_SIGNIN_OAUTH_CLIENT_ID:-}
+      PONI_SIGNIN_OAUTH_CLIENT_SECRET: ${PONI_SIGNIN_OAUTH_CLIENT_SECRET:-}
       # The web OAuth client through which the GBP managing account and the
       # sending mailbox are connected on the dashboard's status page (D-079).
-      PONI_GBP_OAUTH_CLIENT_ID: ${PONI_GBP_OAUTH_CLIENT_ID:-}
-      PONI_GBP_OAUTH_CLIENT_SECRET: ${PONI_GBP_OAUTH_CLIENT_SECRET:-}
+      PONI_CONNECTIONS_OAUTH_CLIENT_ID: ${PONI_CONNECTIONS_OAUTH_CLIENT_ID:-}
+      PONI_CONNECTIONS_OAUTH_CLIENT_SECRET: ${PONI_CONNECTIONS_OAUTH_CLIENT_SECRET:-}
       # A new location's time zone from Google Places (D-109); the engine refuses
       # to start without it when the OAuth client above is set.
       PONI_GOOGLE_PLACES_API_KEY: ${PONI_GOOGLE_PLACES_API_KEY:-}
+      PONI_DIRECTORY_ROLE_ACCOUNT_OU: ${PONI_DIRECTORY_ROLE_ACCOUNT_OU:-}
       # Caddy is the only client, so the visitor's address is in X-Forwarded-For.
       PONI_TRUST_FORWARDED_FOR: "true"
       # Pub/Sub as the VM's service account; empty subscription = polling only.

@@ -131,7 +131,7 @@ TEST(Config, Phase1DefaultsAreSafeForLocalDevelopment) {
     EXPECT_EQ(c->public_url, "http://localhost:5173");
     EXPECT_EQ(c->signin_domain, "heyponi.com");
     EXPECT_TRUE(c->dev_login_email.empty()) << "development sign-in is off unless asked for";
-    EXPECT_TRUE(c->google_signin_client_id.empty());
+    EXPECT_TRUE(c->signin_oauth_client_id.empty());
     EXPECT_FALSE(c->trust_forwarded_for);
     EXPECT_FALSE(c->pubsub_subscription) << "notifications are off unless a subscription is named";
     EXPECT_EQ(c->google_credentials, "adc");
@@ -205,6 +205,28 @@ TEST(Config, RejectsBadPhase1Values) {
                 HasSubstr("PONI_PUBSUB_SUBSCRIPTION must look like projects/NAME/subscriptions/NAME"));
     EXPECT_THAT(load_config(env_of({{"PONI_LOG_LEVEL", "loud"}}), std::nullopt).error(), HasSubstr("unknown log level 'loud'"));
     EXPECT_THAT(load_config(env_of({{"PONI_LOG_FORMAT", "xml"}}), std::nullopt).error(), HasSubstr("unknown log format 'xml'"));
+}
+
+TEST(Config, TheOAuthClientsHaveTheirNewNames) {
+    for (const auto* old : {"PONI_GOOGLE_SIGNIN_CLIENT_ID", "PONI_GBP_OAUTH_CLIENT_SECRET"}) {
+        const ConfigFile file(std::format("{}=x\n", old));
+        EXPECT_THAT(load_config(env_of({}), file.path()).error(), HasSubstr(std::format("unknown setting {}", old)))
+            << "an old name in a file stops the engine instead of leaving the client unset";
+    }
+}
+
+// The Workspace's unit of role accounts (D-115).
+TEST(Config, TheRoleAccountUnitIsAFullPathBelowTheTop) {
+    EXPECT_FALSE(load_config(env_of({}), std::nullopt)->directory_role_account_ou) << "unset: nobody is a role account";
+    EXPECT_EQ(load_config(env_of({{"PONI_DIRECTORY_ROLE_ACCOUNT_OU", " /Role Accounts "}}), std::nullopt)->directory_role_account_ou,
+              "/Role Accounts");
+    EXPECT_EQ(load_config(env_of({{"PONI_DIRECTORY_ROLE_ACCOUNT_OU", "/Shared/Desks"}}), std::nullopt)->directory_role_account_ou,
+              "/Shared/Desks");
+    for (const auto* bad : {"/", "Role Accounts", "/Role Accounts/", "/a//b"}) {
+        EXPECT_THAT(load_config(env_of({{"PONI_DIRECTORY_ROLE_ACCOUNT_OU", bad}}), std::nullopt).error(),
+                    HasSubstr("PONI_DIRECTORY_ROLE_ACCOUNT_OU"))
+            << bad;
+    }
 }
 
 TEST(Config, TheSignInDomainIsOneDomainName) {
@@ -396,20 +418,20 @@ TEST(Config, AgainstTheGoogleMockNothingMayReachARealGoogleService) {
         return load_config(env_of(std::move(values)), std::nullopt);
     };
     EXPECT_THAT(with("PONI_PUBSUB_SUBSCRIPTION", "projects/p/subscriptions/s").error(), HasSubstr("PONI_PUBSUB_SUBSCRIPTION"));
-    EXPECT_THAT(with("PONI_GOOGLE_SIGNIN_CLIENT_ID", "id").error(), HasSubstr("PONI_GOOGLE_SIGNIN_CLIENT_ID"));
+    EXPECT_THAT(with("PONI_SIGNIN_OAUTH_CLIENT_ID", "id").error(), HasSubstr("PONI_SIGNIN_OAUTH_CLIENT_ID"));
     EXPECT_THAT(with("PONI_PUBLIC_BUCKET", "poni-public").error(), HasSubstr("local folders"));
     EXPECT_TRUE(with("PONI_PUBLIC_BUCKET", "/tmp/poni-mock/public"));
     // Without the mock, the same settings are fine.
     EXPECT_TRUE(load_config(env_of({{"PONI_PUBSUB_SUBSCRIPTION", "projects/p/subscriptions/s"}}), std::nullopt));
 }
 
-TEST(Config, AGbpClientNeedsAPlacesKeyUnlessTheMockIsOn) {
+TEST(Config, AConnectionsClientNeedsAPlacesKeyUnlessTheMockIsOn) {
     // A location's time zone is read from Google Places at discovery (D-109).
-    const Environment gbp{{"PONI_GBP_OAUTH_CLIENT_ID", "client-id"}, {"PONI_GBP_OAUTH_CLIENT_SECRET", "client-secret"}};
+    const Environment gbp{{"PONI_CONNECTIONS_OAUTH_CLIENT_ID", "client-id"}, {"PONI_CONNECTIONS_OAUTH_CLIENT_SECRET", "client-secret"}};
     const auto refused = load_config(env_of(gbp), std::nullopt);
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error(),
-              "PONI_GOOGLE_PLACES_API_KEY is required with a GBP OAuth client: a newly discovered location's time zone is read from "
+              "PONI_GOOGLE_PLACES_API_KEY is required with PONI_CONNECTIONS_OAUTH_CLIENT_ID: a newly discovered location's time zone is read from "
               "Google Places.");
 
     auto with_key = gbp;

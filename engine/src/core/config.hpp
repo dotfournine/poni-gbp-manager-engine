@@ -104,8 +104,8 @@ struct Config {
     // D-053).
     std::string signin_domain = "heyponi.com";
     // OAuth web client for dashboard sign-in. Empty: Google sign-in is off.
-    std::string google_signin_client_id;
-    std::string google_signin_client_secret;
+    std::string signin_oauth_client_id;
+    std::string signin_oauth_client_secret;
     // Local development only: sign in as this address without Google. Refused
     // with an https public_url, so it can't be switched on in production by accident.
     std::string dev_login_email;
@@ -125,11 +125,11 @@ struct Config {
     // account and the sending mailbox are connected on the dashboard's status
     // page (D-079). Its redirect addresses must include
     // <PONI_PUBLIC_URL>/api/connections/gbp/callback and .../gmail/callback.
-    std::string gbp_oauth_client_id;
-    std::string gbp_oauth_client_secret;
+    std::string connections_oauth_client_id;
+    std::string connections_oauth_client_secret;
     // PONI_GOOGLE_PLACES_API_KEY: a Google Maps Platform key restricted to the
     // Places API (New), with which a newly discovered location's time zone is
-    // read (D-109). Required with a GBP OAuth client unless the mock is on.
+    // read (D-109). Required with the connections' OAuth client unless the mock is on.
     // Sent only in that request's header: never logged or shown.
     std::string google_places_api_key;
     std::chrono::seconds location_discovery_interval{900};
@@ -140,6 +140,9 @@ struct Config {
     std::chrono::seconds review_full_sync_interval{3600};
     // How often the staff check reads the Workspace directory's list (D-106 point 4).
     std::chrono::seconds staff_check_interval{300};
+    // The Workspace's organizational unit of role accounts, a full path such as "/Role Accounts" (D-115): an account in
+    // it or in a unit under it is never offered or taken as an escalation's assignee. Unset: there are none.
+    std::optional<std::string> directory_role_account_ou;
     // Development only (D-087): the address of `poni-tools mock-google` on
     // this machine, "http://127.0.0.1:8090". Set, the engine sends every call
     // it makes to Google Business Profile, Google's token endpoint, the

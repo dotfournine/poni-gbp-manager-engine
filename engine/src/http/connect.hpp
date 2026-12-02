@@ -65,7 +65,7 @@ class ConnectService {
 public:
     // Reads the public address (the OAuth client must list <public_url>/api/connections/gbp/callback,
     // .../gmail/callback and .../workspace/callback among its redirect addresses), the OAuth client the
-    // three accounts sign in through (PONI_GBP_OAUTH_CLIENT_ID and _SECRET), the key (without
+    // three accounts sign in through (PONI_CONNECTIONS_OAUTH_CLIENT_ID and _SECRET), the key (without
     // PONI_SECRET_KEY a token can't be encrypted, so nothing can be connected), the sign-in domain (the
     // only ones "workspace" accepts an address of), the session lifetime and the Google mock (its consent
     // page instead of Google's, D-087) from `config`, which must outlive the service.
@@ -77,7 +77,7 @@ public:
 
     // The engine has the OAuth client and the key: the dashboard's "Connect" buttons can work.
     bool configured() const {
-        return config_.secret_box.has_value() && !config_.gbp_oauth_client_id.empty() && !config_.gbp_oauth_client_secret.empty();
+        return config_.secret_box.has_value() && !config_.connections_oauth_client_id.empty() && !config_.connections_oauth_client_secret.empty();
     }
 
 private:

@@ -30,6 +30,8 @@ struct ApiOptions {
     // The APNs environment the engine pushes to (D-097); nothing without the
     // APNs settings, when push rules and devices are refused.
     std::optional<core::ApnsEnvironment> push_environment;
+    // PONI_DIRECTORY_ROLE_ACCOUNT_OU: the directory's people in this unit are never offered or made users (D-115).
+    std::optional<std::string> role_account_unit;
 };
 
 } // namespace poni::http

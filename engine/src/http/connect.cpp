@@ -212,10 +212,10 @@ asio::awaitable<Response> ConnectService::start(const Request& request) {
     const auto found = request.params.find("account");
     if (found == request.params.end() || !known_account(found->second)) co_return Response::error(404, "not_found", "No such account to connect.");
     const auto& account = found->second;
-    if (config_.gbp_oauth_client_id.empty() || config_.gbp_oauth_client_secret.empty()) {
+    if (config_.connections_oauth_client_id.empty() || config_.connections_oauth_client_secret.empty()) {
         co_return Response::error(409, "not_configured",
-                                  "The engine has no Google OAuth client to connect an account with. Set PONI_GBP_OAUTH_CLIENT_ID and "
-                                  "PONI_GBP_OAUTH_CLIENT_SECRET in its configuration.");
+                                  "The engine has no Google OAuth client to connect an account with. Set PONI_CONNECTIONS_OAUTH_CLIENT_ID and "
+                                  "PONI_CONNECTIONS_OAUTH_CLIENT_SECRET in its configuration.");
     }
     if (!config_.secret_box) {
         co_return Response::error(409, "not_configured",
@@ -232,7 +232,7 @@ asio::awaitable<Response> ConnectService::start(const Request& request) {
 
     boost::urls::url url("https://accounts.google.com/o/oauth2/v2/auth");
     auto params = url.params();
-    params.append({"client_id", config_.gbp_oauth_client_id});
+    params.append({"client_id", config_.connections_oauth_client_id});
     params.append({"redirect_uri", redirect_uri(account)});
     params.append({"response_type", "code"});
     // openid and email only to learn which account signed in (D-100); the token is used for its own scope alone.
@@ -296,8 +296,8 @@ asio::awaitable<std::optional<std::string>> ConnectService::connect(const Attemp
         log::warn("a Google account was not connected", {{"account", attempt.account}, {"error", error}, {"reason", reason}});
         return std::optional<std::string>(std::string(error));
     };
-    const auto& client_id = config_.gbp_oauth_client_id;
-    const auto& client_secret = config_.gbp_oauth_client_secret;
+    const auto& client_id = config_.connections_oauth_client_id;
+    const auto& client_secret = config_.connections_oauth_client_secret;
     const auto exchanged = co_await google::exchange_code(http_, limiter_, google::kOAuthApi, client_id, client_secret, std::move(code),
                                                           redirect_uri(attempt.account), std::move(verifier));
     if (!exchanged) co_return refuse("refused", exchanged.error().message);

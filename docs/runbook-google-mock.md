@@ -26,8 +26,8 @@ PONI_PUBLIC_URL=http://localhost:5174
 PONI_DEV_LOGIN_EMAIL=dev@localhost
 PONI_SECRET_KEY=$(openssl rand -base64 32)
 PONI_GOOGLE_MOCK_URL=http://127.0.0.1:8090
-PONI_GBP_OAUTH_CLIENT_ID=mock-client
-PONI_GBP_OAUTH_CLIENT_SECRET=mock-secret
+PONI_CONNECTIONS_OAUTH_CLIENT_ID=mock-client
+PONI_CONNECTIONS_OAUTH_CLIENT_SECRET=mock-secret
 PONI_SIGNIN_DOMAIN=example.com
 PONI_LOCATION_DISCOVERY_INTERVAL_S=60
 PONI_REVIEW_POLL_TICK_S=10
@@ -35,12 +35,13 @@ PONI_REVIEW_POLL_INTERVAL_S=60
 PONI_REVIEW_FULL_SYNC_INTERVAL_S=300
 PONI_ANALYSIS_TICK_S=10
 PONI_STAFF_CHECK_INTERVAL_S=60
+PONI_DIRECTORY_ROLE_ACCOUNT_OU=/Role Accounts
 PONI_PUBLIC_BUCKET=$HOME/.local/state/poni-gbp/mock-public
 PONI_PUBLIC_FOLDER_URL=http://127.0.0.1:8088
 EOF
 ```
 
-`PONI_SIGNIN_DOMAIN=example.com` is for the Workspace directory's connection, which is refused for an address outside the sign-in domain, and for making the directory's people users (step 8); the mock's administrator is `mock-owner@example.com`, and development sign-in does not read the setting. `PONI_STAFF_CHECK_INTERVAL_S=60` runs the staff check every minute instead of every five (60 is the shortest it takes), and `PONI_REVIEW_POLL_INTERVAL_S=60` polls each location's reviews every minute instead of every two (D-112; 60 is the shortest it takes too). A `mock.env` made before needs those three lines added. No Places key is needed against the mock: the engine sends a fixed stand-in, and the mock takes any key.
+`PONI_SIGNIN_DOMAIN=example.com` is for the Workspace directory's connection, which is refused for an address outside the sign-in domain, and for making the directory's people users (step 8); the mock's administrator is `mock-owner@example.com`, and development sign-in does not read the setting. `PONI_STAFF_CHECK_INTERVAL_S=60` runs the staff check every minute instead of every five (60 is the shortest it takes), and `PONI_REVIEW_POLL_INTERVAL_S=60` polls each location's reviews every minute instead of every two (D-112; 60 is the shortest it takes too). `PONI_DIRECTORY_ROLE_ACCOUNT_OU=/Role Accounts` names the unit of the mock's role account (step 9). A `mock.env` made before needs those four lines added, and `PONI_GBP_OAUTH_CLIENT_ID` and `_SECRET` renamed to `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `_SECRET`. No Places key is needed against the mock: the engine sends a fixed stand-in, and the mock takes any key.
 
 The public folder is served on 127.0.0.1:8088 so that the dashboard can show a report's page (D-105). Start the server once (from the repository's root):
 
@@ -93,6 +94,7 @@ The test portal is http://127.0.0.1:8090/, the dashboard http://localhost:5174. 
 6. **Email.** Switch **Send notification emails** on and add a notification rule; what the engine sends lands in the portal's **Outbox**, not in anyone's mailbox.
 7. **A report.** **Reports**, **Generate a report**, a location, last month. The period's days are the location's own, in the time zone it was discovered with. Its visibility part (views, calls, search keywords) comes from the mock's made-up numbers, which are the same each time for the same days. Its page goes into the public folder when the report is built and opens in the dashboard, served from 127.0.0.1:8088. With a schedule of the location that names a recipient (it may be switched off) and sending switched on, **Send** puts one email per recipient into the portal's **Outbox**, each with the page's address (D-104). **Discard** moves the page to `a/` in the public folder: the address in those emails stops opening, and the dashboard shows the report from its archive. It cannot be undone.
 8. **A new colleague, from the directory to leaving.** With the Workspace directory connected (step 1: the connection is what puts the mock's administrator in the list the staff check needs), **Add a person** in the portal's "Workspace directory" section, say Robin Newhire, `robin.newhire@example.com`. Find them, `GET /api/users/directory?q=newhire` (signed in, as in step 1; or with the dashboard's picker once the web app has one): they are listed with `user_id` null. Make them a user, `POST /api/users` with `{"directory_id": "<their directory_id>"}` and the CSRF token: the answer is a 201 with the new user, and the same call again a 200 with the same user. Assign them an escalation by that `id` (**Escalations**; an escalation comes from a review that tells of a guest who was hurt, posted as in step 3). Then, in the portal, **Suspend** them: within two minutes (the scheduler's tick and a worker) the staff check disables them, the Outbox has its notification (with a `system_problem` rule from step 6), `GET /api/users?status=all` lists them as `disabled`, and the escalation still shows them as its assignee, `disabled`: a disabled colleague stays visible as inactive. **Unsuspend** them: within two minutes they are active again. **Delete** them: disabled again. The person cannot sign in against the mock, which does no Google sign-in, so this shows everything but the first sign-in; the engine's tests show that the first sign-in finds the same user.
+9. **A role account (D-115).** The made-up directory holds Front Desk, `front.desk@example.com`, in the unit `/Role Accounts`, the one `mock.env` names. `GET /api/users/directory?q=desk` does not list it. **Move** someone in the portal (Robin from step 8, say) to `/Role Accounts`: within two minutes the staff check marks them, `GET /api/users?status=all` no longer lists them, and assigning them an escalation answers 409 `user_role_account`. **Move** them back to `/`: they are listed and can be assigned again.
 
 ## Afterwards
 

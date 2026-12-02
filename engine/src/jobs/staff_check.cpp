@@ -24,7 +24,8 @@ namespace {
 // active administrator, which an empty list, another account's list, and a list read through a role that does not
 // reach the administrator's own unit do not; then a finding for every staff member with a Google id.
 std::expected<std::vector<repo::StaffFinding>, repo::StaffCheckError> judge(const repo::StaffToCheck& staff,
-                                                                            const std::vector<workspace::DirectoryUser>& list) {
+                                                                            const std::vector<workspace::DirectoryUser>& list,
+                                                                            const std::optional<std::string>& role_account_unit) {
     const auto admin = text::ascii_lower(staff.admin_email);
     const bool administrator_listed = std::ranges::any_of(list, [&](const workspace::DirectoryUser& user) {
         return text::ascii_lower(user.primary_email) == admin && !user.suspended && !user.archived &&
@@ -48,7 +49,7 @@ std::expected<std::vector<repo::StaffFinding>, repo::StaffCheckError> judge(cons
         }
         const auto& user = *found->second;
         const auto answer = user.suspended ? DirectoryAnswer::suspended : user.archived ? DirectoryAnswer::archived : DirectoryAnswer::present;
-        findings.push_back({.user_id = member.id, .answer = answer, .full_name = user.full_name});
+        findings.push_back({.user_id = member.id, .answer = answer, .full_name = user.full_name, .role_account = user.role_account(role_account_unit)});
     }
     return findings;
 }
@@ -61,7 +62,7 @@ asio::awaitable<void> StaffCheck::run() {
     if (!to_check) co_return;
 
     const auto list = co_await google::guarded(directory_.list_users());
-    auto findings = list ? judge(*to_check, *list)
+    auto findings = list ? judge(*to_check, *list, role_account_unit_)
                          : std::expected<std::vector<repo::StaffFinding>, repo::StaffCheckError>(std::unexpected(
                                repo::StaffCheckError{repo::StaffCheckProblem::unreadable, list.error().message}));
     const auto now = clock_.now();

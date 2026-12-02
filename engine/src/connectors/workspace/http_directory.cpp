@@ -1,6 +1,7 @@
 #include "connectors/workspace/directory.hpp"
 
 #include "core/json.hpp"
+#include "core/text.hpp"
 #include "http/client.hpp"
 
 #include <boost/describe/class.hpp>
@@ -37,8 +38,9 @@ struct GoogleUser {
     std::optional<bool> archived;
     std::optional<bool> isAdmin;
     std::optional<bool> isDelegatedAdmin;
+    std::optional<std::string> orgUnitPath;
 };
-BOOST_DESCRIBE_STRUCT(GoogleUser, (), (id, primaryEmail, name, suspended, archived, isAdmin, isDelegatedAdmin))
+BOOST_DESCRIBE_STRUCT(GoogleUser, (), (id, primaryEmail, name, suspended, archived, isAdmin, isDelegatedAdmin, orgUnitPath))
 
 // Nothing if the entry is no user: no id or address, or an id that is not
 // one of Google's (the id is what a sign-in's `sub` is compared with).
@@ -53,6 +55,7 @@ std::optional<DirectoryUser> parse_user(const boost::json::value& entry) {
         .archived = user->archived.value_or(false),
         .is_admin = user->isAdmin.value_or(false),
         .is_delegated_admin = user->isDelegatedAdmin.value_or(false),
+        .org_unit_path = user->orgUnitPath.value_or(""),
     };
 }
 
@@ -67,6 +70,12 @@ boost::urls::url page_url(const std::optional<std::string>& page_token) {
 }
 
 }  // namespace
+
+bool in_unit(std::string_view org_unit_path, std::string_view unit) {
+    const auto path = text::ascii_lower(org_unit_path);
+    const auto top = text::ascii_lower(unit);
+    return path == top || path.starts_with(top + "/");
+}
 
 asio::awaitable<google::Result<std::vector<DirectoryUser>>> HttpDirectory::list_users() {
     std::vector<DirectoryUser> all;

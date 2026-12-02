@@ -56,8 +56,8 @@ protected:
         connect_config_ = {};
         if (with_key) connect_config_.secret_box = box_;
         connect_config_.public_url = "http://localhost:5173";
-        connect_config_.gbp_oauth_client_id = with_client ? "client-id.apps.googleusercontent.com" : "";
-        connect_config_.gbp_oauth_client_secret = with_client ? std::string(kClientSecret) : "";
+        connect_config_.connections_oauth_client_id = with_client ? "client-id.apps.googleusercontent.com" : "";
+        connect_config_.connections_oauth_client_secret = with_client ? std::string(kClientSecret) : "";
         connect_config_.google_mock_url = std::move(google_mock_url);
         connect_config_.signin_domain = "example.com";
         connect_ = std::make_unique<http::ConnectService>(db(), clock_, google_, limiter_, connect_config_,
@@ -230,7 +230,7 @@ TEST_F(Connect, AnEngineWithoutTheOAuthClientOrTheKeySaysSo) {
     auto refused = post("/api/connections/gbp/start", "");
     EXPECT_EQ(refused.status, 409u);
     EXPECT_EQ(error_code(refused), "not_configured");
-    EXPECT_THAT(std::string(json(refused).at("error").at("message").as_string()), HasSubstr("PONI_GBP_OAUTH_CLIENT_ID"));
+    EXPECT_THAT(std::string(json(refused).at("error").at("message").as_string()), HasSubstr("PONI_CONNECTIONS_OAUTH_CLIENT_ID"));
 
     rebuild(true, false);
     browser_ = sign_in();

@@ -33,6 +33,8 @@ protected:
     void SetUp() override {
         ApiTest::SetUp();
         if (HasFatalFailure()) return;
+        api_options_.role_account_unit = "/Role Accounts";
+        build({});
         browser_ = sign_in();
         connect();
         list(kRobin, kRobinEmail, "Robin Newhire");
@@ -47,12 +49,14 @@ protected:
     }
 
     // The directory's entry for a person.
-    void list(std::string_view id, std::string_view email, std::string_view full_name, bool suspended = false, bool archived = false) {
+    void list(std::string_view id, std::string_view email, std::string_view full_name, bool suspended = false, bool archived = false,
+              std::string_view org_unit_path = "/") {
         directory_.users.push_back({.id = std::string(id),
                                     .primary_email = std::string(email),
                                     .full_name = std::string(full_name),
                                     .suspended = suspended,
-                                    .archived = archived});
+                                    .archived = archived,
+                                    .org_unit_path = std::string(org_unit_path)});
     }
 
     http::Response search(std::string_view q) { return get(std::format("/api/users/directory?q={}", q), browser_); }
@@ -236,6 +240,59 @@ TEST_F(UsersDirectory, TheRequestCannotNameThePerson) {
     }
     EXPECT_EQ(users(), before);
     EXPECT_EQ(directory_.lists, 0);
+}
+
+TEST_F(UsersDirectory, TheSearchLeavesOutRoleAccountsAndTheUnitsUnderThem) {
+    list("100000000000000000070", "rory.person@heyponi.com", "Rory Person", false, false, "/Staff");
+    list("100000000000000000071", "rory.desk@heyponi.com", "Rory Desk", false, false, "/Role Accounts");
+    list("100000000000000000072", "rory.inbox@heyponi.com", "Rory Inbox", false, false, "/role accounts/Mailboxes");
+    list("100000000000000000073", "rory.lookalike@heyponi.com", "Rory Lookalike", false, false, "/Role Accounts Old");
+    list("100000000000000000074", "rory.nested@heyponi.com", "Rory Nested", false, false, "/Staff/Role Accounts");
+    EXPECT_EQ(emails("rory"), (std::vector<std::string>{"rory.lookalike@heyponi.com", "rory.nested@heyponi.com", "rory.person@heyponi.com"}))
+        << "only the configured unit and the units under it hold role accounts";
+}
+
+TEST_F(UsersDirectory, WithoutARoleAccountUnitNobodyIsLeftOut) {
+    api_options_.role_account_unit.reset();
+    build({});
+    browser_ = sign_in();
+    list("100000000000000000071", "rory.desk@heyponi.com", "Rory Desk", false, false, "/Role Accounts");
+    EXPECT_EQ(emails("rory"), std::vector<std::string>{"rory.desk@heyponi.com"});
+    EXPECT_EQ(create("100000000000000000071").status, 201u);
+}
+
+TEST_F(UsersDirectory, ARoleAccountIsNotMadeAUserAndAUserMovedThereIsRefusedToo) {
+    list("100000000000000000075", "front.desk@heyponi.com", "Front Desk", false, false, "/Role Accounts");
+    const auto before = users();
+    const auto refused = create("100000000000000000075");
+    EXPECT_EQ(refused.status, 409u) << refused.body;
+    EXPECT_EQ(error_code(refused), "role_account");
+    EXPECT_EQ(users(), before);
+    EXPECT_EQ(created_entries(), 0);
+
+    ASSERT_EQ(create(kRobin).status, 201u);
+    directory_.users.front().org_unit_path = "/Role Accounts/Shared";
+    EXPECT_EQ(error_code(create(kRobin)), "role_account") << "the refusals come before the user who is one already";
+}
+
+TEST_F(UsersDirectory, ARoleAccountIsNotListedAndCannotBeAssigned) {
+    const auto made = create(kRobin);
+    ASSERT_EQ(made.status, 201u) << made.body;
+    const auto id = json(made).at("id").as_int64();
+    const auto path = std::format("/api/escalations/{}/assign", escalation());
+    // As the staff check leaves a user whose account was moved into the unit afterwards.
+    exec(std::format("UPDATE users SET role_account = true WHERE id = {}", id));
+
+    for (const auto* status : {"active", "disabled", "all"}) {
+        for (const auto& user : read(std::format("/api/users?status={}", status)).at("items").as_array()) {
+            EXPECT_NE(user.at("id").as_int64(), id) << status;
+        }
+    }
+    const auto refused = post(path, boost::json::serialize(boost::json::object{{"assignee_id", id}}));
+    EXPECT_EQ(refused.status, 409u) << refused.body;
+    EXPECT_EQ(error_code(refused), "user_role_account");
+    EXPECT_TRUE(read(path.substr(0, path.size() - std::string_view("/assign").size())).at("assignee").is_null());
+    EXPECT_EQ(count("audit_log WHERE action = 'escalation.assign'"), 0);
 }
 
 TEST_F(UsersDirectory, NobodyInactiveOrOfAnotherDomainOrUnknownIsMadeAUser) {

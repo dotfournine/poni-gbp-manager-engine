@@ -79,6 +79,10 @@ TEST_F(Directory, TheListFollowsItsPages) {
     EXPECT_TRUE(manager.is_delegated_admin);
     EXPECT_FALSE(manager.suspended);
     EXPECT_FALSE(manager.archived);
+    EXPECT_EQ(manager.org_unit_path, "/Staff");
+    EXPECT_FALSE(manager.role_account(std::string("/Role Accounts")));
+    EXPECT_TRUE(manager.role_account(std::string("/Staff")));
+    EXPECT_FALSE(manager.role_account(std::nullopt)) << "no unit set: nobody is a role account";
 
     const auto& suspended = users->at(1);
     EXPECT_EQ(suspended.id, "104000000000000000002");
@@ -113,6 +117,21 @@ TEST_F(Directory, AnAbsentFlagIsFalseAndAnAbsentNameIsEmpty) {
     EXPECT_FALSE(plain.archived);
     EXPECT_FALSE(plain.is_admin);
     EXPECT_FALSE(plain.is_delegated_admin);
+    EXPECT_TRUE(plain.org_unit_path.empty());
+    EXPECT_FALSE(plain.role_account(std::string("/Role Accounts")));
+}
+
+TEST(OrgUnit, IsTheUnitAndTheUnitsUnderItWithoutRegardToCase) {
+    using workspace::in_unit;
+    EXPECT_TRUE(in_unit("/Role Accounts", "/Role Accounts"));
+    EXPECT_TRUE(in_unit("/role accounts", "/Role Accounts"));
+    EXPECT_TRUE(in_unit("/Role Accounts/Mailboxes", "/Role Accounts"));
+    EXPECT_TRUE(in_unit("/Shared/Desks/Front", "/Shared/Desks"));
+    EXPECT_FALSE(in_unit("/", "/Role Accounts"));
+    EXPECT_FALSE(in_unit("", "/Role Accounts"));
+    EXPECT_FALSE(in_unit("/Role Accounts Old", "/Role Accounts"));
+    EXPECT_FALSE(in_unit("/Staff/Role Accounts", "/Role Accounts"));
+    EXPECT_FALSE(in_unit("/Shared", "/Shared/Desks"));
 }
 
 TEST_F(Directory, APageTokenIsEncoded) {
