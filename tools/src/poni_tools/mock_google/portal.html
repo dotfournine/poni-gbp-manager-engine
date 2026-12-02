@@ -137,7 +137,7 @@ function personNode(user) {
   const title = el("div");
   title.append(user.deleted ? el("s", user.full_name) : el("strong", user.full_name));
   if (marks.length) title.append(" ", el("span", `(${marks.join(", ")})`, "meta"));
-  box.append(title, el("div", user.primary_email), el("div", user.id, "meta"));
+  box.append(title, el("div", user.primary_email), el("div", `${user.id} · unit ${user.org_unit_path}`, "meta"));
   if (user.deleted) {
     const restore = el("button", "Restore");
     restore.onclick = () => directoryAction(user, "restore", {});
@@ -155,12 +155,18 @@ function personNode(user) {
     if (familyName === null) return;
     directoryAction(user, "rename", { given_name: givenName, family_name: familyName });
   };
+  const move = el("button", "Move");
+  move.onclick = () => {
+    const path = prompt('Organizational unit ("/Role Accounts" makes it a role account)', user.org_unit_path);
+    if (path === null) return;
+    directoryAction(user, "unit", { org_unit_path: path });
+  };
   const remove = el("button", "Delete");
   remove.onclick = () => {
     if (!confirm("Delete this account? The engine will be told the person is not found.")) return;
     directoryAction(user, "remove", {});
   };
-  box.append(suspend, " ", rename, " ", remove);
+  box.append(suspend, " ", rename, " ", move, " ", remove);
   return box;
 }
 

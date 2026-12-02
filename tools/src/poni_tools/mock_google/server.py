@@ -62,6 +62,7 @@ _PORTAL = [
     (re.compile(r"^/portal/directory$"), "add_directory_user"),
     (re.compile(rf"^/portal/directory/{_ID}/suspend$"), "suspend_directory_user"),
     (re.compile(rf"^/portal/directory/{_ID}/rename$"), "rename_directory_user"),
+    (re.compile(rf"^/portal/directory/{_ID}/unit$"), "move_directory_user"),
     (re.compile(rf"^/portal/directory/{_ID}/remove$"), "remove_directory_user"),
     (re.compile(rf"^/portal/directory/{_ID}/restore$"), "restore_directory_user"),
 ]

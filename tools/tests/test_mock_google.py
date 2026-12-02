@@ -440,10 +440,11 @@ def test_a_directory_user_is_read_by_id_and_the_owner_is_a_delegated_administrat
 
 def test_the_directory_is_made_up_and_only_the_owner_is_an_administrator(google: Mock) -> None:
     users = google.mock.state["directory"]
-    assert len(users) == 4
+    assert len(users) == 5
     assert all(u["primaryEmail"].endswith("@example.com") for u in users)
     assert all(not u["isAdmin"] for u in users)
-    assert [u["isDelegatedAdmin"] for u in users] == [True, False, False, False]
+    assert [u["isDelegatedAdmin"] for u in users] == [True, False, False, False, False]
+    assert [u["orgUnitPath"] for u in users] == ["/", "/", "/", "/", "/Role Accounts"]
 
 
 def test_the_directory_wants_a_token(google: Mock) -> None:
@@ -495,8 +496,25 @@ def test_a_renamed_user_shows_the_new_name(google: Mock) -> None:
     assert google.call("GET", f"{DIRECTORY}/{user}")[2]["name"]["fullName"] == "Robin Fairweather"
 
 
+def test_a_moved_user_shows_the_new_unit(google: Mock) -> None:
+    google.connect()
+    user = staff_id(google)
+    assert google.call("GET", f"{DIRECTORY}/{user}")[2]["orgUnitPath"] == "/"
+    assert google.portal(f"/portal/directory/{user}/unit", {"org_unit_path": "/Role Accounts"})[0] == 200
+    assert google.call("GET", f"{DIRECTORY}/{user}")[2]["orgUnitPath"] == "/Role Accounts"
+    for bad in ({"org_unit_path": "Role Accounts"}, {"org_unit_path": "/a//b"}, {"org_unit_path": "/x/"}, {}):
+        status, _, error = google.portal(f"/portal/directory/{user}/unit", bad)
+        assert status == 400 and error["error"], bad
+    assert google.call("GET", f"{DIRECTORY}/{user}")[2]["orgUnitPath"] == "/Role Accounts"
+
+
 def test_a_portal_action_on_an_unknown_user_is_refused_and_needs_the_portals_header(google: Mock) -> None:
-    actions = (("suspend", {"suspended": True}), ("rename", {"given_name": "A", "family_name": "B"}), ("remove", {}))
+    actions = (
+        ("suspend", {"suspended": True}),
+        ("rename", {"given_name": "A", "family_name": "B"}),
+        ("unit", {"org_unit_path": "/"}),
+        ("remove", {}),
+    )
     for action, body in (*actions, ("restore", {})):
         status, _, error = google.portal(f"/portal/directory/999999999999999999999/{action}", body)
         assert status == 400 and error["error"] == "No such user.", action
@@ -526,19 +544,21 @@ def test_a_state_file_without_a_directory_gains_one_and_keeps_its_reviews(tmp_pa
 
     again.remove_directory_user(again.state["directory"][1]["id"])
     fresh = MockGoogle(path, REPOSITORY / "knowledge", reset=True)
-    assert len(fresh.state["directory"]) == 4 and not any(u["deleted"] for u in fresh.state["directory"])
+    assert len(fresh.state["directory"]) == 5 and not any(u["deleted"] for u in fresh.state["directory"])
 
 
 def test_the_portals_state_lists_the_directory_with_the_deleted_user_marked(google: Mock) -> None:
     gone = staff_id(google, 2)
     google.portal(f"/portal/directory/{gone}/remove", {})
     directory = google.call("GET", "/portal/state", auth=False)[2]["directory"]
-    assert len(directory) == 4
+    assert len(directory) == 5
     assert all(
-        set(u) == {"id", "primary_email", "full_name", "suspended", "deleted", "administrator"} for u in directory
+        set(u) == {"id", "primary_email", "full_name", "suspended", "deleted", "administrator", "org_unit_path"}
+        for u in directory
     )
-    assert [u["deleted"] for u in directory] == [False, False, True, False]
-    assert [u["administrator"] for u in directory] == [True, False, False, False]
+    assert [u["deleted"] for u in directory] == [False, False, True, False, False]
+    assert [u["administrator"] for u in directory] == [True, False, False, False, False]
+    assert [u["org_unit_path"] for u in directory] == ["/", "/", "/", "/", "/Role Accounts"]
     assert directory[0]["primary_email"] == "mock-owner@example.com"
 
 
@@ -561,9 +581,11 @@ def test_the_directory_list_is_paged(google: Mock) -> None:
     google.connect()
     status, _, first = list_directory(google, "customer=my_customer&maxResults=2")
     assert status == 200 and len(first["users"]) == 2 and first["nextPageToken"]
-    status, _, rest = list_directory(google, f"customer=my_customer&maxResults=2&pageToken={first['nextPageToken']}")
-    assert status == 200 and len(rest["users"]) == 2 and "nextPageToken" not in rest
-    ids = [u["id"] for u in first["users"] + rest["users"]]
+    status, _, second = list_directory(google, f"customer=my_customer&maxResults=2&pageToken={first['nextPageToken']}")
+    assert status == 200 and len(second["users"]) == 2 and second["nextPageToken"]
+    status, _, rest = list_directory(google, f"customer=my_customer&maxResults=2&pageToken={second['nextPageToken']}")
+    assert status == 200 and len(rest["users"]) == 1 and "nextPageToken" not in rest
+    ids = [u["id"] for u in first["users"] + second["users"] + rest["users"]]
     assert ids == [u["id"] for u in google.mock.state["directory"]]
 
 
@@ -591,7 +613,7 @@ def test_a_deleted_user_leaves_the_list_and_a_suspended_one_stays_flagged(google
     assert google.portal(f"/portal/directory/{gone}/remove", {})[0] == 200
     assert google.portal(f"/portal/directory/{away}/suspend", {"suspended": True})[0] == 200
     users = {u["id"]: u for u in list_directory(google)[2]["users"]}
-    assert gone not in users and len(users) == 3
+    assert gone not in users and len(users) == 4
     assert users[away]["suspended"] is True
 
 
@@ -607,7 +629,7 @@ def test_a_person_added_in_the_portal_is_listed_and_read_by_id(google: Mock) -> 
     new_id = added["id"]
     assert len(new_id) == 21 and new_id.isdigit() and new_id not in before
     listed = list_directory(google)[2]["users"]
-    assert listed[-1]["id"] == new_id and len(listed) == 5
+    assert listed[-1]["id"] == new_id and len(listed) == 6
     status, _, user = google.call("GET", f"{DIRECTORY}/{new_id}")
     assert status == 200 and user == listed[-1]
     assert user["primaryEmail"] == "robin.newhire@example.com"
@@ -621,6 +643,7 @@ def test_a_person_added_in_the_portal_is_listed_and_read_by_id(google: Mock) -> 
         "suspended": False,
         "deleted": False,
         "administrator": False,
+        "org_unit_path": "/",
     }
 
 
@@ -650,7 +673,7 @@ def test_adding_a_person_is_refused_with_a_reason(google: Mock) -> None:
     for body in refused:
         status, _, error = google.portal("/portal/directory", body)
         assert status == 400 and isinstance(error["error"], str) and error["error"], body
-    assert len(google.mock.state["directory"]) == 4, "nothing was added"
+    assert len(google.mock.state["directory"]) == 5, "nothing was added"
     assert google.portal("/portal/directory", new_hire())[0] == 200
     status, _, error = google.portal("/portal/directory", new_hire())
     assert status == 400 and error["error"] == "A user of the directory has or had that address."
