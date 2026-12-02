@@ -95,7 +95,7 @@ protected:
 
     // Something changes at Google, outside the engine.
     void at_google_change(std::int64_t id, const std::function<void(gbp::LocalPost&)>& change) {
-        auto* held = google_.find(post(id, "google_name"));
+        auto* held = google_.find(post(id, "google_resource_name"));
         ASSERT_NE(held, nullptr);
         change(*held);
         held->raw = boost::json::value_from(*held);
@@ -174,7 +174,7 @@ protected:
     repo::LocalPostEditRequest prepare(std::int64_t id, core::TimePoint claimed_at, const gbp::LocalPost& read) {
         return tx([&](pqxx::work& tx) { return repo::prepare_local_post_edit(tx, id, claimed_at, read, clock_.now(), test::kMediaBase); });
     }
-    gbp::LocalPost read_from_google(std::int64_t id) { return *google_.find(post(id, "google_name")); }
+    gbp::LocalPost read_from_google(std::int64_t id) { return *google_.find(post(id, "google_resource_name")); }
 
     // ---- what is there ----
 
@@ -266,7 +266,7 @@ TEST_F(LocalPostsEdit, ACorrectionOfAPostThatWasScheduledAndIsLiveStaysTheSamePo
     EXPECT_EQ(after.edited_by, "staff@heyponi.com");
     EXPECT_EQ(after.edited_at, now_text());
     EXPECT_EQ(after.id, before.id);
-    EXPECT_EQ(after.google_name, before.google_name);
+    EXPECT_EQ(after.google_resource_name, before.google_resource_name);
     EXPECT_EQ(after.status, "sent");
     EXPECT_EQ(after.origin, "system");
     EXPECT_EQ(after.scheduled_time, before.scheduled_time) << "it was a scheduled post, and still says when";
@@ -1692,7 +1692,7 @@ TEST_F(LocalPostsEdit, OnlyAPostThatIsAtGoogleCanHaveAnEdit) {
             return insert_local_post(spa_, "origin, status, content, created_by", std::format("'system', '{}', {}, {}", status, content, who));
         }
         if (status == "removed") {
-            return insert_local_post(spa_, "origin, status, content, google_name, removed_at",
+            return insert_local_post(spa_, "origin, status, content, google_resource_name, removed_at",
                                      std::format("'google', 'removed', {}, 'accounts/111/locations/9001/localPosts/900', '2026-11-01T00:00:00Z'", content));
         }
         return insert_local_post(spa_, "origin, status, content, created_by, decided_by, approved_content, send_started_at",
@@ -2053,7 +2053,7 @@ TEST_F(LocalPostsEdit, APostThatCannotBeReadFirstIsNotWrittenTo) {
 
 TEST_F(LocalPostsEdit, APostIsEditedAsAPostOfItsOwnLocationOrNotAtAll) {
     // A row whose stored name belongs to another location: whatever wrote it, the engine does not follow it there.
-    const auto misfiled = insert_local_post(spa_, "origin, status, content, google_name",
+    const auto misfiled = insert_local_post(spa_, "origin, status, content, google_resource_name",
                                             "'google', 'sent', " + content_sql(standard("Misfiled.")) + ", 'accounts/111/locations/9002/localPosts/5'");
     google_.add(kBuffetPosts, make_local_post("111", kBuffetPosts, "5", "The buffet's own post."));
     approved_edit(misfiled, [](auto& c) { c.summary = "Misfiled, and edited."; });
@@ -2068,7 +2068,7 @@ TEST_F(LocalPostsEdit, APostIsEditedAsAPostOfItsOwnLocationOrNotAtAll) {
     // A name that is no post's name at all.
     for (const auto* name : {"accounts/111/locations/9001", "accounts/111/locations/9001/localPosts/..", "accounts/111/locations/9001/reviews/r1"}) {
         ASSERT_TRUE(discard(misfiled));
-        exec(std::format("UPDATE local_posts SET google_name = '{}' WHERE id = {}", name, misfiled));
+        exec(std::format("UPDATE local_posts SET google_resource_name = '{}' WHERE id = {}", name, misfiled));
         clock_.advance(1min);
         approved_edit(misfiled, [](auto& c) { c.summary = "Misfiled, and edited."; });
         run_jobs();
@@ -2083,7 +2083,7 @@ TEST_F(LocalPostsEdit, TheRequestGoesUnderTheLocationsIdsAsTheyAreNow) {
     // and its post is read and edited under the account that has it.
     const auto id = at_google(kSpaPosts, 3, "Read under the old account.");
     google_.account_id = "222";
-    exec(std::format("UPDATE locations SET gbp_account_id = '222' WHERE id = {}", spa_));
+    exec(std::format("UPDATE locations SET google_account_id = '222' WHERE id = {}", spa_));
     edit_and_send(id, [](auto& c) { c.summary = "Edited under the new account."; });
     ASSERT_EQ(google_.updates.size(), 1u);
     EXPECT_EQ(google_.updates[0].name, "accounts/222/locations/9001/localPosts/3");

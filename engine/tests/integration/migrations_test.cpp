@@ -6,6 +6,7 @@
 
 #include "db/migrations.hpp"
 #include "db/repo_knowledge.hpp"
+#include "db/repo_settings.hpp"
 
 #include "db_fixture.hpp"
 
@@ -122,4 +123,24 @@ TEST_F(Migrations, AKnowledgeBaseWithoutItsDefaultsRowsIsNotSeeded) {
         }
         EXPECT_THAT(knowledge(), Optional(HasSubstr(table + "; run `poni-tools seed`"))) << table;
     }
+}
+
+// The schema holds no model and no AI setting (D-119): the seed writes them, and the engine does not start without them.
+TEST_F(Migrations, TheEngineDoesNotStartWithoutItsAiSettings) {
+    const auto ai = [&] {
+        pqxx::connection conn{url()};
+        pqxx::work tx{conn};
+        return repo::ai_settings_problem(tx);
+    };
+    const auto run = [&](const std::string& sql) {
+        pqxx::connection conn{url()};
+        pqxx::work tx{conn};
+        tx.exec(sql).no_rows();
+        tx.commit();
+    };
+    EXPECT_EQ(ai(), std::nullopt) << "the seeded database";
+    run("DELETE FROM ai_task_models WHERE task = 'posts'");
+    EXPECT_THAT(ai(), Optional(HasSubstr("no model for the task 'posts'; run `poni-tools seed`")));
+    run("DELETE FROM ai_settings");
+    EXPECT_THAT(ai(), Optional(HasSubstr("the AI settings have no row; run `poni-tools seed`")));
 }

@@ -52,14 +52,10 @@ PONI_PUBLIC_FOLDER=$HOME/.local/state/poni-gbp/mock-public docker compose -f dep
 
 For analysis, drafts and report summaries, add a model provider as in `engine.env` (`PONI_LLM_<NAME>_BASE_URL`, `_API_KEY`, `_PROTOCOL`). The real model is the point of the exercise; it costs a few cents.
 
-Migrate and seed the mock database (from `tools/`):
+Migrate and seed the mock database, which also writes its AI settings (from `tools/`):
 
 ```bash
-uv run poni-tools --config ~/.config/poni-gbp/mock.env migrate
-```
-
-```bash
-uv run poni-tools --config ~/.config/poni-gbp/mock.env seed
+uv run poni-tools --config ~/.config/poni-gbp/mock.env setup
 ```
 
 ## Start the three programs

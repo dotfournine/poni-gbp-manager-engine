@@ -76,8 +76,8 @@ protected:
                             std::optional<std::string> photo = std::nullopt) {
         pqxx::work tx{conn()};
         const auto id = tx.query_value<std::int64_t>(
-            "INSERT INTO reviews (location_id, gbp_review_id, gbp_name, rating, comment, original_text, reviewer_name, "
-            "reviewer_photo_url, created_time, updated_time, reply_text, reply_updated_time, reply_origin, raw, first_seen_at, "
+            "INSERT INTO reviews (location_id, google_review_id, google_resource_name, rating, comment, original_text, reviewer_name, "
+            "reviewer_photo_url, google_created_at, google_updated_at, reply_text, google_reply_updated_at, reply_origin, raw, first_seen_at, "
             "last_seen_at, last_changed_at) VALUES ($1, $2, 'accounts/111/locations/x/reviews/' || $2, $3, nullif($4, ''), "
             "nullif($4, ''), $5, $6, $7::timestamptz, $7::timestamptz, CASE WHEN $8::text IS NULL THEN NULL ELSE 'Thank you!' END, "
             "$8::timestamptz, CASE WHEN $8::text IS NULL THEN NULL ELSE 'external' END, '{}', now(), now(), now()) RETURNING id",
@@ -89,7 +89,7 @@ protected:
     // The review's analysis, as the pipeline would have stored it.
     void analyze(std::int64_t review, const std::string& sentiment, const std::string& topics = "[]", const std::string& items = "[]") {
         pqxx::work tx{conn()};
-        tx.exec("INSERT INTO review_analyses (review_id, review_updated_time, status, language, script, sentiment, contains_complaint, "
+        tx.exec("INSERT INTO review_analyses (review_id, review_updated_at, status, language, script, sentiment, contains_complaint, "
                 "topics, items, manipulation_suspected, industry_key, prompt_version, created_at) "
                 "VALUES ($1, now(), 'ok', 'en', 'Latn', $2, false, $3::jsonb, $4::jsonb, false, 'wellness', 'test', now())",
                 pqxx::params{review, sentiment, topics, items});
@@ -234,7 +234,7 @@ TEST_F(Reports, AReportCountsTheReviewsOfItsLocationAndPeriodInTheLocationsTimeZ
     // The client's other location is not this location's report (D-102).
     add_review(uptown_, "other-location", 1, "2026-10-10T15:00:00Z", "Another location's review");
     const auto elsewhere = add_review(uptown_, "other-case", 1, "2026-10-11T15:00:00Z", "Cold at the other one");
-    exec(std::format("INSERT INTO cases (review_id, opened_at, updated_at) "
+    exec(std::format("INSERT INTO escalations (review_id, opened_at, updated_at) "
                      "VALUES ({}, '2026-10-11T16:00:00Z', '2026-10-11T16:00:00Z')",
                      elsewhere));
     const auto removed = add_review(chelsea_, "gone", 1, "2026-10-08T15:00:00Z", "Removed by Google");
@@ -242,7 +242,7 @@ TEST_F(Reports, AReportCountsTheReviewsOfItsLocationAndPeriodInTheLocationsTimeZ
     analyze(praised, "positive", R"([{"id": "treatment_quality", "polarity": "positive"}])",
             R"([{"name": "Head spa", "type": "treatment", "polarity": "positive"}])");
     analyze(complaint, "negative", R"([{"id": "ambience", "polarity": "negative"}])");
-    exec(std::format("INSERT INTO cases (review_id, opened_at, updated_at) "
+    exec(std::format("INSERT INTO escalations (review_id, opened_at, updated_at) "
                      "VALUES ({}, '2026-10-07T16:00:00Z', '2026-10-07T16:00:00Z')",
                      complaint));
 
@@ -559,21 +559,23 @@ TEST_F(Reports, AModelThatDoesNotAnswerOrIsSwitchedOffLeavesTheReportWithoutASum
 
 TEST_F(Reports, TheSummaryTaskHasItsOwnProviderAndModel) {
     auto settings = read("/api/ai/settings");
-    EXPECT_EQ(settings.at("summary_provider").as_string(), "dashscope");
-    EXPECT_EQ(settings.at("summary_model").as_string(), settings.at("generator_model").as_string());
-    const auto changed = patch_current("/api/ai/settings", R"({"summary_provider": "anthropic", "summary_model": "claude-haiku-5-5"})");
+    const auto& models = settings.at("models");
+    EXPECT_EQ(models.at("summary").at("provider").as_string(), "dashscope");
+    EXPECT_EQ(models.at("summary"), models.at("generator"));
+    const auto changed =
+        patch_current("/api/ai/settings", R"({"models": {"summary": {"provider": "anthropic", "model": "claude-haiku-5-5"}}})");
     ASSERT_EQ(changed.status, 200u) << changed.body;
-    EXPECT_EQ(patch_current("/api/ai/settings", R"({"summary_provider": "nobody"})").status, 400u);
-    EXPECT_EQ(patch_current("/api/ai/settings", R"({"summary_model": " "})").status, 400u);
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"summary": {"provider": "nobody", "model": "x"}}})").status, 400u);
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"summary": {"provider": "anthropic", "model": " "}}})").status, 400u);
     // The knowledge base has the default that is shown beside the setting.
-    EXPECT_EQ(read("/api/knowledge").at("defaults").at("analysis").at("summary_model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(read("/api/knowledge").at("defaults").at("analysis").at("models").at("summary").at("model").as_string(), "qwen3.7-plus");
 
     add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
     generate(chelsea_);
     EXPECT_EQ(llm_.requests.back().provider, "anthropic");
     EXPECT_EQ(llm_.requests.back().model, "claude-haiku-5-5");
     // A change to it is no change to what was tested for auto reply: the writer and the analyzer are as they were.
-    EXPECT_EQ(read("/api/ai/settings").at("generator_model").as_string(), settings.at("generator_model").as_string());
+    EXPECT_EQ(read("/api/ai/settings").at("models").at("generator"), models.at("generator"));
 }
 
 // ---- the page ---------------------------------------------------------------------------
@@ -2038,7 +2040,7 @@ TEST_F(Reports, AReportWithoutTheSummaryAsksNoModel) {
 // however the models are set up.
 TEST_F(Reports, AReportWithOnlyTopicsAndTheSummaryIsNotSummarized) {
     exec("UPDATE ai_settings SET enabled = true");
-    ASSERT_EQ(read("/api/ai/settings").at("summary_provider").as_string(), "dashscope");
+    ASSERT_EQ(read("/api/ai/settings").at("models").at("summary").at("provider").as_string(), "dashscope");
     ASSERT_TRUE(llm_.configured("dashscope")) << "the summary's provider is configured";
     const auto review = add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely head spa");
     analyze(review, "positive", R"([{"id": "treatment_quality", "polarity": "positive"}])");
@@ -2054,7 +2056,7 @@ TEST_F(Reports, AReportWithOnlyTopicsAndTheSummaryIsNotSummarized) {
 
 TEST_F(Reports, AReportWithoutTheReviewsSectionShowsNoSeriousIssues) {
     const auto complaint = add_review(chelsea_, "b1", 1, "2026-10-07T15:00:00Z", "The room was cold");
-    exec(std::format("INSERT INTO cases (review_id, opened_at, updated_at) "
+    exec(std::format("INSERT INTO escalations (review_id, opened_at, updated_at) "
                      "VALUES ({}, '2026-10-07T16:00:00Z', '2026-10-07T16:00:00Z')",
                      complaint));
     const auto whole = generate(chelsea_);

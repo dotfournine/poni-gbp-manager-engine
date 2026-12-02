@@ -59,7 +59,7 @@ boost::json::object client_json(const std::string& name, const std::string& note
 
 std::string location_select() {
     return std::format(R"sql(
-        SELECT l.id, l.gbp_location_id, l.gbp_account_id, l.client_id, c.name AS client_name, l.enabled, l.industry_key,
+        SELECT l.id, l.google_location_id, l.google_account_id, l.client_id, c.name AS client_name, l.enabled, l.industry_key,
                to_char(l.analyze_from, 'YYYY-MM-DD') AS analyze_from, l.title, l.store_code,
                l.primary_category, l.address, l.locality, l.administrative_area, l.postal_code, l.region_code,
                l.phone, l.website_uri, l.maps_uri, l.access_status, {} AS access_lost_at, {} AS first_seen_at, {} AS last_seen_at,
@@ -310,8 +310,8 @@ void request_discovery(pqxx::transaction_base& tx, audit::Writer& audit) {
 
 std::set<std::string> known_location_ids(pqxx::transaction_base& tx, const std::vector<std::string>& ids) {
     std::set<std::string> known;
-    for (const auto& row : tx.exec("SELECT gbp_location_id FROM locations "
-                                   "WHERE gbp_location_id IN (SELECT jsonb_array_elements_text($1::jsonb))",
+    for (const auto& row : tx.exec("SELECT google_location_id FROM locations "
+                                   "WHERE google_location_id IN (SELECT jsonb_array_elements_text($1::jsonb))",
                                    pqxx::params{db::json_list(ids)})) {
         known.insert(row[0].as<std::string>());
     }
@@ -338,8 +338,8 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         log.record({.action = "location.discovery_deferred",
                     .object_type = "google_location",
                     .object_id = *location_id,
-                    .after = {{"gbp_location_id", *location_id},
-                              {"gbp_account_id", account_id},
+                    .after = {{"google_location_id", *location_id},
+                              {"google_account_id", account_id},
                               {"title", location.title.value_or(*location_id)},
                               {"reason", "not on Google Maps yet: no place id"}}});
     }
@@ -373,14 +373,14 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         };
 
         const auto existing = tx.exec(
-            "SELECT id, access_status, gbp_account_id FROM locations WHERE gbp_location_id = $1 FOR UPDATE",
+            "SELECT id, access_status, google_account_id FROM locations WHERE google_location_id = $1 FOR UPDATE",
             pqxx::params{*location_id});
         if (existing.empty()) {
             const auto id = tx.query_value<std::int64_t>(
                 R"sql(
-                INSERT INTO locations (gbp_location_id, gbp_account_id, title, store_code, primary_category, address,
+                INSERT INTO locations (google_location_id, google_account_id, title, store_code, primary_category, address,
                                        locality, administrative_area, postal_code, region_code, phone, website_uri,
-                                       place_id, maps_uri, raw, first_seen_at, last_seen_at, updated_at, time_zone)
+                                       google_place_id, maps_uri, raw, first_seen_at, last_seen_at, updated_at, time_zone)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb,
                         $16::timestamptz, $16::timestamptz, $16::timestamptz, $17)
                 RETURNING id)sql",
@@ -389,7 +389,7 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
             // Every location has its content and reply settings from the start, enabled or not (D-102, D-107).
             write_default_settings(tx, id, now);
             log.record("location.discovered", "location", id,
-                       {.after = {{"title", title}, {"gbp_location_id", *location_id}, {"gbp_account_id", account_id}}});
+                       {.after = {{"title", title}, {"google_location_id", *location_id}, {"google_account_id", account_id}}});
             ++outcome.created;
             continue;
         }
@@ -400,14 +400,14 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         tx.exec(
               R"sql(
             UPDATE locations
-               SET gbp_account_id = $2, title = $3, store_code = $4, primary_category = $5, address = $6,
+               SET google_account_id = $2, title = $3, store_code = $4, primary_category = $5, address = $6,
                    locality = $7, administrative_area = $8, postal_code = $9, region_code = $10, phone = $11,
-                   website_uri = $12, place_id = $13, maps_uri = $14, raw = $15::jsonb,
+                   website_uri = $12, google_place_id = $13, maps_uri = $14, raw = $15::jsonb,
                    last_seen_at = $16::timestamptz, updated_at = $16::timestamptz,
                    missed_discoveries = 0, access_status = 'active', access_lost_at = NULL,
                    -- Back after a gap: poll at once.
                    next_review_poll_at = CASE WHEN access_status = 'lost' THEN $16::timestamptz ELSE next_review_poll_at END
-             WHERE gbp_location_id = $1)sql",
+             WHERE google_location_id = $1)sql",
               fields)
             .no_rows();
         if (was_lost) {
@@ -416,7 +416,7 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         }
         if (old_account != account_id) {
             log.record("location.account_changed", "location", id,
-                       {.before = {{"gbp_account_id", old_account}}, .after = {{"gbp_account_id", account_id}}});
+                       {.before = {{"google_account_id", old_account}}, .after = {{"google_account_id", account_id}}});
         }
     }
 
@@ -427,7 +427,7 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         UPDATE locations
            SET missed_discoveries = missed_discoveries + 1, updated_at = $2::timestamptz
          WHERE access_status = 'active'
-           AND gbp_location_id NOT IN (SELECT jsonb_array_elements_text($1::jsonb))
+           AND google_location_id NOT IN (SELECT jsonb_array_elements_text($1::jsonb))
         RETURNING id, title, missed_discoveries, enabled)sql",
         pqxx::params{db::json_list(seen_ids), now_text});
     for (const auto& row : missing) {

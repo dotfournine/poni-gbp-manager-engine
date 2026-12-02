@@ -94,7 +94,7 @@ std::optional<DraftState> lock_draft(pqxx::transaction_base& tx, std::int64_t dr
     tx.exec("SELECT 1 FROM reviews WHERE id = $1 FOR UPDATE", pqxx::params{owner[0][0].as<std::int64_t>()}).one_row();
     const auto drafts = tx.exec(std::format("SELECT status, text, review_id, mode, language, {}, decided_by, policy_version, "
                                             "policy_snapshot::text FROM reply_drafts WHERE id = $1 FOR UPDATE",
-                                            iso("review_updated_time")),
+                                            iso("review_updated_at")),
                                 pqxx::params{draft_id});
     if (drafts.empty()) return std::nullopt;
     DraftState state;
@@ -115,7 +115,7 @@ std::optional<DraftState> lock_draft(pqxx::transaction_base& tx, std::int64_t dr
                EXISTS (SELECT 1 FROM reply_posts p WHERE p.review_id = r.id AND p.status IN {})
           FROM reviews r JOIN locations l ON l.id = r.location_id
          WHERE r.id = $1)sql",
-                                            iso("r.updated_time"), kOpenPost),
+                                            iso("r.google_updated_at"), kOpenPost),
                                 pqxx::params{state.review_id})
                             .one_row();
     state.review_removed = review[0].as<bool>();
@@ -303,7 +303,7 @@ AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, core
                d.analysis_id = (SELECT max(a.id) FROM review_analyses a WHERE a.review_id = r.id),
                coalesce(r.rating, 0), r.id, r.location_id, r.ignored_at IS NOT NULL,
                EXISTS (SELECT 1 FROM review_events e WHERE e.review_id = r.id AND e.kind = 'review_edited'),
-               EXISTS (SELECT 1 FROM cases k WHERE k.review_id = r.id AND k.status = 'open'),
+               EXISTS (SELECT 1 FROM escalations e WHERE e.review_id = r.id AND e.status = 'open'),
                coalesce(rs.auto_reply_enabled, false), coalesce(rs.auto_reply_min_stars, 5),
                btrim(coalesce(r.original_text, '')) <> '', coalesce(rs.auto_reply_daily_cap, 0), l.time_zone,
                l.auto_reply_paused_at IS NOT NULL, s.auto_reply_paused_at IS NOT NULL, s.posting_enabled, l.posting_enabled,
@@ -501,7 +501,7 @@ Result<model::ReplyDraft> unschedule_draft(pqxx::transaction_base& tx, audit::Wr
 // ---- the posting job -------------------------------------------------------------
 
 std::optional<PostTarget> post_target(pqxx::transaction_base& tx, std::int64_t draft_id) {
-    const auto rows = tx.exec("SELECT d.review_id, r.location_id, d.status, l.gbp_account_id, l.gbp_location_id, r.gbp_review_id "
+    const auto rows = tx.exec("SELECT d.review_id, r.location_id, d.status, l.google_account_id, l.google_location_id, r.google_review_id "
                               "FROM reply_drafts d JOIN reviews r ON r.id = d.review_id JOIN locations l ON l.id = r.location_id "
                               "WHERE d.id = $1",
                               pqxx::params{draft_id});
@@ -655,7 +655,7 @@ void post_outcome_unknown(pqxx::transaction_base& tx, std::int64_t post_id, cons
 std::vector<OpenPost> open_posts(pqxx::transaction_base& tx, core::TimePoint overdue_before) {
     std::vector<OpenPost> out;
     for (const auto& row : tx.exec(
-             std::format("SELECT p.id, p.review_id, r.location_id, l.title, l.gbp_account_id, l.gbp_location_id, r.gbp_review_id, "
+             std::format("SELECT p.id, p.review_id, r.location_id, l.title, l.google_account_id, l.google_location_id, r.google_review_id, "
                          "p.started_at <= $1::timestamptz, p.policy_version IS NOT NULL "
                          "FROM reply_posts p JOIN reviews r ON r.id = p.review_id JOIN locations l ON l.id = r.location_id "
                          "WHERE p.status IN {} ORDER BY p.id",
@@ -867,7 +867,7 @@ model::PostingStatus posting_status(pqxx::transaction_base& tx) {
                (SELECT count(*) FROM reply_drafts WHERE status IN ('approved', 'posting', 'posted')) AS in_flight,
                (SELECT count(*) FROM reply_posts WHERE status = 'published') AS published,
                (SELECT {} FROM reply_posts) AS last_posted_at,
-               (SELECT count(*) FROM cases WHERE status = 'open') AS open_escalations)sql",
+               (SELECT count(*) FROM escalations WHERE status = 'open') AS open_escalations)sql",
                                                             iso("max(posted_at)")));
 }
 

@@ -26,7 +26,7 @@
 namespace poni::repo {
 
 // The shape of the knowledge files this engine reads (knowledge/manifest.json).
-inline constexpr int kKnowledgeFormat = 3;
+inline constexpr int kKnowledgeFormat = 4;
 
 struct KnowledgeMeta {
     std::string version;

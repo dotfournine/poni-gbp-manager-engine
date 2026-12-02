@@ -13,6 +13,7 @@
 #include <boost/json/value_from.hpp>
 
 #include <algorithm>
+#include <array>
 #include <ranges>
 #include <tuple>
 #include <format>
@@ -242,49 +243,74 @@ boost::json::object extras_for(const model::AiSettings& settings, std::string_vi
     return own && own->is_object() ? own->get_object() : boost::json::object{};
 }
 
+namespace {
+
+// The tasks as the domain llm_task names them, with their place in TaskModels.
+constexpr std::array<std::pair<std::string_view, model::TaskModel model::TaskModels::*>, 5> kTasks{{
+    {"analyzer", &model::TaskModels::analyzer},
+    {"generator", &model::TaskModels::generator},
+    {"judge", &model::TaskModels::judge},
+    {"summary", &model::TaskModels::summary},
+    {"posts", &model::TaskModels::posts},
+}};
+
+// The tasks of `patch` that are given, with their place in TaskModels.
+std::vector<std::pair<std::string_view, const model::TaskModel*>> given(const TaskModelsPatch& patch) {
+    const std::array<const std::optional<model::TaskModel>*, 5> in_order{&patch.analyzer, &patch.generator, &patch.judge, &patch.summary,
+                                                                        &patch.posts};
+    std::vector<std::pair<std::string_view, const model::TaskModel*>> out;
+    for (std::size_t i = 0; i < kTasks.size(); ++i) {
+        if (*in_order[i]) out.emplace_back(kTasks[i].first, &**in_order[i]);
+    }
+    return out;
+}
+
+}  // namespace
+
+std::optional<std::string> ai_settings_problem(pqxx::transaction_base& tx) {
+    const auto missing = "; run `poni-tools seed`, which writes it from the knowledge base's defaults";
+    if (tx.query_value<std::int64_t>("SELECT count(*) FROM ai_settings") != 1) return std::format("the AI settings have no row{}", missing);
+    for (const auto& [task, member] : kTasks) {
+        if (tx.exec("SELECT 1 FROM ai_task_models WHERE task = $1", pqxx::params{task}).empty()) {
+            return std::format("the AI settings have no model for the task '{}'{}", task, missing);
+        }
+    }
+    return std::nullopt;
+}
+
 model::AiSettings get_ai_settings(pqxx::transaction_base& tx) {
-    const auto row = tx.exec(std::format(
-                                 "SELECT enabled, analyzer_model, generator_model, analyzer_temperature, analyzer_send_temperature, "
-                                 "max_output_tokens, request_extras::text, batch_size, {}, "
-                                 "analyzer_provider, generator_provider, generator_send_temperature, judge_provider, judge_model, "
-                                 "summary_provider, summary_model, posts_provider, posts_model "
-                                 "FROM ai_settings",
-                                 iso("updated_at")))
+    const auto row = tx.exec(std::format("SELECT enabled, analyzer_temperature, analyzer_send_temperature, generator_send_temperature, "
+                                         "max_output_tokens, request_extras::text, batch_size, {} FROM ai_settings",
+                                         iso("updated_at")))
                          .one_row();
-    return {.enabled = row[0].as<bool>(),
-            .analyzer_provider = row[9].as<std::string>(),
-            .analyzer_model = row[1].as<std::string>(),
-            .generator_provider = row[10].as<std::string>(),
-            .generator_model = row[2].as<std::string>(),
-            .judge_provider = row[12].as<std::string>(),
-            .judge_model = row[13].as<std::string>(),
-            .summary_provider = row[14].as<std::string>(),
-            .summary_model = row[15].as<std::string>(),
-            .posts_provider = row[16].as<std::string>(),
-            .posts_model = row[17].as<std::string>(),
-            .analyzer_temperature = row[3].as<double>(),
-            .analyzer_send_temperature = row[4].as<bool>(),
-            .generator_send_temperature = row[11].as<bool>(),
-            .max_output_tokens = row[5].as<std::int64_t>(),
-            .request_extras = json_column(row[6]),
-            .batch_size = row[7].as<std::int64_t>(),
-            .prompt_version = std::string(domain::prompt_version()),
-            .providers = {},
-            .updated_at = row[8].as<std::string>()};
+    model::AiSettings settings{.enabled = row[0].as<bool>(),
+                               .models = {},
+                               .analyzer_temperature = row[1].as<double>(),
+                               .analyzer_send_temperature = row[2].as<bool>(),
+                               .generator_send_temperature = row[3].as<bool>(),
+                               .max_output_tokens = row[4].as<std::int64_t>(),
+                               .request_extras = json_column(row[5]),
+                               .batch_size = row[6].as<std::int64_t>(),
+                               .prompt_version = std::string(domain::prompt_version()),
+                               .providers = {},
+                               .updated_at = row[7].as<std::string>()};
+    std::size_t found = 0;
+    for (const auto& task_row : tx.exec("SELECT task, provider, model FROM ai_task_models")) {
+        const auto task = task_row[0].as<std::string>();
+        const auto entry = std::ranges::find(kTasks, std::string_view(task), &decltype(kTasks)::value_type::first);
+        if (entry == kTasks.end()) continue;
+        settings.models.*(entry->second) = {.provider = task_row[1].as<std::string>(), .model = task_row[2].as<std::string>()};
+        ++found;
+    }
+    if (found != kTasks.size()) {
+        throw std::runtime_error(ai_settings_problem(tx).value_or("the AI settings have no model for a task"));
+    }
+    return settings;
 }
 
 boost::json::object editable(const model::AiSettings& settings) {
     return {{"enabled", settings.enabled},
-            {"analyzer_model", settings.analyzer_model},
-            {"generator_model", settings.generator_model},
-            {"analyzer_provider", settings.analyzer_provider},
-            {"generator_provider", settings.generator_provider},
-            {"judge_provider", settings.judge_provider},
-            {"judge_model", settings.judge_model},
-            {"summary_provider", settings.summary_provider},
-            {"summary_model", settings.summary_model},
-            {"posts_provider", settings.posts_provider},
-            {"posts_model", settings.posts_model},
+            {"models", boost::json::value_from(settings.models)},
             {"analyzer_temperature", settings.analyzer_temperature},
             {"analyzer_send_temperature", settings.analyzer_send_temperature},
             {"generator_send_temperature", settings.generator_send_temperature},
@@ -304,16 +330,21 @@ Result<model::AiSettings> update_ai_settings(pqxx::transaction_base& tx, audit::
     const auto before = get_ai_settings(tx);
     auto after = before;
     if (patch.enabled) after.enabled = *patch.enabled;
-    if (patch.analyzer_provider) after.analyzer_provider = *patch.analyzer_provider;
-    if (patch.generator_provider) after.generator_provider = *patch.generator_provider;
-    if (patch.analyzer_model) after.analyzer_model = std::string(text::trim(*patch.analyzer_model));
-    if (patch.generator_model) after.generator_model = std::string(text::trim(*patch.generator_model));
-    if (patch.judge_provider) after.judge_provider = *patch.judge_provider;
-    if (patch.judge_model) after.judge_model = std::string(text::trim(*patch.judge_model));
-    if (patch.summary_provider) after.summary_provider = *patch.summary_provider;
-    if (patch.summary_model) after.summary_model = std::string(text::trim(*patch.summary_model));
-    if (patch.posts_provider) after.posts_provider = *patch.posts_provider;
-    if (patch.posts_model) after.posts_model = std::string(text::trim(*patch.posts_model));
+    std::vector<std::pair<std::string_view, const model::TaskModel*>> tasks;
+    if (patch.models) tasks = given(*patch.models);
+    for (const auto& [task, chosen] : tasks) {
+        const auto& member = std::ranges::find(kTasks, task, &decltype(kTasks)::value_type::first)->second;
+        const auto& old = before.models.*member;
+        auto& now = after.models.*member;
+        now = {.provider = chosen->provider, .model = std::string(text::trim(chosen->model))};
+        if (now.model.empty() || now.model.size() > 100) {
+            return invalid(std::format("the {}'s model name must have 1 to 100 characters", task));
+        }
+        // A provider can only be chosen while it has an address and a key; one that was chosen earlier may stay.
+        if (now.provider != old.provider && !std::ranges::contains(configured_providers, now.provider)) {
+            return invalid(std::format("'{}' is not a configured model provider", now.provider));
+        }
+    }
     if (patch.analyzer_temperature) after.analyzer_temperature = *patch.analyzer_temperature;
     if (patch.analyzer_send_temperature) after.analyzer_send_temperature = *patch.analyzer_send_temperature;
     if (patch.generator_send_temperature) after.generator_send_temperature = *patch.generator_send_temperature;
@@ -321,21 +352,6 @@ Result<model::AiSettings> update_ai_settings(pqxx::transaction_base& tx, audit::
     if (patch.request_extras) after.request_extras = *patch.request_extras;
     if (patch.batch_size) after.batch_size = *patch.batch_size;
 
-    const auto model_ok = [](const std::string& name) { return !name.empty() && name.size() <= 100; };
-    if (!model_ok(after.analyzer_model) || !model_ok(after.generator_model) || !model_ok(after.judge_model) ||
-        !model_ok(after.summary_model) || !model_ok(after.posts_model)) {
-        return invalid("a model name must have 1 to 100 characters");
-    }
-    // A provider can only be chosen while it has an address and a key; one that was chosen earlier may stay.
-    for (const auto& [name, old] : {std::pair<const std::string&, const std::string&>{after.analyzer_provider, before.analyzer_provider},
-                                    {after.generator_provider, before.generator_provider},
-                                    {after.judge_provider, before.judge_provider},
-                                    {after.summary_provider, before.summary_provider},
-                                    {after.posts_provider, before.posts_provider}}) {
-        if (name != old && !std::ranges::contains(configured_providers, name)) {
-            return invalid(std::format("'{}' is not a configured model provider", name));
-        }
-    }
     if (after.request_extras.is_object()) {
         for (const auto& member : after.request_extras.get_object()) {
             if (!member.value().is_object()) return invalid("'request_extras' holds one object per provider name");
@@ -351,17 +367,19 @@ Result<model::AiSettings> update_ai_settings(pqxx::transaction_base& tx, audit::
         audit.nothing_changed();
         return before;
     }
-    tx.exec("UPDATE ai_settings SET enabled = $1, analyzer_model = $2, generator_model = $3, analyzer_temperature = $4, "
-            "analyzer_send_temperature = $5, max_output_tokens = $6, request_extras = $7::jsonb, batch_size = $8, "
-            "updated_at = $9::timestamptz, analyzer_provider = $10, generator_provider = $11, "
-            "generator_send_temperature = $12, judge_provider = $13, judge_model = $14, summary_provider = $15, summary_model = $16, "
-            "posts_provider = $17, posts_model = $18",
-            pqxx::params{after.enabled, after.analyzer_model, after.generator_model, after.analyzer_temperature,
-                         after.analyzer_send_temperature, after.max_output_tokens, boost::json::serialize(after.request_extras),
-                         after.batch_size, to_timestamptz(audit.now()), after.analyzer_provider, after.generator_provider,
-                         after.generator_send_temperature, after.judge_provider, after.judge_model, after.summary_provider,
-                         after.summary_model, after.posts_provider, after.posts_model})
+    tx.exec("UPDATE ai_settings SET enabled = $1, analyzer_temperature = $2, analyzer_send_temperature = $3, "
+            "generator_send_temperature = $4, max_output_tokens = $5, request_extras = $6::jsonb, batch_size = $7, "
+            "updated_at = $8::timestamptz",
+            pqxx::params{after.enabled, after.analyzer_temperature, after.analyzer_send_temperature, after.generator_send_temperature,
+                         after.max_output_tokens, boost::json::serialize(after.request_extras), after.batch_size,
+                         to_timestamptz(audit.now())})
         .no_rows();
+    for (const auto& [task, member] : kTasks) {
+        if (after.models.*member == before.models.*member) continue;
+        tx.exec("UPDATE ai_task_models SET provider = $2, model = $3 WHERE task = $1",
+                pqxx::params{task, (after.models.*member).provider, (after.models.*member).model})
+            .no_rows();
+    }
     auto stored = get_ai_settings(tx);
     audit.record({.action = "ai_settings.update",
                   .object_type = "ai_settings",

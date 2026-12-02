@@ -83,7 +83,7 @@ asio::awaitable<void> LocalPosts::publish(std::int64_t local_post_id, bool last_
     std::optional<ApiError> refused;
     std::string unknown;
     try {
-        auto result = co_await writer_.create_local_post(claim.gbp_account_id, claim.gbp_location_id, std::move(claim.body));
+        auto result = co_await writer_.create_local_post(claim.google_account_id, claim.google_location_id, std::move(claim.body));
         if (result) {
             created = std::move(*result);
         } else if (definitely_refused(result.error())) {
@@ -104,7 +104,7 @@ asio::awaitable<void> LocalPosts::publish(std::int64_t local_post_id, bool last_
                 repo::local_post_send_accepted(tx, local_post_id, *created, now);
             });
             // No text in the log: ids only.
-            log::info("local post sent", {{"local_post_id", local_post_id}, {"google_name", created->name}});
+            log::info("local post sent", {{"local_post_id", local_post_id}, {"google_resource_name", created->name}});
         } else if (refused) {
             const bool retry = google::worth_retrying(refused->kind) && !last_attempt;
             co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
@@ -413,7 +413,7 @@ asio::awaitable<repo::LocalPostsSyncOutcome> LocalPosts::sync(std::int64_t locat
         co_return repo::LocalPostsSyncOutcome{};
     }
 
-    const auto listing = co_await list_all(reader_, location->gbp_account_id, location->gbp_location_id);
+    const auto listing = co_await list_all(reader_, location->google_account_id, location->google_location_id);
     if (!listing.error.empty()) {
         // A list that could not be read says nothing: no post is removed, no send is given up.
         co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {

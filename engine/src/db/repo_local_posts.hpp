@@ -185,8 +185,8 @@ struct LocalPostSendClaim {
         not_approved,
     };
     Outcome outcome = Outcome::not_approved;
-    std::string gbp_account_id;
-    std::string gbp_location_id;
+    std::string google_account_id;
+    std::string google_location_id;
     // The create's body, in Google's spelling.
     boost::json::object body;
     // Why not, for the log.

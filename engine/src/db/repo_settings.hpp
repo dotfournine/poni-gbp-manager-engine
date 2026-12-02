@@ -69,19 +69,20 @@ void write_default_settings(pqxx::transaction_base& tx, std::int64_t location_id
 
 // ---- pipeline settings ---------------------------------------------------------
 
+// The tasks a PATCH of the AI settings changes: a task that is given is given whole, its provider with its model.
+struct TaskModelsPatch {
+    std::optional<model::TaskModel> analyzer;
+    std::optional<model::TaskModel> generator;
+    std::optional<model::TaskModel> judge;
+    std::optional<model::TaskModel> summary;
+    std::optional<model::TaskModel> posts;
+};
+BOOST_DESCRIBE_STRUCT(TaskModelsPatch, (), (analyzer, generator, judge, summary, posts))
+
 // The body of PATCH /api/ai/settings: what is given is changed.
 struct AiSettingsPatch {
     std::optional<bool> enabled;
-    std::optional<std::string> analyzer_model;
-    std::optional<std::string> generator_model;
-    std::optional<std::string> analyzer_provider;
-    std::optional<std::string> generator_provider;
-    std::optional<std::string> judge_provider;
-    std::optional<std::string> judge_model;
-    std::optional<std::string> summary_provider;
-    std::optional<std::string> summary_model;
-    std::optional<std::string> posts_provider;
-    std::optional<std::string> posts_model;
+    std::optional<TaskModelsPatch> models;
     std::optional<double> analyzer_temperature;
     std::optional<bool> analyzer_send_temperature;
     std::optional<bool> generator_send_temperature;
@@ -90,10 +91,13 @@ struct AiSettingsPatch {
     std::optional<std::int64_t> batch_size;
 };
 BOOST_DESCRIBE_STRUCT(AiSettingsPatch, (),
-                      (enabled, analyzer_model, generator_model, analyzer_provider, generator_provider, judge_provider, judge_model,
-                       summary_provider, summary_model, posts_provider, posts_model, analyzer_temperature, analyzer_send_temperature,
-                       generator_send_temperature, max_output_tokens, request_extras, batch_size))
+                      (enabled, models, analyzer_temperature, analyzer_send_temperature, generator_send_temperature, max_output_tokens,
+                       request_extras, batch_size))
 
+// Why the engine cannot start on these AI settings: the row or a task's model is missing, which `poni-tools seed`
+// writes from the knowledge base's defaults (D-119). None when they are there.
+std::optional<std::string> ai_settings_problem(pqxx::transaction_base& tx);
+// The AI settings; throws when a row is missing (ai_settings_problem says which).
 model::AiSettings get_ai_settings(pqxx::transaction_base& tx);
 // The extra request members of one provider, as `settings` holds them ("enable_thinking" is DashScope's;
 // another provider may refuse it). Empty if it has none.

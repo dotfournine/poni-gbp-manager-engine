@@ -40,8 +40,8 @@ void record(pqxx::transaction_base& tx, const Actor& actor, const Entry& entry, 
                     WHEN 'review' THEN (SELECT location_id FROM reviews WHERE id = $12::bigint)
                     WHEN 'draft' THEN (SELECT r.location_id FROM reply_drafts d JOIN reviews r ON r.id = d.review_id
                                         WHERE d.id = $12::bigint)
-                    WHEN 'escalation' THEN (SELECT r.location_id FROM cases c JOIN reviews r ON r.id = c.review_id
-                                             WHERE c.id = $12::bigint)
+                    WHEN 'escalation' THEN (SELECT r.location_id FROM escalations e JOIN reviews r ON r.id = e.review_id
+                                             WHERE e.id = $12::bigint)
                     WHEN 'local_post' THEN (SELECT location_id FROM local_posts WHERE id = $12::bigint)
                     WHEN 'report' THEN (SELECT location_id FROM reports WHERE id = $12::bigint)
                     WHEN 'report_schedule' THEN (SELECT location_id FROM report_schedules WHERE id = $12::bigint)

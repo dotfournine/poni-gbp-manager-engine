@@ -34,7 +34,7 @@ BOOST_DESCRIBE_STRUCT(PeriodReview, (), (usable, review))
 }  // namespace
 
 std::optional<PostHelp> load_post_help(pqxx::transaction_base& tx, std::int64_t location_id, core::TimePoint now) {
-    const auto rows = tx.exec("SELECT l.title, l.gbp_location_id, l.enabled, l.access_status = 'active', l.industry_key "
+    const auto rows = tx.exec("SELECT l.title, l.google_location_id, l.enabled, l.access_status = 'active', l.industry_key "
                               "FROM locations l WHERE l.id = $1",
                               pqxx::params{location_id});
     if (rows.empty()) return std::nullopt;
@@ -42,7 +42,7 @@ std::optional<PostHelp> load_post_help(pqxx::transaction_base& tx, std::int64_t 
     PostHelp help;
     help.location_id = location_id;
     help.location_title = row[0].as<std::string>();
-    help.gbp_location_id = row[1].as<std::string>();
+    help.google_location_id = row[1].as<std::string>();
     help.enabled = row[2].as<bool>();
     help.accessible = row[3].as<bool>();
     if (const auto industry = row[4].as<OptString>()) help.industry = industry_rules(tx, *industry);
@@ -56,7 +56,7 @@ std::optional<PostHelp> load_post_help(pqxx::transaction_base& tx, std::int64_t 
     // analysis has none, and is not used until it is analysed again. No reviewer's name or photo is selected.
     auto reviews = db::rows_as<PeriodReview>(tx, R"sql(
         SELECT v.usable, to_jsonb(v) AS review
-          FROM (SELECT r.id, coalesce(r.rating, 0) AS rating, ((r.created_time AT TIME ZONE 'UTC')::date)::text AS day,
+          FROM (SELECT r.id, coalesce(r.rating, 0) AS rating, ((r.google_created_at AT TIME ZONE 'UTC')::date)::text AS day,
                        coalesce(r.original_text, r.comment, '') AS text,
                        coalesce(a.status = 'ok' AND jsonb_array_length(a.severity_flags) = 0 AND NOT a.manipulation_suspected, false) AS usable,
                        coalesce(a.language, '') AS language, coalesce(a.sentiment, '') AS sentiment,
@@ -64,11 +64,11 @@ std::optional<PostHelp> load_post_help(pqxx::transaction_base& tx, std::int64_t 
                   FROM reviews r
                   LEFT JOIN LATERAL (SELECT x.status, x.severity_flags, x.manipulation_suspected, x.language, x.sentiment, x.topics, x.items
                                        FROM review_analyses x
-                                      WHERE x.review_id = r.id AND x.review_updated_time = r.updated_time
+                                      WHERE x.review_id = r.id AND x.review_updated_at = r.google_updated_at
                                       ORDER BY x.id DESC LIMIT 1) a ON true
                  WHERE r.location_id = $1 AND r.removed_at IS NULL
-                   AND r.created_time >= $2::timestamptz AND r.created_time <= $3::timestamptz
-                 ORDER BY r.created_time DESC, r.id DESC
+                   AND r.google_created_at >= $2::timestamptz AND r.google_created_at <= $3::timestamptz
+                 ORDER BY r.google_created_at DESC, r.id DESC
                  LIMIT $4) v)sql",
                                              pqxx::params{location_id, to_timestamptz(core::TimePoint{help.period_start}), to_timestamptz(now), kMaxRows});
     help.reviews = std::ssize(reviews);
@@ -81,7 +81,7 @@ std::optional<PostHelp> load_post_help(pqxx::transaction_base& tx, std::int64_t 
         tx,
         "SELECT ((coalesce(google_created_at, sent_at, created_at) AT TIME ZONE 'UTC')::date)::text AS day, "
         "content->>'topic_type' AS topic_type, coalesce(content#>>'{event,title}', '') AS title, content->>'summary' AS summary "
-        "FROM local_posts WHERE location_id = $1 AND google_name IS NOT NULL AND content->>'topic_type' <> 'alert' "
+        "FROM local_posts WHERE location_id = $1 AND google_resource_name IS NOT NULL AND content->>'topic_type' <> 'alert' "
         "ORDER BY coalesce(google_created_at, sent_at, created_at) DESC, id DESC LIMIT $2",
         pqxx::params{location_id, static_cast<int>(kPastPosts)});
     for (auto& post : help.posts) post.summary = text::truncate(post.summary, kPastPostLength);

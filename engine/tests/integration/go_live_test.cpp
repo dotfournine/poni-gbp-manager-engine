@@ -289,12 +289,18 @@ TEST_F(GoLive, AChangeToAnythingThatIsTestedClosesTheGateAndTakingItBackOpensItA
          R"(UPDATE kb_common SET severity_flags = severity_flags || '[{"id": "privacy", "label": "Privacy", "description": "x", "enabled": true}]'::jsonb)",
          "UPDATE kb_common SET severity_flags = severity_flags - 4"},
     };
+    // A task's model is a row of its own (D-119).
+    for (const auto& [what, task, set, unset] :
+         {std::tuple<std::string, std::string, std::string, std::string>{"the writer's model", "generator", "model = 'qwen3.8-flash'",
+                                                                         "model = 'qwen3.7-plus'"},
+          {"the analyzer's model", "analyzer", "model = 'qwen3.8-flash'", "model = 'qwen3.7-plus'"},
+          {"the model's name, exactly as typed", "generator", "model = 'qwen3.7-plus-2026-05-26'", "model = 'qwen3.7-plus'"},
+          {"the writer's provider", "generator", "provider = 'openai'", "provider = 'dashscope'"}}) {
+        changes.push_back({what, std::format("UPDATE ai_task_models SET {} WHERE task = '{}'", set, task),
+                           std::format("UPDATE ai_task_models SET {} WHERE task = '{}'", unset, task)});
+    }
     for (const auto& [what, set, unset] :
-         {std::tuple<std::string, std::string, std::string>{"the writer's model", "generator_model = 'qwen3.8-flash'", "generator_model = 'qwen3.7-plus'"},
-          {"the analyzer's model", "analyzer_model = 'qwen3.8-flash'", "analyzer_model = 'qwen3.7-plus'"},
-          {"the model's name, exactly as typed", "generator_model = 'qwen3.7-plus-2026-05-26'", "generator_model = 'qwen3.7-plus'"},
-          {"the writer's provider", "generator_provider = 'openai'", "generator_provider = 'dashscope'"},
-          {"the analyzer's temperature", "analyzer_temperature = 0.3", "analyzer_temperature = 0"},
+         {std::tuple<std::string, std::string, std::string>{"the analyzer's temperature", "analyzer_temperature = 0.3", "analyzer_temperature = 0"},
           {"whether the writer is sent a temperature", "generator_send_temperature = false", "generator_send_temperature = true"},
           {"the token limit", "max_output_tokens = 900", "max_output_tokens = 1200"},
           {"the request extras", R"(request_extras = request_extras || '{"dashscope": {"enable_thinking": true}}'::jsonb)",
@@ -331,7 +337,8 @@ TEST_F(GoLive, WhatIsNotTestedChangesNothing) {
           // Who the customers are is read by the help with posts only (D-107 point 7).
           std::format("UPDATE content_settings SET audience = 'Office workers nearby' WHERE location_id = {}", spa_),
           // The judge measures; it is not what is tested.
-          std::string("UPDATE ai_settings SET judge_model = 'claude-sonnet-5-5', batch_size = 3"),
+          std::string("UPDATE ai_task_models SET model = 'claude-sonnet-5-5' WHERE task = 'judge'"),
+          std::string("UPDATE ai_settings SET batch_size = 3"),
           // What a new version of the knowledge base changes without touching a profile: none of it is in a prompt.
           std::string("UPDATE kb_model_prices SET input_per_mtok = 9, output_per_mtok = 9 WHERE model = 'qwen3.7-plus'"),
           // A topic's label is shown to people; the analyzer is given the ids only.
@@ -378,7 +385,7 @@ TEST_F(GoLive, AChangeAfterSchedulingStopsThePostAndTheDraftGoesToAPerson) {
     ASSERT_EQ(draft(draft_id, "status"), "scheduled");
 
     // Somebody changes the writer's model before the reply goes out. The change is in effect at once.
-    exec("UPDATE ai_settings SET generator_model = 'qwen3.8-flash'");
+    exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
     clock_.advance(30min);
     run_jobs();
     EXPECT_TRUE(gbp_.puts.empty());
@@ -694,7 +701,7 @@ TEST_F(GoLive, AChangeDuringATestCancelsItAndStartsANewOneOfTheNewConfiguration)
     const auto before = fingerprint(spa_);
     jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
     ASSERT_TRUE(await(worker.run_once()));
-    exec("UPDATE ai_settings SET generator_model = 'qwen3.8-flash'");
+    exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
     const auto calls = llm_.requests.size();
 
     // The next case finds that what it would test no longer exists.
@@ -858,8 +865,9 @@ TEST_F(GoLive, ATestAsksTheModelsExactlyWhatThePipelineAsks) {
     EXPECT_FALSE(cold[0].temperature);
     EXPECT_FALSE(cold[1].temperature);
 
+    exec("UPDATE ai_task_models SET provider = 'anthropic', model = 'claude-haiku-5-5' WHERE task = 'analyzer'");
+    exec("UPDATE ai_task_models SET model = 'qwen-writer-2' WHERE task = 'generator'");
     exec(R"sql(UPDATE ai_settings SET analyzer_send_temperature = true, generator_send_temperature = true, analyzer_temperature = 0.4,
-                      analyzer_provider = 'anthropic', analyzer_model = 'claude-haiku-5-5', generator_model = 'qwen-writer-2',
                       max_output_tokens = 3000,
                       request_extras = '{"anthropic": {"fallbacks": "default", "top_k": 3}, "dashscope": {"enable_thinking": false}}')sql");
     const auto other = compare("another provider and model, another limit, request extras");
@@ -889,7 +897,7 @@ TEST_F(GoLive, ATestAsksTheModelsExactlyWhatThePipelineAsks) {
 TEST_F(GoLive, ATestStartsOnlyWhenAPersonSubmitsIt) {
     // A change of configuration starts nothing.
     set_content(spa_, R"({"style_notes": ["Keep it very short."]})");
-    exec("UPDATE ai_settings SET generator_model = 'qwen3.8-flash'");
+    exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
     run_jobs();
     EXPECT_EQ(count("go_live_runs"), 0);
     EXPECT_EQ(count(std::format("jobs WHERE kind = '{}'", repo::kGoLiveCaseKind)), 0);

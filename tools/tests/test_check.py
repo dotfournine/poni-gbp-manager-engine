@@ -218,27 +218,26 @@ def test_a_minimum_below_four_stars_is_refused(kb):
 
 
 def test_a_default_model_needs_a_price(kb):
-    kb.edit("defaults.json", lambda d: d["analysis"].update({"judge_model": "unpriced"}))
-    only(problems(kb), "analysis.judge_model 'unpriced' has no price")
+    kb.edit("defaults.json", lambda d: d["analysis"]["models"]["judge"].update({"model": "unpriced"}))
+    only(problems(kb), "analysis.models.judge.model 'unpriced' has no price")
 
 
-def test_the_posts_task_has_a_default_provider_and_a_priced_model(kb):
-    kb.edit("defaults.json", lambda d: d["analysis"].update({"posts_model": "unpriced"}))
-    only(problems(kb), "analysis.posts_model 'unpriced' has no price")
-    kb.edit("defaults.json", lambda d: d["analysis"].pop("posts_provider"))
-    assert any("posts_provider" in problem for problem in problems(kb))
+@pytest.mark.parametrize("task", ["analyzer", "generator", "judge", "summary", "posts"])
+def test_every_task_has_a_default_provider_and_a_priced_model(kb, task):
+    kb.edit("defaults.json", lambda d: d["analysis"]["models"][task].update({"model": "unpriced"}))
+    only(problems(kb), f"analysis.models.{task}.model 'unpriced' has no price")
+    kb.edit("defaults.json", lambda d: d["analysis"]["models"].pop(task))
+    assert any(task in problem for problem in problems(kb))
 
 
-def test_the_report_summary_has_a_default_provider_and_a_priced_model(kb):
-    kb.edit("defaults.json", lambda d: d["analysis"].update({"summary_model": "unpriced"}))
-    only(problems(kb), "analysis.summary_model 'unpriced' has no price")
-    kb.edit("defaults.json", lambda d: d["analysis"].pop("summary_provider"))
-    assert any("summary_provider" in problem for problem in problems(kb))
+def test_a_task_the_engine_does_not_have_is_refused(kb):
+    kb.edit("defaults.json", lambda d: d["analysis"]["models"].update({"translator": {"provider": "x", "model": "y"}}))
+    assert any("translator" in problem for problem in problems(kb))
 
 
 def test_a_format_these_scripts_do_not_read(kb):
     kb.edit("manifest.json", lambda m: m.update(format=1))
-    only(problems(kb), "format 1 is not the format these scripts read (3)")
+    only(problems(kb), "format 1 is not the format these scripts read (4)")
 
 
 def test_check_says_what_it_found(kb, capsys):

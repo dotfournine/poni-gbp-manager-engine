@@ -25,6 +25,13 @@ def one(conn, sql: str):
     return conn.execute(sql).fetchone()[0]
 
 
+def task_models(conn, table: str) -> dict:
+    return {
+        task: {"provider": provider, "model": model}
+        for task, provider, model in conn.execute(f"SELECT task, provider, model FROM {table}")
+    }
+
+
 def test_a_migrated_database_has_no_knowledge_until_it_is_seeded(migrated):
     for table in seed.TABLES:
         assert one(migrated, f"SELECT count(*) FROM {table}") == 0
@@ -36,7 +43,7 @@ def test_seed_fills_every_table(migrated, kb):
     assert result.changed and result.previous is None and result.version == files.version()
 
     assert migrated.execute("SELECT version, format, seeded_at, content_hash FROM kb_meta").fetchall() == [
-        (files.version(), 3, T1, files.content_hash())
+        (files.version(), 4, T1, files.content_hash())
     ]
     assert [r[0] for r in migrated.execute("SELECT key FROM kb_industries ORDER BY position")] == [
         "food_beverage",
@@ -57,16 +64,12 @@ def test_seed_fills_every_table(migrated, kb):
     )
     template = migrated.execute("SELECT content, reply FROM kb_voice_templates WHERE key = 'family_owned'").fetchone()
     assert template == (files.voices["family_owned"]["content"], files.voices["family_owned"]["reply"])
-    assert one(migrated, "SELECT judge_model FROM kb_analysis_defaults") == "claude-opus-5-5"
-    assert one(migrated, "SELECT summary_model FROM kb_analysis_defaults") == "qwen3.7-plus"
-    assert one(migrated, "SELECT posts_model FROM kb_analysis_defaults") == "qwen3.7-plus"
-    # The baseline starts the posts task from the writer's provider and model, and the summary task too.
-    assert one(
-        migrated, "SELECT posts_model = generator_model AND posts_provider = generator_provider FROM ai_settings"
-    )
-    assert one(
-        migrated, "SELECT summary_model = generator_model AND summary_provider = generator_provider FROM ai_settings"
-    )
+    # The AI defaults: a row of the settings, and a row per task's model (D-119).
+    analysis = files.defaults["analysis"]
+    assert one(migrated, "SELECT to_jsonb(d) - 'id' FROM kb_analysis_defaults d") == {
+        k: v for k, v in analysis.items() if k != "models"
+    }
+    assert task_models(migrated, "kb_task_model_defaults") == analysis["models"]
     row = migrated.execute(
         "SELECT label, topics, test_client ->> 'name' FROM kb_industries WHERE key = 'food_beverage'"
     ).fetchone()
@@ -160,6 +163,84 @@ def test_a_reply_default_that_switches_auto_reply_on_is_refused_by_the_database(
         migrated.execute("INSERT INTO kb_reply_defaults SELECT * FROM switched_on")
 
 
+def test_a_migrated_database_has_no_ai_settings_until_it_is_seeded(migrated):
+    # The schema holds no model and no setting (D-119): the first seed writes them from the defaults.
+    assert one(migrated, "SELECT count(*) FROM ai_settings") == 0
+    assert one(migrated, "SELECT count(*) FROM ai_task_models") == 0
+
+
+def test_the_first_seed_writes_the_ai_settings_from_the_defaults(migrated, kb):
+    result = seed.seed(migrated, knowledge.load(kb.root), T1)
+    analysis = knowledge.load(kb.root).defaults["analysis"]
+    row = one(migrated, "SELECT to_jsonb(s) - 'id' FROM ai_settings s")
+    assert row.pop("updated_at") == T1.isoformat().replace("+00:00", "+00:00")
+    assert row == {k: v for k, v in analysis.items() if k != "models"}
+    assert task_models(migrated, "ai_task_models") == analysis["models"]
+    assert result.ai_settings[0] == "the AI settings"
+    assert len(result.ai_settings) == 6
+
+
+def test_a_later_seed_never_changes_the_ai_settings(migrated, kb):
+    seed.seed(migrated, knowledge.load(kb.root), T1)
+    # A person's choices on the AI settings page.
+    migrated.execute("UPDATE ai_settings SET batch_size = 3, enabled = false")
+    migrated.execute("UPDATE ai_task_models SET model = 'qwen3.8-max' WHERE task = 'judge'")
+    kb.edit("defaults.json", lambda d: d["analysis"].update({"batch_size": 50}))
+    kb.edit("defaults.json", lambda d: d["analysis"]["models"]["judge"].update({"model": "qwen3.8-flash"}))
+    kb.set_version("20270101")
+    result = seed.seed(migrated, knowledge.load(kb.root), T2)
+    assert result.changed
+    assert result.ai_settings == []
+    assert one(migrated, "SELECT (batch_size, enabled)::text FROM ai_settings") == "(3,f)"
+    assert one(migrated, "SELECT model FROM ai_task_models WHERE task = 'judge'") == "qwen3.8-max"
+    # The defaults the dashboard shows are the new ones.
+    assert one(migrated, "SELECT model FROM kb_task_model_defaults WHERE task = 'judge'") == "qwen3.8-flash"
+
+
+def test_a_task_without_its_row_gets_it_from_the_defaults(migrated, kb):
+    # As an installation that was set up before the task existed: its next seed fills in that task alone.
+    seed.seed(migrated, knowledge.load(kb.root), T1)
+    migrated.execute("UPDATE ai_task_models SET model = 'qwen3.8-max' WHERE task = 'analyzer'")
+    migrated.execute("DELETE FROM ai_task_models WHERE task = 'posts'")
+    result = seed.seed(migrated, knowledge.load(kb.root), T2)
+    assert not result.changed
+    assert result.ai_settings == ["the posts's model (dashscope, qwen3.7-plus)"]
+    assert one(migrated, "SELECT model FROM ai_task_models WHERE task = 'posts'") == "qwen3.7-plus"
+    assert one(migrated, "SELECT model FROM ai_task_models WHERE task = 'analyzer'") == "qwen3.8-max"
+
+
+def test_setup_migrates_and_seeds_in_one_pass(db_url, db, kb, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PONI_DATABASE_URL", db_url)
+    monkeypatch.setenv("PONI_KNOWLEDGE_DIR", str(kb.root))
+    monkeypatch.delenv("PONI_MIGRATIONS_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no local engine.env
+
+    assert cli.main(["setup"]) == 0
+    out = capsys.readouterr().out
+    assert "The database is up to date" in out
+    assert "Seeded the knowledge base" in out
+    assert "Wrote from the knowledge base's defaults, where the database had none: the AI settings;" in out
+    assert one(db, "SELECT count(*) FROM ai_task_models") == 5
+    # Again: nothing to do, nothing written.
+    assert cli.main(["setup"]) == 0
+    out = capsys.readouterr().out
+    assert "already at version" in out
+    assert "Wrote from" not in out
+
+
+def test_setup_stops_when_the_knowledge_base_has_a_problem(db_url, db, kb, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PONI_DATABASE_URL", db_url)
+    monkeypatch.setenv("PONI_KNOWLEDGE_DIR", str(kb.root))
+    monkeypatch.delenv("PONI_MIGRATIONS_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    kb.drop_ordinary_cases()
+    assert cli.main(["setup"]) == 1
+    assert "Nothing was seeded" in capsys.readouterr().err
+    # The migrations are in: they are a step of their own.
+    assert one(db, "SELECT count(*) FROM schema_migrations") >= 1
+    assert one(db, "SELECT count(*) FROM ai_settings") == 0
+
+
 def test_a_database_that_was_not_migrated_says_so(db, kb):
     with pytest.raises(seed.SeedError, match="run `poni-tools migrate` first"):
         seed.seed(db, knowledge.load(kb.root), T1)
@@ -208,7 +289,7 @@ def test_changed_content_under_the_same_version_is_refused(migrated, kb):
 
 def location(conn, title, industry, enabled=True):
     conn.execute(
-        "INSERT INTO locations (gbp_location_id, gbp_account_id, title, industry_key, enabled, time_zone, raw, "
+        "INSERT INTO locations (google_location_id, google_account_id, title, industry_key, enabled, time_zone, raw, "
         "first_seen_at, last_seen_at, updated_at) VALUES (%s, 'a1', %s, %s, %s, 'America/New_York', '{}', now(), now(), now())",
         (f"loc-{title}", title, industry, enabled),
     )

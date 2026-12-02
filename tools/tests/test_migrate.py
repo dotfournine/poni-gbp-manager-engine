@@ -100,7 +100,7 @@ def schema(db):
     migrate.apply_migrations(db, migrate.load_migrations(SHIPPED))
     location = one(
         db,
-        "INSERT INTO locations (gbp_location_id, gbp_account_id, title, time_zone, raw, first_seen_at, last_seen_at, "
+        "INSERT INTO locations (google_location_id, google_account_id, title, time_zone, raw, first_seen_at, last_seen_at, "
         "updated_at) VALUES ('9001', '111', 'A Spa', 'America/New_York', '{}', now(), now(), now()) RETURNING id",
     )
     return location
@@ -121,7 +121,7 @@ def test_a_list_keeps_its_order_and_refuses_a_null_entry(db, schema):
 
 def test_every_location_has_a_time_zone(db, schema):
     insert = (
-        "INSERT INTO locations (gbp_location_id, gbp_account_id, title, time_zone, raw, first_seen_at, last_seen_at, "
+        "INSERT INTO locations (google_location_id, google_account_id, title, time_zone, raw, first_seen_at, last_seen_at, "
         "updated_at) VALUES (%s, '111', 'A Spa', %s, '{}', now(), now(), now())"
     )
     with pytest.raises(psycopg.errors.NotNullViolation):

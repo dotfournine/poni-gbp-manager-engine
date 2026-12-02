@@ -136,7 +136,7 @@ asio::awaitable<std::optional<std::string>> Sync::resolve_time_zones(std::vector
             continue;
         }
         if (!http::is_place_id(*place_id)) {
-            log::warn("a new location's place id is not one the engine sends", {{"gbp_location_id", *id}});
+            log::warn("a new location's place id is not one the engine sends", {{"google_location_id", *id}});
             co_return std::format("Google gave \"{}\" a place id the engine does not send to Google Places, so its time zone "
                                   "is not known; no location was updated.",
                                   title);
@@ -160,12 +160,12 @@ asio::awaitable<std::optional<std::string>> Sync::resolve_time_zones(std::vector
         if (!zone) {
             // The connector's message names Google's status and its status word, never the key, the address or Google's text.
             log::warn("a new location's time zone could not be read",
-                      {{"gbp_location_id", id}, {"http_status", zone.error().http_status}, {"error", zone.error().message}});
+                      {{"google_location_id", id}, {"http_status", zone.error().http_status}, {"error", zone.error().message}});
             co_return std::format("The time zone of \"{}\" could not be read from Google Places ({}); no location was updated.", title,
                                   zone.error().message);
         }
         if (!domain::known_time_zone(*zone)) {
-            log::warn("Google Places gave a time zone this server does not know", {{"gbp_location_id", id}});
+            log::warn("Google Places gave a time zone this server does not know", {{"google_location_id", id}});
             co_return std::format("Google Places gave \"{}\" the time zone '{}', which this server does not know; no location was updated.",
                                   title, *zone);
         }
@@ -194,7 +194,7 @@ asio::awaitable<void> Sync::poll_reviews() {
     }
 
     std::map<std::string, std::vector<repo::SyncLocation>> by_account;
-    for (auto& location : due.second) by_account[location.gbp_account_id].push_back(std::move(location));
+    for (auto& location : due.second) by_account[location.google_account_id].push_back(std::move(location));
     for (auto& [account_id, locations] : by_account) {
         for (std::size_t start = 0; start < locations.size(); start += kBatchLocations) {
             const auto end = std::min(start + kBatchLocations, locations.size());
@@ -208,15 +208,15 @@ asio::awaitable<void> Sync::reviews_changed() { co_await queue_.enqueue({.kind =
 
 asio::awaitable<void> Sync::poll_batch(std::vector<repo::SyncLocation> locations) {
     const auto now = clock_.now();
-    const auto& account_id = locations.front().gbp_account_id;
-    std::vector<std::string> gbp_ids;
-    for (const auto& location : locations) gbp_ids.push_back(location.gbp_location_id);
+    const auto& account_id = locations.front().google_account_id;
+    std::vector<std::string> google_location_ids;
+    for (const auto& location : locations) google_location_ids.push_back(location.google_location_id);
 
     repo::PageResult total;
     std::optional<std::string> error;
     std::optional<std::string> page_token;
     for (int pages = 0; pages < kMaxPollPages; ++pages) {
-        auto page = co_await google::guarded(reader_.batch_get_reviews(account_id, gbp_ids, page_token));
+        auto page = co_await google::guarded(reader_.batch_get_reviews(account_id, google_location_ids, page_token));
         if (!page) {
             error = page.error().message;
             break;
@@ -278,7 +278,7 @@ asio::awaitable<void> Sync::full_sync(std::int64_t location_id) {
     std::optional<std::string> page_token;
     for (int pages = 0;; ++pages) {
         if (pages >= kMaxFullSyncPages) co_await fail("the review list did not end");
-        auto page = co_await google::guarded(reader_.list_reviews(location->gbp_account_id, location->gbp_location_id, page_token));
+        auto page = co_await google::guarded(reader_.list_reviews(location->google_account_id, location->google_location_id, page_token));
         if (!page) co_await fail(page.error().message);
 
         std::vector<std::string> ids;
@@ -314,7 +314,7 @@ asio::awaitable<void> Sync::full_sync(std::int64_t location_id) {
         }
         const auto& review_id = missing[i];
         const auto review =
-            co_await google::guarded(reader_.get_review({location->gbp_account_id, location->gbp_location_id, review_id}));
+            co_await google::guarded(reader_.get_review({location->google_account_id, location->google_location_id, review_id}));
         if (review) {
             co_await db_.tx([&review, location_id, now](pqxx::work& tx) {
                 repo::apply_review(tx, location_id, *review, repo::kSourceFullSync, now);
@@ -353,9 +353,9 @@ asio::awaitable<void> Sync::ingest_notification(std::string review_name) {
         log::warn("notification names no review", {{"name", review_name}});
         co_return;
     }
-    const auto location = co_await db_.tx([gbp_id = name->location_id](pqxx::work& tx) { return repo::syncable_location_by_gbp_id(tx, gbp_id); });
+    const auto location = co_await db_.tx([google_location_id = name->location_id](pqxx::work& tx) { return repo::syncable_location_by_google_id(tx, google_location_id); });
     if (!location) {
-        log::debug("notification for a location that is not synced", {{"gbp_location_id", name->location_id}});
+        log::debug("notification for a location that is not synced", {{"google_location_id", name->location_id}});
         co_return;
     }
 

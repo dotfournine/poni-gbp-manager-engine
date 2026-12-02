@@ -26,7 +26,7 @@ namespace poni::repo {
 struct PostHelp {
     std::int64_t location_id = 0;
     std::string location_title;
-    std::string gbp_location_id;
+    std::string google_location_id;
     // A person switched the location on (D-102): the help is for such a location only.
     bool enabled = false;
     // Access to the location is not lost, so Google's figures can be read.

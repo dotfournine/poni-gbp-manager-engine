@@ -265,7 +265,7 @@ try {
   // The location contract-seed.sql adds, under an account that does not exist. Whatever the check changes or
   // queues about a location, it does to this one and to no other: run by hand, the database may hold real ones.
   const allLocations = await call("GET", "/api/locations?per_page=100");
-  const seededLocation = (allLocations.json?.items ?? []).find((item) => item.gbp_location_id === "contract-location-1" && item.gbp_account_id === "contract-account-1");
+  const seededLocation = (allLocations.json?.items ?? []).find((item) => item.google_location_id === "contract-location-1" && item.google_account_id === "contract-account-1");
   if (location) {
     const path = `/api/locations/${location.id}`;
     const one = await call("GET", path);
@@ -399,7 +399,7 @@ try {
   // changes a post at Google: each approval is tried only right after reading that posting is off, and
   // anything but the expected refusal is a failure. The edit is discarded on every way out.
   const seededPost = (localPosts.json?.items ?? []).find(
-    (post) => post.status === "sent" && post.client_name === "Contract Check Spa" && post.google_name === "accounts/contract-account-1/locations/contract-location-1/localPosts/contract-post-1",
+    (post) => post.status === "sent" && post.client_name === "Contract Check Spa" && post.google_resource_name === "accounts/contract-account-1/locations/contract-location-1/localPosts/contract-post-1",
   );
   // A copy of the seeded post made at Google (D-114). Its photos' addresses are on media.example.invalid, not on
   // Google's media host, so the engine leaves both out for their address and downloads nothing. The copy is a

@@ -109,19 +109,31 @@
   },
   "analysis": {
     "enabled": true,
-    "analyzer_provider": "dashscope",
-    "analyzer_model": "qwen3.7-plus",
+    "models": {
+      "analyzer": {
+        "provider": "dashscope",
+        "model": "qwen3.7-plus"
+      },
+      "generator": {
+        "provider": "dashscope",
+        "model": "qwen3.7-plus"
+      },
+      "judge": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5"
+      },
+      "summary": {
+        "provider": "dashscope",
+        "model": "qwen3.7-plus"
+      },
+      "posts": {
+        "provider": "dashscope",
+        "model": "qwen3.7-plus"
+      }
+    },
     "analyzer_temperature": 0,
     "analyzer_send_temperature": true,
-    "generator_provider": "dashscope",
-    "generator_model": "qwen3.7-plus",
     "generator_send_temperature": true,
-    "judge_provider": "anthropic",
-    "judge_model": "claude-opus-5-5",
-    "summary_provider": "dashscope",
-    "summary_model": "qwen3.7-plus",
-    "posts_provider": "dashscope",
-    "posts_model": "qwen3.7-plus",
     "max_output_tokens": 1200,
     "request_extras": {
       "dashscope": {

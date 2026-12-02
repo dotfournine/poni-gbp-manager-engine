@@ -177,9 +177,9 @@ TEST_F(Posting, WhileAPostIsUnconfirmedNoOtherDraftOfTheReviewCanBePosted) {
     const auto review_id = draft(draft_id, "review_id");
     // Somebody forces a second approved draft into the database, past the API.
     exec("DROP INDEX reply_drafts_live_idx");
-    exec("INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, status, route, mode, text, generated_text, language, "
+    exec("INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, status, route, mode, text, generated_text, language, "
          "generation_ok, model, prompt_version, inputs, decided_by, decided_at, created_at, updated_at) "
-         "SELECT review_id, analysis_id, review_updated_time, 'approved', route, mode, 'A second reply.', 'A second reply.', language, "
+         "SELECT review_id, analysis_id, review_updated_at, 'approved', route, mode, 'A second reply.', 'A second reply.', language, "
          "true, model, prompt_version, inputs, decided_by, now(), now(), now() FROM reply_drafts WHERE id = " + std::to_string(draft_id));
     const auto second = live_draft(std::stol(review_id));
     await(poster_->post(second, false));
@@ -506,9 +506,9 @@ TEST_F(Posting, OnlyTheEnginesOwnReplyMayBeReplaced) {
     confirm();
     const auto review_id = std::stol(draft(first, "review_id"));
     const auto second_draft = [&](const std::string& text) {
-        exec("INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, status, route, mode, text, generated_text, language, "
+        exec("INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, status, route, mode, text, generated_text, language, "
              "generation_ok, model, prompt_version, inputs, decided_by, decided_at, created_at, updated_at) "
-             "SELECT review_id, analysis_id, review_updated_time, 'approved', route, mode, '" + text + "', '" + text + "', language, "
+             "SELECT review_id, analysis_id, review_updated_at, 'approved', route, mode, '" + text + "', '" + text + "', language, "
              "true, model, prompt_version, inputs, " + std::to_string(user_) + ", now(), now(), now() FROM reply_drafts WHERE id = " +
              std::to_string(first));
         return live_draft(review_id);

@@ -254,8 +254,9 @@ def check(kb: Knowledge) -> list[str]:
         problems += _reply_problems(file, template["reply"], complete=False)
 
     problems += _defaults_problems(kb.defaults)
-    for task in ("analyzer", "generator", "judge", "summary", "posts"):
-        model = kb.defaults["analysis"][f"{task}_model"]
-        if model not in kb.models["prices"]:
-            problems.append(f"defaults.json: analysis.{task}_model '{model}' has no price in models.json")
+    for task, chosen in kb.defaults["analysis"]["models"].items():
+        if chosen["model"] not in kb.models["prices"]:
+            problems.append(
+                f"defaults.json: analysis.models.{task}.model '{chosen['model']}' has no price in models.json"
+            )
     return problems

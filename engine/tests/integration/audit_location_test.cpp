@@ -38,7 +38,7 @@ protected:
 
     std::int64_t review(std::int64_t location, const std::string& gid) {
         return stored(std::format(
-            "INSERT INTO reviews (location_id, gbp_review_id, gbp_name, rating, reviewer_name, created_time, updated_time, raw, "
+            "INSERT INTO reviews (location_id, google_review_id, google_resource_name, rating, reviewer_name, google_created_at, google_updated_at, raw, "
             "first_seen_at, last_seen_at, last_changed_at) VALUES ({0}, '{1}', 'accounts/111/locations/x/reviews/{1}', 5, "
             "'A Reviewer', now(), now(), '{{}}', now(), now(), now()) RETURNING id",
             location, gid));
@@ -46,12 +46,12 @@ protected:
 
     std::int64_t draft(std::int64_t review_id) {
         const auto analysis = stored(std::format(
-            "INSERT INTO review_analyses (review_id, review_updated_time, status, language, script, sentiment, contains_complaint, "
+            "INSERT INTO review_analyses (review_id, review_updated_at, status, language, script, sentiment, contains_complaint, "
             "topics, items, manipulation_suspected, industry_key, prompt_version, created_at) "
             "VALUES ({}, now(), 'ok', 'en', 'Latn', 'positive', false, '[]', '[]', false, 'wellness', 'test', now()) RETURNING id",
             review_id));
         return stored(std::format(
-            "INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, route, mode, text, generated_text, language, "
+            "INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, route, mode, text, generated_text, language, "
             "generation_ok, model, prompt_version, inputs, created_at, updated_at) VALUES ({}, {}, now(), 'approval_queue', "
             "'positive', 'Thank you.', 'Thank you.', 'en', true, 'test', 'test', '{{}}', now(), now()) RETURNING id",
             review_id, analysis));
@@ -84,7 +84,7 @@ TEST_F(AuditLocation, EachKindOfObjectIsRecordedWithItsLocation) {
     const auto spa_review = review(spa_, "r-spa");
     const auto buffet_review = review(buffet_, "r-buffet");
     const auto escalation = stored(std::format(
-        "INSERT INTO cases (review_id, opened_at, updated_at) VALUES ({}, now(), now()) RETURNING id",
+        "INSERT INTO escalations (review_id, opened_at, updated_at) VALUES ({}, now(), now()) RETURNING id",
         buffet_review));
     const auto spa_report = report(spa_);
     become_test_clients();  // a go-live setup needs the location's industry

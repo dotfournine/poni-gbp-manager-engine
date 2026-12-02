@@ -10,7 +10,7 @@ Everything the system knows that is the same for every client and that nobody ch
 | `industries/<key>/corpus.json` | The industry's test corpus: severity, manipulation and ordinary cases |
 | `industries/<key>/test_client.json` | A made-up business the test suites run as |
 | `voices/<key>.json` | Voice templates: each sets some members of the content settings and of the reply settings (`content`, `reply`) |
-| `defaults.json` | What a newly discovered location starts from: its three complete bundles, the content settings, the reply settings and the report settings (`content`, `reply`, D-107; `report`, D-111), and the default of every analysis setting (`analysis`) |
+| `defaults.json` | What a newly discovered location starts from: its three complete bundles, the content settings, the reply settings and the report settings (`content`, `reply`, D-107; `report`, D-111), and the default of every AI setting (`analysis`, each task's provider and model in `analysis.models`), which `poni-tools seed` writes into a database that has no AI settings yet and never into one that has them (D-119) |
 | `models.json` | Model prices in USD per million tokens |
 | `schema/` | A JSON Schema per kind of file. Unknown keys are refused |
 

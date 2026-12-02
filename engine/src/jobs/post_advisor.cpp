@@ -38,8 +38,8 @@ asio::awaitable<repo::Result<PostAdvisor::Prepared>> PostAdvisor::prepare(std::i
                                              domain::kPostHelpMinReviews, domain::kPostHelpDays, help.usable.size()));
     }
     if (!help.settings.enabled) co_return no_model("The models are switched off.");
-    if (!llm_.configured(help.settings.posts_provider)) {
-        co_return no_model(std::format("The model provider '{}' is not configured.", help.settings.posts_provider));
+    if (!llm_.configured(help.settings.models.posts.provider)) {
+        co_return no_model(std::format("The model provider '{}' is not configured.", help.settings.models.posts.provider));
     }
     auto& settings = help.location_settings;
     // A save is checked and discovery writes complete settings, which prevent this.
@@ -72,7 +72,7 @@ asio::awaitable<void> PostAdvisor::read_google(const repo::PostHelp& help, domai
     const auto from = to - days{kPerformanceDays - 1};
     std::string problem;
     try {
-        auto metrics = co_await performance_.daily_metrics(help.gbp_location_id, from, to);
+        auto metrics = co_await performance_.daily_metrics(help.google_location_id, from, to);
         if (!metrics) {
             problem = metrics.error().message;
         } else if (!metrics->empty()) {
@@ -85,7 +85,7 @@ asio::awaitable<void> PostAdvisor::read_google(const repo::PostHelp& help, domai
         }
         if (problem.empty()) {
             const year_month_day end{help.period_end};
-            auto found = co_await newest_search_keywords(performance_, help.gbp_location_id, end.year() / end.month(), kKeywordMonths);
+            auto found = co_await newest_search_keywords(performance_, help.google_location_id, end.year() / end.month(), kKeywordMonths);
             if (!found) {
                 problem = found.error().message;
             } else {
@@ -104,11 +104,11 @@ asio::awaitable<repo::Result<llm::ChatResult>> PostAdvisor::ask(const repo::Post
     const auto& settings = help.settings;
     llm::ChatRequest request;
     request.task = "posts";
-    request.provider = settings.posts_provider;
-    request.model = settings.posts_model;
+    request.provider = settings.models.posts.provider;
+    request.model = settings.models.posts.model;
     request.messages = std::move(messages);
     request.max_tokens = settings.max_output_tokens;
-    request.extras = repo::extras_for(settings, settings.posts_provider);
+    request.extras = repo::extras_for(settings, settings.models.posts.provider);
     request.location_id = help.location_id;
     auto answer = co_await llm_.chat_json(std::move(request));
     if (!answer) {
@@ -127,7 +127,7 @@ asio::awaitable<repo::Result<model::LocalPostIdeas>> PostAdvisor::ideas(std::int
     auto ideas = domain::parse_post_ideas_answer(answer->json);
     if (!ideas) co_return no_model(std::format("The model's answer could not be used: {}.", ideas.error()));
     model::LocalPostIdeas out{.ideas = std::move(*ideas),
-                              .model = answer->fallback_model.value_or(prepared->help.settings.posts_model)};
+                              .model = answer->fallback_model.value_or(prepared->help.settings.models.posts.model)};
     co_return out;
 }
 
@@ -141,7 +141,7 @@ asio::awaitable<repo::Result<model::LocalPostSuggestion>> PostAdvisor::draft(std
     model::LocalPostSuggestion out{.summary = std::move(suggestion->summary),
                                    .title = std::move(suggestion->title),
                                    .notes_for_staff = std::move(suggestion->notes_for_staff),
-                                   .model = answer->fallback_model.value_or(prepared->help.settings.posts_model)};
+                                   .model = answer->fallback_model.value_or(prepared->help.settings.models.posts.model)};
     co_return out;
 }
 

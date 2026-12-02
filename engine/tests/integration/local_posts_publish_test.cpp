@@ -108,7 +108,7 @@ TEST_F(LocalPostsPublish, AnApprovedPostIsSentOnceWithItsTimeAndRepeatAndGoogleS
     EXPECT_EQ(google_.creates[0].body.at("scheduledTime").as_string(), "2026-12-19T17:00:00.000000Z");
     EXPECT_TRUE(google_.creates[0].body.at("event").at("recurrenceInfo").as_object().contains("weeklyPattern"));
     EXPECT_EQ(post(id, "status"), "sent");
-    EXPECT_EQ(post(id, "google_name"), name_of(kSpaPosts, 7001));
+    EXPECT_EQ(post(id, "google_resource_name"), name_of(kSpaPosts, 7001));
     EXPECT_EQ(post(id, "google_state"), "processing") << "Google has it and is taking it in";
     EXPECT_NE(post(id, "sent_at"), "");
     EXPECT_NE(post(id, "send_started_at"), "");
@@ -562,7 +562,7 @@ TEST_F(LocalPostsPublish, AValidationErrorReturnsThePostToTheDraftsWithGooglesMe
     EXPECT_EQ(post(id, "status"), "draft");
     EXPECT_THAT(post(id, "status_reason"), HasSubstr("summary: Must be at most 1500 characters"));
     EXPECT_THAT(post(id, "status_reason"), HasSubstr("Nothing was published"));
-    EXPECT_EQ(post(id, "google_name"), "");
+    EXPECT_EQ(post(id, "google_resource_name"), "");
     EXPECT_EQ(problems(), 1);
     EXPECT_EQ(value<std::string>("SELECT subject FROM notification_deliveries"), "Google refused a post");
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.sync'"), 0) << "nothing was created, so there is nothing to look for";
@@ -627,7 +627,7 @@ TEST_F(LocalPostsPublish, ATimeoutAfterGoogleTookThePostIsNotSentAgainAndTheNext
     clock_.advance(1min);
     run_jobs();
     EXPECT_EQ(post(id, "status"), "sent");
-    EXPECT_EQ(post(id, "google_name"), name_of(kSpaPosts, 7001));
+    EXPECT_EQ(post(id, "google_resource_name"), name_of(kSpaPosts, 7001));
     EXPECT_EQ(count("local_posts"), 1) << "the engine's own post, not a second one made at Google";
     EXPECT_EQ(problems(), 1);
 }
@@ -709,7 +709,7 @@ TEST_F(LocalPostsPublish, AnAnswerThatArrivesAfterTheSendWasGivenUpStillNamesThe
     const auto created = test::make_local_post("111", kSpaPosts, "55", "Slow answer.", "PROCESSING", "2026-11-10T12:16:30Z");
     tx([&](pqxx::work& tx) { repo::local_post_send_accepted(tx, id, created, clock_.now()); });
     EXPECT_EQ(post(id, "status"), "sent");
-    EXPECT_EQ(post(id, "google_name"), name_of(kSpaPosts, 55));
+    EXPECT_EQ(post(id, "google_resource_name"), name_of(kSpaPosts, 55));
 
     // A refusal or an "unknown" that comes back late changes nothing that was settled.
     tx([&](pqxx::work& tx) {
@@ -717,7 +717,7 @@ TEST_F(LocalPostsPublish, AnAnswerThatArrivesAfterTheSendWasGivenUpStillNamesThe
         repo::local_post_send_unknown(tx, id, "timeout", clock_.now());
     });
     EXPECT_EQ(post(id, "status"), "sent");
-    EXPECT_EQ(post(id, "google_name"), name_of(kSpaPosts, 55));
+    EXPECT_EQ(post(id, "google_resource_name"), name_of(kSpaPosts, 55));
 }
 
 TEST_F(LocalPostsPublish, AnApprovalIsCarriedOutPromptlyOrNotAtAll) {
@@ -830,10 +830,10 @@ TEST_F(LocalPostsPublish, TheApprovedContentIsComparedFieldByFieldWhenTheSendIsC
 
 TEST_F(LocalPostsPublish, TheTableKeepsGooglesNameOffAPostThatCouldStillBeSent) {
     const auto id = draft(spa_);
-    EXPECT_THROW(exec(std::format("UPDATE local_posts SET google_name = 'accounts/111/locations/9001/localPosts/1' WHERE id = {}", id)),
+    EXPECT_THROW(exec(std::format("UPDATE local_posts SET google_resource_name = 'accounts/111/locations/9001/localPosts/1' WHERE id = {}", id)),
                  pqxx::check_violation);
     ASSERT_TRUE(approve(id));
-    EXPECT_THROW(exec(std::format("UPDATE local_posts SET google_name = 'accounts/111/locations/9001/localPosts/1' WHERE id = {}", id)),
+    EXPECT_THROW(exec(std::format("UPDATE local_posts SET google_resource_name = 'accounts/111/locations/9001/localPosts/1' WHERE id = {}", id)),
                  pqxx::check_violation);
     EXPECT_THROW(exec(std::format("UPDATE local_posts SET sent_at = now() WHERE id = {}", id)), pqxx::check_violation);
 }
@@ -876,7 +876,7 @@ TEST_F(LocalPostsPublish, AReadThatRunsWhileASendIsUnderWayDoesNotTakeItsPostFor
     // Then the job writes down what Google answered.
     tx([&](pqxx::work& tx) { repo::local_post_send_accepted(tx, id, created, clock_.now()); });
     EXPECT_EQ(post(id, "status"), "sent");
-    EXPECT_EQ(post(id, "google_name"), name_of(kSpaPosts, 88));
+    EXPECT_EQ(post(id, "google_resource_name"), name_of(kSpaPosts, 88));
     EXPECT_EQ(count("local_posts"), 1);
 
     // Even if a read had stored the post first (Google changed its text on the way, say), it stays one row.
@@ -888,7 +888,7 @@ TEST_F(LocalPostsPublish, AReadThatRunsWhileASendIsUnderWayDoesNotTakeItsPostFor
     EXPECT_EQ(sync(spa_).added, 1);
     tx([&](pqxx::work& tx) { repo::local_post_send_accepted(tx, other, rewritten, clock_.now()); });
     EXPECT_EQ(count("local_posts"), 2);
-    EXPECT_EQ(post(other, "google_name"), name_of(kSpaPosts, 89));
+    EXPECT_EQ(post(other, "google_resource_name"), name_of(kSpaPosts, 89));
     EXPECT_EQ(post(other, "origin"), "system");
 }
 

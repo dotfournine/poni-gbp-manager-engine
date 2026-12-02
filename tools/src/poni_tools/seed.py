@@ -33,6 +33,7 @@ TABLES = (
     "kb_common",
     "kb_voice_templates",
     "kb_analysis_defaults",
+    "kb_task_model_defaults",
     "kb_content_defaults",
     "kb_reply_defaults",
     "kb_report_defaults",
@@ -64,6 +65,8 @@ class Seeded:
     retest: list[Location] = field(default_factory=list)
     # Enabled locations whose industry is no longer there: not analyzed until they are given another.
     stranded: list[Location] = field(default_factory=list)
+    # What was written into the AI settings, which only a database without them gets (D-119).
+    ai_settings: list[str] = field(default_factory=list)
 
 
 def told(label: str, topics: list, item_types: list, flags: list, common: list) -> str:
@@ -113,19 +116,47 @@ def _insert_templates_and_defaults(conn: psycopg.Connection, kb: Knowledge) -> N
         )
     defaults = kb.defaults
     # One typed column per member, as a location's own rows and ai_settings have them (D-107, D-118); a list is a
-    # text[], and the two documents (the reply lengths, the requests' extras) are jsonb.
+    # text[], and the two documents (the reply lengths, the requests' extras) are jsonb. Each task's model is a row.
+    analysis = {k: v for k, v in defaults["analysis"].items() if k != "models"}
     for table, bundle in (
         ("kb_content_defaults", defaults["content"]),
         ("kb_reply_defaults", defaults["reply"]),
         ("kb_report_defaults", defaults["report"]),
-        ("kb_analysis_defaults", defaults["analysis"]),
+        ("kb_analysis_defaults", analysis),
     ):
-        columns = list(bundle)
-        values = [Jsonb(bundle[c]) if c in ("length", "request_extras") else bundle[c] for c in columns]
+        _insert_row(conn, table, bundle)
+    for task, chosen in defaults["analysis"]["models"].items():
         conn.execute(
-            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
-            values,
+            "INSERT INTO kb_task_model_defaults (task, provider, model) VALUES (%s, %s, %s)",
+            (task, chosen["provider"], chosen["model"]),
         )
+
+
+def _insert_row(conn: psycopg.Connection, table: str, bundle: dict, conflict: str = "") -> int:
+    columns = list(bundle)
+    values = [Jsonb(bundle[c]) if c in ("length", "request_extras") else bundle[c] for c in columns]
+    return conn.execute(
+        f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))}){conflict}",
+        values,
+    ).rowcount
+
+
+def _write_ai_settings(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime) -> list[str]:
+    """The AI settings of a new installation, from the defaults (D-119): the settings' row and each task's model,
+    where there is none. A row that is there is a person's choice, or was written by an earlier seed, and is never
+    changed. Says what it wrote."""
+    analysis = kb.defaults["analysis"]
+    written = []
+    settings_row = {k: v for k, v in analysis.items() if k != "models"} | {"updated_at": now}
+    if _insert_row(conn, "ai_settings", settings_row, " ON CONFLICT (id) DO NOTHING"):
+        written.append("the AI settings")
+    for task, chosen in analysis["models"].items():
+        if conn.execute(
+            "INSERT INTO ai_task_models (task, provider, model) VALUES (%s, %s, %s) ON CONFLICT (task) DO NOTHING",
+            (task, chosen["provider"], chosen["model"]),
+        ).rowcount:
+            written.append(f"the {task}'s model ({chosen['provider']}, {chosen['model']})")
+    return written
 
 
 def seed(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime | None = None) -> Seeded:
@@ -141,6 +172,7 @@ def seed(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime | None 
         if conn.execute("SELECT to_regclass('kb_meta')").fetchone()[0] is None:
             raise SeedError("the database has no knowledge base tables yet: run `poni-tools migrate` first")
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (ADVISORY_LOCK_KEY,))
+        ai_settings = _write_ai_settings(conn, kb, now)
         row = conn.execute("SELECT version, format, content_hash FROM kb_meta").fetchone()
         previous = row[0] if row else None
         content_hash = kb.content_hash()
@@ -151,7 +183,7 @@ def seed(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime | None 
                     'content: set a new "version" in manifest.json (today\'s date, YYYYMMDD; a second one on the '
                     "same day ends in -2). Nothing was seeded."
                 )
-            return Seeded(version, previous, changed=False)
+            return Seeded(version, previous, changed=False, ai_settings=ai_settings)
 
         # What the analyzer was told about each industry until now, to say whose go-live test no longer counts.
         before: dict[str, str] = {}
@@ -218,4 +250,4 @@ def seed(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime | None 
             "INSERT INTO kb_meta (version, content_hash, format, seeded_at) VALUES (%s, %s, %s, %s)",
             (version, content_hash, kb.manifest["format"], now),
         )
-    return Seeded(version, previous, changed=True, retest=retest, stranded=stranded)
+    return Seeded(version, previous, changed=True, retest=retest, stranded=stranded, ai_settings=ai_settings)

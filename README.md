@@ -57,11 +57,10 @@ The engine is a daemon and does not set up its database. `poni-tools` does, from
 
 ```bash
 cd ../tools
-uv run poni-tools migrate
-uv run poni-tools seed
+uv run poni-tools setup
 ```
 
-`migrate` applies the numbered files in `engine/migrations/` (until the first deploy there is one, `0001_baseline.sql`, edited in place: a database migrated from an earlier version of it is dropped and made again, and `migrate` says so, D-117); `seed` checks the files in `knowledge/` and puts them into the `kb_*` tables (see [knowledge/README.md](knowledge/README.md)). Both read the same settings as the engine, so they work on the same database. Then start the engine, which takes no command:
+`setup` runs `migrate` and then `seed`, and stops at the first that fails. `migrate` applies the numbered files in `engine/migrations/` (until the first deploy there is one, `0001_baseline.sql`, edited in place: a database migrated from an earlier version of it is dropped and made again, and `migrate` says so, D-117); `seed` checks the files in `knowledge/` and puts them into the `kb_*` tables (see [knowledge/README.md](knowledge/README.md)); on a new database it also writes the AI settings, each task's provider and model among them, from `knowledge/defaults.json` (D-119), and never changes them afterwards. Both read the same settings as the engine, so they work on the same database. Then start the engine, which takes no command:
 
 ```bash
 cd ../engine
@@ -160,9 +159,10 @@ From `tools/`, with the same settings as the engine (`PONI_DATABASE_URL` and so 
 
 | Command | What it does |
 | ------- | ------------ |
+| `uv run poni-tools setup` | `migrate`, then `seed`: installs or updates the database in one pass |
 | `uv run poni-tools migrate` | Applies pending migrations; `--status` only shows them |
 | `uv run poni-tools check` | Checks `knowledge/`: every file against its schema, the files against each other, and that every industry's pack is complete |
-| `uv run poni-tools seed` | Checks, then replaces the `kb_*` tables in one transaction. With `PONI_KNOWLEDGE_ARCHIVE` and `PONI_KNOWLEDGE_BUCKET` (production) it seeds from that published archive instead |
+| `uv run poni-tools seed` | Checks, then replaces the `kb_*` tables in one transaction, and writes the AI settings where the database has none (D-119). With `PONI_KNOWLEDGE_ARCHIVE` and `PONI_KNOWLEDGE_BUCKET` (production) it seeds from that published archive instead |
 | `uv run poni-tools pack` / `publish --bucket <bucket>` | Packs the knowledge base into one archive; `publish` uploads it, from a clean checkout of `main` |
 | `uv run poni-tools test-db` | Prepares the database the engine's tests start from, or with `--drop` drops it and its copies (`ctest` runs both) |
 

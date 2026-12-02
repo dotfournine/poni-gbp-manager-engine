@@ -75,7 +75,7 @@ TEST_F(LocalPostsRemove, APersonRemovesAPostAndTheAuditLogKeepsWhatItSaid) {
     EXPECT_EQ(entry("after->'content'->>'summary'"), "Now open late on Fridays.");
     EXPECT_EQ(entry("after->'content'->>'scheduled_time'"), "2026-12-19T17:00:00.000000Z");
     EXPECT_EQ(entry("jsonb_array_length(after->'media')::text"), "2");
-    EXPECT_EQ(entry("after->>'google_name'"), name_of(kBuffetPosts, 777));
+    EXPECT_EQ(entry("after->>'google_resource_name'"), name_of(kBuffetPosts, 777));
     EXPECT_EQ(entry("after->>'origin'"), "google");
     EXPECT_EQ(value<std::string>("SELECT actor FROM audit_log WHERE action = 'local_post.removed'"), "system:local-posts");
     EXPECT_EQ(problems(), 0);
@@ -173,7 +173,7 @@ TEST_F(LocalPostsRemove, ANotFoundThatIsNotAboutThePostRemovesNothing) {
     // was lost, and discovery has not noticed yet). Google answers NOT_FOUND for every address under it. Taken for
     // "the post is gone", staff would believe a scheduled post was stopped while Google goes on to publish it.
     const auto id = at_google(kSpaPosts, 1, "Scheduled, and still there.", "SCHEDULED");
-    exec(std::format("UPDATE locations SET gbp_account_id = '999' WHERE id = {}", spa_));
+    exec(std::format("UPDATE locations SET google_account_id = '999' WHERE id = {}", spa_));
     ASSERT_TRUE(request(id));
     EXPECT_THROW(remove(id), std::runtime_error) << "it can't be confirmed either way: the job runs again";
     EXPECT_EQ(post(id, "status"), "sent");
@@ -187,7 +187,7 @@ TEST_F(LocalPostsRemove, ANotFoundThatIsNotAboutThePostRemovesNothing) {
     EXPECT_EQ(problems(), 1);
 
     // Google does not find the post under its address and still lists it for the location: not gone.
-    exec(std::format("UPDATE locations SET gbp_account_id = '111' WHERE id = {}", spa_));
+    exec(std::format("UPDATE locations SET google_account_id = '111' WHERE id = {}", spa_));
     clock_.advance(1min);
     ASSERT_TRUE(request(id));
     google_.fail_get = test::FakeLocalPosts::not_found();
@@ -380,7 +380,7 @@ TEST_F(LocalPostsRemove, APostIsDeletedAlsoWhileItsLocationIsSwitchedOffButNotWi
 
 TEST_F(LocalPostsRemove, TheDeleteNamesThatPostOfItsOwnLocationAndNothingElse) {
     // A row whose name at Google is another location's is not deleted: something is wrong with it.
-    const auto foreign = row("origin, status, content, google_name",
+    const auto foreign = row("origin, status, content, google_resource_name",
                              "'google', 'sent', " + content_sql(standard("Misfiled.")) + ", 'accounts/111/locations/9002/localPosts/5'");
     ASSERT_TRUE(request(foreign));
     run_jobs();
@@ -391,7 +391,7 @@ TEST_F(LocalPostsRemove, TheDeleteNamesThatPostOfItsOwnLocationAndNothingElse) {
     // A name that is not a post's name at all never becomes a delete.
     for (const auto* name : {"accounts/111/locations/9001", "accounts/111/locations/9001/localPosts/..", "accounts/111/locations/9001/reviews/r1",
                              "accounts/111/locations/9001/localPosts/7/../../reviews/r1"}) {
-        const auto odd = row("origin, status, content, google_name",
+        const auto odd = row("origin, status, content, google_resource_name",
                              std::format("'google', 'sent', {}, '{}'", content_sql(standard("Odd.")), name));
         ASSERT_TRUE(request(odd)) << name;
         run_jobs();
@@ -403,7 +403,7 @@ TEST_F(LocalPostsRemove, TheDeleteNamesThatPostOfItsOwnLocationAndNothingElse) {
     // and its post is deleted under the account that has it.
     const auto moved = at_google(kSpaPosts, 3, "Read under the old account.");
     google_.account_id = "222";
-    exec(std::format("UPDATE locations SET gbp_account_id = '222' WHERE id = {}", spa_));
+    exec(std::format("UPDATE locations SET google_account_id = '222' WHERE id = {}", spa_));
     ASSERT_TRUE(request(moved));
     run_jobs();
     ASSERT_EQ(google_.deletes.size(), 1u);

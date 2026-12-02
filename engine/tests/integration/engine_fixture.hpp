@@ -159,8 +159,8 @@ protected:
     }
 
     // Links the location with this Google id to the client and returns the location's id.
-    std::int64_t link(std::string_view gbp_location_id, std::int64_t client_id) {
-        const auto id = location_id(gbp_location_id);
+    std::int64_t link(std::string_view google_location_id, std::int64_t client_id) {
+        const auto id = location_id(google_location_id);
         as_test([&](pqxx::work& tx, audit::Writer& audit) {
             return repo::update_location(tx, audit, id, {.client_id = client_id}).has_value();
         });
@@ -174,8 +174,8 @@ protected:
         });
     }
 
-    std::int64_t location_id(std::string_view gbp_location_id) {
-        return value<std::int64_t>(std::format("SELECT id FROM locations WHERE gbp_location_id = '{}'", gbp_location_id));
+    std::int64_t location_id(std::string_view google_location_id) {
+        return value<std::int64_t>(std::format("SELECT id FROM locations WHERE google_location_id = '{}'", google_location_id));
     }
 
     // ---- the world ----
@@ -240,13 +240,13 @@ protected:
     std::int64_t store_review(std::int64_t location, const gbp::Review& review, std::string_view source = repo::kSourcePoll) {
         return tx([&](pqxx::work& tx) {
             EXPECT_TRUE(repo::apply_review(tx, location, review, source, clock_.now()));
-            return tx.query_value<std::int64_t>("SELECT id FROM reviews WHERE gbp_review_id = $1", pqxx::params{review.reviewId});
+            return tx.query_value<std::int64_t>("SELECT id FROM reviews WHERE google_review_id = $1", pqxx::params{review.reviewId});
         });
     }
 
     // Google's id of a review in the mirror.
-    std::string gbp_review_id(std::int64_t review_id) {
-        return value<std::string>("SELECT gbp_review_id FROM reviews WHERE id = " + std::to_string(review_id));
+    std::string google_review_id(std::int64_t review_id) {
+        return value<std::string>("SELECT google_review_id FROM reviews WHERE id = " + std::to_string(review_id));
     }
 
     // How many system problems were reported to people.

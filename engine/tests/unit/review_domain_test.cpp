@@ -22,9 +22,9 @@ std::vector<std::string> kinds(const std::vector<domain::ReviewEvent>& events) {
 ReviewSnapshot snapshot() {
     return {.rating = 5,
             .comment = "Great",
-            .updated_time = "2026-11-01T10:00:00.000000Z",
+            .google_updated_at = "2026-11-01T10:00:00.000000Z",
             .reply_text = std::nullopt,
-            .reply_updated_time = std::nullopt,
+            .google_reply_updated_at = std::nullopt,
             .removed = false};
 }
 
@@ -112,7 +112,7 @@ TEST(DiffReview, NoticesAnEditByTheReviewer) {
     auto incoming = snapshot();
     incoming.rating = 2;
     incoming.comment = "Changed my mind";
-    incoming.updated_time = "2026-11-02T10:00:00.000000Z";
+    incoming.google_updated_at = "2026-11-02T10:00:00.000000Z";
     const auto events = domain::diff_review(snapshot(), incoming);
     ASSERT_EQ(kinds(events), std::vector<std::string>{"review_edited"});
     EXPECT_EQ(events[0].detail.at("before").at("rating").as_int64(), 5);
@@ -122,7 +122,7 @@ TEST(DiffReview, NoticesAnEditByTheReviewer) {
 TEST(DiffReview, NoticesAReplyPostedOutsideTheSystem) {
     auto incoming = snapshot();
     incoming.reply_text = "Thank you!";
-    incoming.reply_updated_time = "2026-11-03T09:00:00.000000Z";
+    incoming.google_reply_updated_at = "2026-11-03T09:00:00.000000Z";
     const auto events = domain::diff_review(snapshot(), incoming);
     ASSERT_EQ(kinds(events), std::vector<std::string>{"reply_added"});
     EXPECT_EQ(events[0].detail.at("text").as_string(), "Thank you!");
@@ -131,16 +131,16 @@ TEST(DiffReview, NoticesAReplyPostedOutsideTheSystem) {
 TEST(DiffReview, NoticesAChangedAndARemovedReply) {
     auto stored = snapshot();
     stored.reply_text = "Thanks";
-    stored.reply_updated_time = "2026-11-03T09:00:00.000000Z";
+    stored.google_reply_updated_at = "2026-11-03T09:00:00.000000Z";
 
     auto edited = stored;
     edited.reply_text = "Thanks a lot";
-    edited.reply_updated_time = "2026-11-04T09:00:00.000000Z";
+    edited.google_reply_updated_at = "2026-11-04T09:00:00.000000Z";
     EXPECT_EQ(kinds(domain::diff_review(stored, edited)), std::vector<std::string>{"reply_changed"});
 
     auto gone = stored;
     gone.reply_text.reset();
-    gone.reply_updated_time.reset();
+    gone.google_reply_updated_at.reset();
     EXPECT_EQ(kinds(domain::diff_review(stored, gone)), std::vector<std::string>{"reply_removed"});
 }
 

@@ -184,8 +184,8 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    status.pubsub.enabled = api.options.pubsub_enabled;
                    status.connect_configured = api.options.connect_configured;
                    status.ai.providers = api.options.llm_providers;
-                   status.ai.llm_configured = std::ranges::contains(api.options.llm_providers, status.ai.analyzer_provider) &&
-                                              std::ranges::contains(api.options.llm_providers, status.ai.generator_provider);
+                   status.ai.llm_configured = std::ranges::contains(api.options.llm_providers, status.ai.models.analyzer.provider) &&
+                                              std::ranges::contains(api.options.llm_providers, status.ai.models.generator.provider);
                    co_return ok(status);
                });
 

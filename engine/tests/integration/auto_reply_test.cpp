@@ -267,7 +267,7 @@ TEST_F(AutoReply, ASeverityFlagNeverAutoReplies) {
     const auto draft_id = drafted("r1", kBuffet, "FIVE", "Great food but we were both throwing up that night.");
     EXPECT_EQ(draft(draft_id, "route"), "escalate");
     EXPECT_EQ(draft(draft_id, "status"), "draft");
-    EXPECT_EQ(count("cases WHERE status = 'open'"), 1);
+    EXPECT_EQ(count("escalations WHERE status = 'open'"), 1);
     run_jobs();
     EXPECT_TRUE(gbp_.puts.empty());
 }
@@ -285,7 +285,7 @@ TEST_F(AutoReply, AnEscalationIsRaisedAtAnyHourOutsideThePostingWindowToo) {
     llm_.generator = test::FakeLlm::always(test::kHoldingAnswer);
     const auto draft_id = drafted("night", kBuffet, "ONE", "We were both throwing up that night.");
     EXPECT_EQ(draft(draft_id, "route"), "escalate");
-    EXPECT_EQ(count("cases WHERE status = 'open'"), 1) << "opened at once, not at 09:00";
+    EXPECT_EQ(count("escalations WHERE status = 'open'"), 1) << "opened at once, not at 09:00";
     EXPECT_EQ(count("notification_deliveries WHERE event_type = 'escalation' AND subject LIKE 'Escalation:%'"), 1)
         << "and its alert was raised in the same moment, in the middle of the night";
     run_jobs();

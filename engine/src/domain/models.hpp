@@ -80,8 +80,8 @@ using ClientList = Paged<Client>;
 
 struct Location {
     std::int64_t id = 0;
-    std::string gbp_location_id;
-    std::string gbp_account_id;
+    std::string google_location_id;
+    std::string google_account_id;
     // The client it is grouped under: bookkeeping only (D-102).
     std::optional<std::int64_t> client_id;
     std::optional<std::string> client_name;
@@ -125,7 +125,7 @@ struct Location {
     std::string time_zone;
 };
 BOOST_DESCRIBE_STRUCT(Location, (),
-                      (id, gbp_location_id, gbp_account_id, client_id, client_name, enabled, industry_key, analyze_from,
+                      (id, google_location_id, google_account_id, client_id, client_name, enabled, industry_key, analyze_from,
                        title, store_code, primary_category,
                        address, locality, administrative_area, postal_code, region_code, phone, website_uri, maps_uri,
                        access_status, access_lost_at, first_seen_at, last_seen_at,
@@ -146,11 +146,11 @@ BOOST_DESCRIBE_STRUCT(ReviewIgnore, (), (by, at, reason))
 
 struct ReviewReply {
     std::string text;
-    std::optional<std::string> updated_time;
+    std::optional<std::string> google_updated_at;
     std::optional<std::string> state;
     std::optional<std::string> origin;  // "external" or "system"
 };
-BOOST_DESCRIBE_STRUCT(ReviewReply, (), (text, updated_time, state, origin))
+BOOST_DESCRIBE_STRUCT(ReviewReply, (), (text, google_updated_at, state, origin))
 
 // What the analyzer found in one version of a review.
 struct ReviewAnalysis {
@@ -252,8 +252,8 @@ struct Review {
     std::optional<std::string> reviewer_name;
     std::optional<std::string> reviewer_photo_url;
     bool reviewer_anonymous = false;
-    std::string created_time;
-    std::string updated_time;
+    std::string google_created_at;
+    std::string google_updated_at;
     bool has_reply = false;
     std::optional<ReviewReply> reply;
     std::string status;  // "active" or "removed"
@@ -270,7 +270,7 @@ struct Review {
 BOOST_DESCRIBE_STRUCT(Review, (),
                       (id, location_id, location_title, client_id, client_name, rating, comment,
                        original_text, translated_text, language, reviewer_name, reviewer_photo_url, reviewer_anonymous,
-                       created_time, updated_time, has_reply, reply, status, removed_at, first_seen_at, last_seen_at,
+                       google_created_at, google_updated_at, has_reply, reply, status, removed_at, first_seen_at, last_seen_at,
                        ignored, analysis, draft))
 
 using ReviewList = Paged<Review>;
@@ -387,6 +387,34 @@ struct JobsStatus {
 };
 BOOST_DESCRIBE_STRUCT(JobsStatus, (), (queued, running, failed, failures))
 
+// One task's model (D-059): a provider the engine has an address and a key for, and the model's name there.
+struct TaskModel {
+    std::string provider;
+    std::string model;
+    bool operator==(const TaskModel&) const = default;
+};
+BOOST_DESCRIBE_STRUCT(TaskModel, (), (provider, model))
+
+// Every task that asks a model (D-119), one row of ai_task_models each; the names are those of the domain llm_task.
+struct TaskModels {
+    TaskModel analyzer;
+    TaskModel generator;
+    // The judge of a go-live test (D-074).
+    TaskModel judge;
+    // The summary of a report (D-085).
+    TaskModel summary;
+    // Ideas and texts for local posts (D-088), asked only when a person presses a button.
+    TaskModel posts;
+};
+BOOST_DESCRIBE_STRUCT(TaskModels, (), (analyzer, generator, judge, summary, posts))
+
+// The two tasks of the review pipeline, as the AI settings have them; the status page shows them.
+struct PipelineModels {
+    TaskModel analyzer;
+    TaskModel generator;
+};
+BOOST_DESCRIBE_STRUCT(PipelineModels, (), (analyzer, generator))
+
 // The analysis pipeline on the status page.
 struct AiStatus {
     // The providers both tasks name have an address and a key.
@@ -394,10 +422,7 @@ struct AiStatus {
     // The providers that have an address and a key (D-059).
     std::vector<std::string> providers;
     bool enabled = false;
-    std::string analyzer_provider;
-    std::string analyzer_model;
-    std::string generator_provider;
-    std::string generator_model;
+    PipelineModels models;
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
     std::optional<std::string> last_error_at;
@@ -406,7 +431,7 @@ struct AiStatus {
     std::int64_t analyzed_reviews = 0;
 };
 BOOST_DESCRIBE_STRUCT(AiStatus, (),
-                      (llm_configured, providers, enabled, analyzer_provider, analyzer_model, generator_provider, generator_model, last_ok_at,
+                      (llm_configured, providers, enabled, models, last_ok_at,
                        last_error, last_error_at,
                        waiting_reviews, analyzed_reviews))
 
@@ -563,20 +588,7 @@ BOOST_DESCRIBE_STRUCT(KnowledgeCorpus, (), (industry_key, version, cases))
 
 struct AiSettings {
     bool enabled = false;
-    // The configured provider each task uses (D-059), and its model there.
-    std::string analyzer_provider;
-    std::string analyzer_model;
-    std::string generator_provider;
-    std::string generator_model;
-    // The judge of a go-live test (D-074): a third task with its own provider and model.
-    std::string judge_provider;
-    std::string judge_model;
-    // The summary of a report (D-085): a fourth task.
-    std::string summary_provider;
-    std::string summary_model;
-    // Ideas and texts for local posts (D-088): a fifth task, asked only when a person presses a button.
-    std::string posts_provider;
-    std::string posts_model;
+    TaskModels models;
     // The writer's temperature is a location's reply setting (ReplySettings::temperature).
     double analyzer_temperature = 0;
     // Off: requests of that task carry no temperature, for a model that refuses one.
@@ -593,9 +605,7 @@ struct AiSettings {
     std::string updated_at;
 };
 BOOST_DESCRIBE_STRUCT(AiSettings, (),
-                      (enabled, analyzer_provider, analyzer_model, generator_provider, generator_model, judge_provider, judge_model,
-                       summary_provider, summary_model, posts_provider, posts_model,
-                       analyzer_temperature, analyzer_send_temperature, generator_send_temperature, max_output_tokens,
+                      (enabled, models, analyzer_temperature, analyzer_send_temperature, generator_send_temperature, max_output_tokens,
                        request_extras, batch_size, prompt_version, providers, updated_at))
 
 // ---- LLM usage -------------------------------------------------------------------
@@ -1074,7 +1084,7 @@ struct LocalPost {
     std::optional<std::string> status_reason;
     // Google's, as last read: "processing", "scheduled", "live", "recurring" or "rejected".
     std::optional<std::string> google_state;
-    std::optional<std::string> google_name;
+    std::optional<std::string> google_resource_name;
     std::optional<std::string> search_url;
 
     std::string topic_type;
@@ -1126,7 +1136,7 @@ struct LocalPost {
 };
 BOOST_DESCRIBE_STRUCT(LocalPost, (),
                       (id, location_id, location_title, client_id, client_name, origin, status, status_reason, google_state,
-                       google_name, search_url, topic_type, summary, language_code, call_to_action, event, offer, media_ids,
+                       google_resource_name, search_url, topic_type, summary, language_code, call_to_action, event, offer, media_ids,
                        scheduled_time, media, checks, copied_from_id, copies, edit, created_by, edited_by, edited_at, decided_by, decided_at, sent_at,
                        removal_requested_by, removal_requested_at, removed_at, google_created_at, synced_at,
                        created_at, updated_at))

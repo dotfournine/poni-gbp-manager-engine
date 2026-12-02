@@ -61,7 +61,7 @@ Result<model::Report> create_report(pqxx::transaction_base& tx, audit::Writer& a
 
 struct ReportLocationRef {
     std::int64_t id = 0;
-    std::string gbp_location_id;
+    std::string google_location_id;
     bool accessible = false;
 };
 

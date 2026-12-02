@@ -35,6 +35,10 @@ CREATE DOMAIN temperature AS double precision CHECK (VALUE BETWEEN 0 AND 2);
 -- Why the engine paused auto reply, for a location or for all (D-072).
 CREATE DOMAIN auto_reply_pause_reason AS text CHECK (VALUE IN ('checks_failing', 'post_unconfirmed', 'post_refused'));
 
+-- A task that asks a model (D-030, D-119): its provider and model are one row
+-- of ai_task_models, and its calls are counted in llm_calls.
+CREATE DOMAIN llm_task AS text CHECK (VALUE IN ('analyzer', 'generator', 'judge', 'summary', 'posts'));
+
 -- What a report is made as, and of (D-111).
 CREATE DOMAIN report_format AS text CHECK (VALUE IN ('html', 'pdf'));
 CREATE DOMAIN report_sections AS text[] CHECK (
@@ -152,28 +156,28 @@ CREATE TABLE system_settings (
     CONSTRAINT system_settings_auto_reply_pause_check CHECK ((auto_reply_paused_at IS NULL) = (auto_reply_pause_reason IS NULL))
 );
 
--- One row: each model task's provider and model (D-059), and the analyzer's
--- settings. request_extras is passed to each provider as it is.
+-- The AI settings (D-119): one row of what the pipeline does, and one row per
+-- task of the model it asks (D-059). Neither holds a default: `poni-tools seed`
+-- writes both from the knowledge base's defaults when they have no row, and
+-- never changes a row that is there. The engine refuses to start without them.
+-- request_extras is passed to each provider as it is; the writer's temperature
+-- is a location's reply setting.
 CREATE TABLE ai_settings (
     id                         boolean     PRIMARY KEY DEFAULT true CHECK (id),
-    enabled                    boolean     NOT NULL DEFAULT true,
-    analyzer_model             text        NOT NULL CHECK (btrim(analyzer_model) <> ''),
-    generator_model            text        NOT NULL CHECK (btrim(generator_model) <> ''),
-    analyzer_temperature       temperature NOT NULL DEFAULT 0,
-    max_output_tokens          integer     NOT NULL DEFAULT 1200 CHECK (max_output_tokens BETWEEN 100 AND 8000),
-    request_extras             jsonb       NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(request_extras) = 'object'),
-    batch_size                 integer     NOT NULL DEFAULT 10 CHECK (batch_size BETWEEN 0 AND 100),
-    updated_at                 timestamptz NOT NULL,
-    analyzer_provider          text        NOT NULL DEFAULT 'dashscope',
-    generator_provider         text        NOT NULL DEFAULT 'dashscope',
-    analyzer_send_temperature  boolean     NOT NULL DEFAULT true,
-    generator_send_temperature boolean     NOT NULL DEFAULT true,
-    judge_provider             text        NOT NULL DEFAULT 'anthropic',
-    judge_model                text        NOT NULL DEFAULT 'claude-opus-5-5' CHECK (btrim(judge_model) <> ''),
-    summary_provider           text        NOT NULL,
-    summary_model              text        NOT NULL CHECK (btrim(summary_model) <> ''),
-    posts_provider             text        NOT NULL,
-    posts_model                text        NOT NULL CHECK (btrim(posts_model) <> '')
+    enabled                    boolean     NOT NULL,
+    analyzer_temperature       temperature NOT NULL,
+    analyzer_send_temperature  boolean     NOT NULL,
+    generator_send_temperature boolean     NOT NULL,
+    max_output_tokens          integer     NOT NULL CHECK (max_output_tokens BETWEEN 100 AND 8000),
+    request_extras             jsonb       NOT NULL CHECK (jsonb_typeof(request_extras) = 'object'),
+    batch_size                 integer     NOT NULL CHECK (batch_size BETWEEN 0 AND 100),
+    updated_at                 timestamptz NOT NULL
+);
+
+CREATE TABLE ai_task_models (
+    task     llm_task PRIMARY KEY,
+    provider text     NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_]*$'),
+    model    text     NOT NULL CHECK (btrim(model) <> '')
 );
 
 -- The job queue: at-least-once delivery, an idempotency key per kind.
@@ -218,9 +222,10 @@ CREATE UNIQUE INDEX clients_name_idx ON clients (lower(name));
 -- auto_reply_pause_* columns are the engine's own state, not settings (D-110).
 CREATE TABLE locations (
     id                        bigint                  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    gbp_location_id           text                    NOT NULL UNIQUE,
-    gbp_account_id            text                    NOT NULL,
-    client_id                 bigint                  REFERENCES clients (id),
+
+    -- Google's data, as the last discovery read it.
+    google_location_id        text                    NOT NULL UNIQUE,
+    google_account_id         text                    NOT NULL,
     title                     text                    NOT NULL,
     store_code                text,
     primary_category          text,
@@ -231,35 +236,46 @@ CREATE TABLE locations (
     region_code               text,
     phone                     text,
     website_uri               text,
-    place_id                  text,
+    google_place_id           text,
     maps_uri                  text,
+    time_zone                 text                    NOT NULL CHECK (btrim(time_zone) <> ''),
+    raw                       jsonb                   NOT NULL,
+
+    -- Discovery and access: when it was seen, and whether the account still reaches it.
     access_status             text                    NOT NULL DEFAULT 'active' CHECK (access_status IN ('active', 'lost')),
     access_lost_at            timestamptz,
     missed_discoveries        integer                 NOT NULL DEFAULT 0,
-    raw                       jsonb                   NOT NULL,
     first_seen_at             timestamptz             NOT NULL,
     last_seen_at              timestamptz             NOT NULL,
     updated_at                timestamptz             NOT NULL,
+
+    -- What a person sets (the location's ETag covers these).
+    client_id                 bigint                  REFERENCES clients (id),
+    enabled                   boolean                 NOT NULL DEFAULT false,
+    posting_enabled           boolean                 NOT NULL DEFAULT true,
+    industry_key              text,
+    analyze_from              date,
+
+    -- The sync of its reviews; last_full_sync holds the counts of the last full
+    -- sync, for whoever looks at the database.
     next_review_poll_at       timestamptz,
     next_full_sync_at         timestamptz,
     reviews_polled_at         timestamptz,
     reviews_full_synced_at    timestamptz,
-    -- The counts of the last full sync, for whoever looks at the database.
     last_full_sync            jsonb,
     last_sync_error           text,
     last_sync_error_at        timestamptz,
-    posting_enabled           boolean                 NOT NULL DEFAULT true,
-    time_zone                 text                    NOT NULL CHECK (btrim(time_zone) <> ''),
+
+    -- The sync of its local posts.
+    local_posts_synced_at     timestamptz,
+    local_posts_sync_error    text,
+    local_posts_sync_error_at timestamptz,
+
+    -- Auto reply's pause: the engine's own state, not a setting (D-110).
     auto_reply_paused_at      timestamptz,
     auto_reply_pause_reason   auto_reply_pause_reason,
     auto_reply_pause_detail   text,
     auto_reply_resumed_at     timestamptz,
-    local_posts_synced_at     timestamptz,
-    local_posts_sync_error    text,
-    local_posts_sync_error_at timestamptz,
-    enabled                   boolean                 NOT NULL DEFAULT false,
-    industry_key              text,
-    analyze_from              date,
     CONSTRAINT locations_auto_reply_pause_check CHECK ((auto_reply_paused_at IS NULL) = (auto_reply_pause_reason IS NULL))
 );
 CREATE INDEX locations_client_idx ON locations (client_id);
@@ -365,37 +381,37 @@ CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
 -- A review as Google returned it last. removed_at is set only after Google
 -- answered NOT_FOUND for it (D-037).
 CREATE TABLE reviews (
-    id                 bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    location_id        bigint      NOT NULL REFERENCES locations (id),
-    gbp_review_id      text        NOT NULL,
-    gbp_name           text        NOT NULL,
-    rating             integer     CHECK (rating BETWEEN 1 AND 5),
-    comment            text,
-    original_text      text,
-    translated_text    text,
-    language           text,
-    reviewer_name      text,
-    reviewer_photo_url text,
-    reviewer_anonymous boolean     NOT NULL DEFAULT false,
-    created_time       timestamptz NOT NULL,
-    updated_time       timestamptz NOT NULL,
-    reply_text         text,
-    reply_updated_time timestamptz,
-    reply_state        text,
-    reply_origin       text        CHECK (reply_origin IN ('external', 'system')),
-    removed_at         timestamptz,
-    raw                jsonb       NOT NULL,
-    first_seen_at      timestamptz NOT NULL,
-    last_seen_at       timestamptz NOT NULL,
-    last_changed_at    timestamptz NOT NULL,
-    ignored_at         timestamptz,
-    ignored_by         bigint      REFERENCES users (id),
-    ignore_reason      text        NOT NULL DEFAULT '',
-    UNIQUE (location_id, gbp_review_id),
+    id                      bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    location_id             bigint      NOT NULL REFERENCES locations (id),
+    google_review_id        text        NOT NULL,
+    google_resource_name    text        NOT NULL,
+    rating                  integer     CHECK (rating BETWEEN 1 AND 5),
+    comment                 text,
+    original_text           text,
+    translated_text         text,
+    language                text,
+    reviewer_name           text,
+    reviewer_photo_url      text,
+    reviewer_anonymous      boolean     NOT NULL DEFAULT false,
+    google_created_at       timestamptz NOT NULL,
+    google_updated_at       timestamptz NOT NULL,
+    reply_text              text,
+    google_reply_updated_at timestamptz,
+    reply_state             text,
+    reply_origin            text        CHECK (reply_origin IN ('external', 'system')),
+    removed_at              timestamptz,
+    raw                     jsonb       NOT NULL,
+    first_seen_at           timestamptz NOT NULL,
+    last_seen_at            timestamptz NOT NULL,
+    last_changed_at         timestamptz NOT NULL,
+    ignored_at              timestamptz,
+    ignored_by              bigint      REFERENCES users (id),
+    ignore_reason           text        NOT NULL DEFAULT '',
+    UNIQUE (location_id, google_review_id),
     CONSTRAINT reviews_ignored_check CHECK ((ignored_at IS NULL) = (ignored_by IS NULL))
 );
-CREATE INDEX reviews_location_created_idx ON reviews (location_id, created_time DESC);
-CREATE INDEX reviews_created_idx ON reviews (created_time DESC, id DESC);
+CREATE INDEX reviews_location_created_idx ON reviews (location_id, google_created_at DESC);
+CREATE INDEX reviews_created_idx ON reviews (google_created_at DESC, id DESC);
 CREATE INDEX reviews_unreplied_idx ON reviews (location_id) WHERE reply_text IS NULL AND removed_at IS NULL;
 CREATE INDEX reviews_ignored_idx ON reviews (location_id) WHERE ignored_at IS NOT NULL;
 
@@ -418,7 +434,7 @@ CREATE INDEX review_events_time_idx ON review_events (occurred_at DESC);
 CREATE TABLE review_analyses (
     id                     bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     review_id              bigint      NOT NULL REFERENCES reviews (id),
-    review_updated_time    timestamptz NOT NULL,
+    review_updated_at      timestamptz NOT NULL,
     status                 text        NOT NULL CHECK (status IN ('ok', 'failed')),
     error                  text,
     language               text        NOT NULL,
@@ -441,7 +457,7 @@ CREATE INDEX review_analyses_review_idx ON review_analyses (review_id, id DESC);
 
 -- An escalation: one per review, opened by a severity flag of the analysis it
 -- names, whose flags are the escalation's.
-CREATE TABLE cases (
+CREATE TABLE escalations (
     id           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     review_id    bigint      NOT NULL UNIQUE REFERENCES reviews (id),
     status       text        NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
@@ -454,10 +470,10 @@ CREATE TABLE cases (
     closed_at    timestamptz,
     opened_at    timestamptz NOT NULL,
     updated_at   timestamptz NOT NULL,
-    CONSTRAINT cases_close_check CHECK ((status = 'closed') = (close_reason IS NOT NULL))
+    CONSTRAINT escalations_close_check CHECK ((status = 'closed') = (close_reason IS NOT NULL))
 );
-CREATE INDEX cases_status_idx ON cases (status, opened_at DESC);
-CREATE INDEX cases_assignee_idx ON cases (assignee_id) WHERE status = 'open';
+CREATE INDEX escalations_status_idx ON escalations (status, opened_at DESC);
+CREATE INDEX escalations_assignee_idx ON escalations (assignee_id) WHERE status = 'open';
 
 -- A reply the writer drafted, and what became of it. One live draft per
 -- review. checks are the reply checks' results, inputs and policy_snapshot
@@ -466,7 +482,7 @@ CREATE TABLE reply_drafts (
     id                               bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     review_id                        bigint      NOT NULL REFERENCES reviews (id),
     analysis_id                      bigint      NOT NULL REFERENCES review_analyses (id),
-    review_updated_time              timestamptz NOT NULL,
+    review_updated_at                timestamptz NOT NULL,
     status                           text        NOT NULL DEFAULT 'draft'
                                                  CHECK (status IN ('draft', 'approved', 'scheduled', 'posting', 'posted', 'published',
                                                                    'rejected', 'cancelled', 'superseded')),
@@ -576,7 +592,7 @@ CREATE INDEX go_live_cases_run_idx ON go_live_cases (run_id, id);
 CREATE TABLE llm_calls (
     id                 bigint        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     occurred_at        timestamptz   NOT NULL,
-    task               text          NOT NULL CHECK (task IN ('analyzer', 'generator', 'judge', 'summary', 'posts')),
+    task               llm_task      NOT NULL,
     model              text          NOT NULL,
     location_id        bigint        REFERENCES locations (id),
     review_id          bigint        REFERENCES reviews (id),
@@ -690,26 +706,25 @@ CREATE TABLE kb_report_defaults (
     sections report_sections NOT NULL
 );
 
--- The AI settings a new installation is told about, in ai_settings' shape.
+-- The AI settings a new installation starts from, in the shape of ai_settings
+-- and ai_task_models: `poni-tools seed` copies them there when those have no row
+-- (D-119).
 CREATE TABLE kb_analysis_defaults (
     id                         boolean     PRIMARY KEY DEFAULT true CHECK (id),
     enabled                    boolean     NOT NULL,
-    analyzer_provider          text        NOT NULL,
-    analyzer_model             text        NOT NULL CHECK (btrim(analyzer_model) <> ''),
     analyzer_temperature       temperature NOT NULL,
     analyzer_send_temperature  boolean     NOT NULL,
-    generator_provider         text        NOT NULL,
-    generator_model            text        NOT NULL CHECK (btrim(generator_model) <> ''),
     generator_send_temperature boolean     NOT NULL,
-    judge_provider             text        NOT NULL,
-    judge_model                text        NOT NULL CHECK (btrim(judge_model) <> ''),
-    summary_provider           text        NOT NULL,
-    summary_model              text        NOT NULL CHECK (btrim(summary_model) <> ''),
-    posts_provider             text        NOT NULL,
-    posts_model                text        NOT NULL CHECK (btrim(posts_model) <> ''),
     max_output_tokens          integer     NOT NULL CHECK (max_output_tokens BETWEEN 100 AND 8000),
     request_extras             jsonb       NOT NULL CHECK (jsonb_typeof(request_extras) = 'object'),
     batch_size                 integer     NOT NULL CHECK (batch_size BETWEEN 0 AND 100)
+);
+
+-- Each task's model, as ai_task_models has it.
+CREATE TABLE kb_task_model_defaults (
+    task     llm_task PRIMARY KEY,
+    provider text     NOT NULL CHECK (provider ~ '^[a-z][a-z0-9_]*$'),
+    model    text     NOT NULL CHECK (btrim(model) <> '')
 );
 
 CREATE TABLE kb_model_prices (
@@ -760,7 +775,7 @@ CREATE TABLE local_posts (
                                                                 'rejected', 'removed')),
     status_reason        text,
     checks               jsonb       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(checks) = 'array'),
-    google_name          text        UNIQUE,
+    google_resource_name text        UNIQUE,
     google_state         text        CHECK (google_state IN ('processing', 'scheduled', 'live', 'recurring', 'rejected')),
     search_url           text,
     google_media         jsonb       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(google_media) = 'array'),
@@ -789,13 +804,13 @@ CREATE TABLE local_posts (
     copied_from_id       bigint      REFERENCES local_posts (id) ON DELETE SET NULL,
     google_media_names   text_list   NOT NULL DEFAULT '{}',
     CONSTRAINT local_posts_google_origin_check
-        CHECK ((origin = 'google') <= (google_name IS NOT NULL AND status IN ('sent', 'removed'))),
+        CHECK ((origin = 'google') <= (google_resource_name IS NOT NULL AND status IN ('sent', 'removed'))),
     CONSTRAINT local_posts_approval_check
         CHECK ((status IN ('approved', 'sending')) <= (decided_by IS NOT NULL AND approved_content IS NOT NULL)),
     CONSTRAINT local_posts_sending_check CHECK ((status IN ('sending', 'unknown')) <= (send_started_at IS NOT NULL)),
-    CONSTRAINT local_posts_removal_check CHECK ((removal_requested_at IS NOT NULL) <= (google_name IS NOT NULL)),
+    CONSTRAINT local_posts_removal_check CHECK ((removal_requested_at IS NOT NULL) <= (google_resource_name IS NOT NULL)),
     CONSTRAINT local_posts_not_at_google_check
-        CHECK ((status IN ('draft', 'approved', 'sending', 'rejected')) <= (google_name IS NULL AND sent_at IS NULL)),
+        CHECK ((status IN ('draft', 'approved', 'sending', 'rejected')) <= (google_resource_name IS NULL AND sent_at IS NULL)),
     -- A post has a kind, a text and a language, set or empty. alert comes from
     -- Google only (COVID); nothing here writes one.
     CONSTRAINT local_posts_content_check CHECK (
@@ -990,15 +1005,7 @@ CREATE INDEX notification_deliveries_status_idx ON notification_deliveries (stat
 CREATE INDEX notification_deliveries_time_idx ON notification_deliveries (created_at DESC, id DESC);
 CREATE INDEX notification_deliveries_report_idx ON notification_deliveries (report_id, created_at DESC);
 
--- ---- the two settings rows ----------------------------------------------------------------
+-- ---- the system settings' row ----------------------------------------------------------------
 
 -- Every switch off (D-066, D-072).
 INSERT INTO system_settings (updated_at) VALUES (now());
-
--- The model setup a new installation starts with; people change it on the AI
--- settings page.
-INSERT INTO ai_settings (analyzer_model, generator_model, request_extras, updated_at,
-                         summary_provider, summary_model, posts_provider, posts_model)
-VALUES ('qwen3.7-plus', 'qwen3.7-plus',
-        '{"anthropic": {"fallbacks": "default"}, "dashscope": {"enable_thinking": false}}', now(),
-        'dashscope', 'qwen3.7-plus', 'dashscope', 'qwen3.7-plus');

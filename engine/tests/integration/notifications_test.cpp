@@ -3,7 +3,7 @@
 // with the analysis that raised it, and what the delivery log says when a
 // message can't be or mustn't be sent.
 
-#include "db/repo_cases.hpp"
+#include "db/repo_escalations.hpp"
 #include "db/repo_notifications.hpp"
 #include "jobs/scheduler.hpp"
 #include "reply_fixture.hpp"
@@ -70,9 +70,9 @@ TEST_F(Notifications, ASeverityFlagOpensAnEscalationAndAlertsAtOnce) {
     await(sync_->poll_reviews());
     run_jobs();
 
-    ASSERT_EQ(count("cases"), 1);
-    EXPECT_EQ(value<std::string>("SELECT status FROM cases"), "open");
-    EXPECT_EQ(value<std::string>("SELECT a.severity_flags->0->>'id' FROM cases k JOIN review_analyses a ON a.id = k.analysis_id"), "illness_food_poisoning");
+    ASSERT_EQ(count("escalations"), 1);
+    EXPECT_EQ(value<std::string>("SELECT status FROM escalations"), "open");
+    EXPECT_EQ(value<std::string>("SELECT a.severity_flags->0->>'id' FROM escalations e JOIN review_analyses a ON a.id = e.analysis_id"), "illness_food_poisoning");
     EXPECT_EQ(count("audit_log WHERE action = 'escalation.open' AND actor = 'system:review-analysis'"), 1);
 
     // Both recipients were written to, in the same run of jobs: no clock time passed at all.
@@ -100,7 +100,7 @@ TEST_F(Notifications, AnEscalationAlertsOncePerOpening) {
     await(pipeline_->process(id, false, false));
     await(pipeline_->process(id, false, false));  // the job ran twice
     run_jobs();
-    EXPECT_EQ(count("cases"), 1);
+    EXPECT_EQ(count("escalations"), 1);
     EXPECT_EQ(channel_.sent.size(), 1u);
 
     // Analyzed again while still open: the flags are refreshed, nobody is mailed again.
@@ -116,8 +116,8 @@ TEST_F(Notifications, EveryDeliveryOfAnEscalationCarriesItsIdAndTheFilterReturns
     const auto id = flagged_review();
     await(pipeline_->process(id, false, false));
     run_jobs();
-    ASSERT_EQ(count("cases"), 1);
-    const auto escalation = value<std::int64_t>("SELECT id FROM cases");
+    ASSERT_EQ(count("escalations"), 1);
+    const auto escalation = value<std::int64_t>("SELECT id FROM escalations");
 
     const auto list = [&](const repo::DeliveryFilter& filter) { return tx([&](pqxx::work& tx) { return repo::list_deliveries(tx, filter); }); };
     repo::DeliveryFilter of_it;
@@ -144,7 +144,7 @@ TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfT
     rule("escalation", std::nullopt, {"owner@heyponi.com"});
     const auto id = flagged_review();
     await(pipeline_->process(id, false, false));
-    const auto case_id = value<std::int64_t>("SELECT id FROM cases");
+    const auto case_id = value<std::int64_t>("SELECT id FROM escalations");
     {
         const auto assigned = as_staff_without_ip([&](pqxx::work& tx, audit::Writer& audit) {
             return repo::assign_escalation(tx, audit, case_id, user_);
@@ -184,14 +184,14 @@ TEST_F(Notifications, AnEscalationIsAssignedAndClosedWithAReasonAndOpensAgainIfT
 
     // The same analysis again changes nothing: the case stays closed.
     await(pipeline_->process(id, false, false));
-    EXPECT_EQ(value<std::string>("SELECT status FROM cases"), "closed");
+    EXPECT_EQ(value<std::string>("SELECT status FROM escalations"), "closed");
     // The reviewer edits the review and it is flagged again: one review, one case, opened again, and a new alert.
     review(kBuffet, "bad", "ONE", "Update: my husband went to the ER. We are calling the health department.", std::nullopt,
            "2026-11-10T11:00:00Z");
     await(pipeline_->process(id, false, false));
     run_jobs();
-    EXPECT_EQ(count("cases"), 1);
-    EXPECT_EQ(value<std::string>("SELECT status FROM cases"), "open");
+    EXPECT_EQ(count("escalations"), 1);
+    EXPECT_EQ(value<std::string>("SELECT status FROM escalations"), "open");
     EXPECT_EQ(count("audit_log WHERE action = 'escalation.reopen'"), 1);
     EXPECT_EQ(channel_.sent.size(), 2u);
 }
@@ -204,10 +204,10 @@ TEST_F(Notifications, AFlaggedDraftFromBeforeEscalationsExistedGetsOneOnTheNextP
     channel_.sent.clear();
     // As the pipeline leaves it: the analysis and the holding reply, and no case.
     exec("DELETE FROM notification_deliveries");
-    exec("DELETE FROM cases");
+    exec("DELETE FROM escalations");
     EXPECT_EQ(await(pipeline_->enqueue_pending()), 1u);
     run_jobs();
-    EXPECT_EQ(count("cases WHERE status = 'open'"), 1);
+    EXPECT_EQ(count("escalations WHERE status = 'open'"), 1);
     EXPECT_EQ(channel_.sent.size(), 1u);
     EXPECT_EQ(count("review_analyses"), 1) << "nothing was analyzed or drafted again";
     EXPECT_EQ(count("reply_drafts"), 1);
@@ -219,7 +219,7 @@ TEST_F(Notifications, AFlaggedReviewThatAlreadyHasAReplyOpensNothing) {
     const auto id = review(kBuffet, "old", "TWO", "We were both throwing up.", "We are so sorry, please call us.");
     await(pipeline_->process(id, false, false));
     EXPECT_EQ(count("review_analyses"), 1);
-    EXPECT_EQ(count("cases"), 0) << "the business answered this one long ago";
+    EXPECT_EQ(count("escalations"), 0) << "the business answered this one long ago";
     EXPECT_EQ(count("notification_deliveries"), 0);
 }
 

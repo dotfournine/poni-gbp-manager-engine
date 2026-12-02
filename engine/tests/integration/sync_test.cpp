@@ -61,15 +61,15 @@ protected:
         pqxx::work tx{conn()};
         std::vector<std::string> out;
         for (const auto& row : tx.exec("SELECT e.kind || ':' || e.source FROM review_events e JOIN reviews r ON r.id = e.review_id "
-                                       "WHERE r.gbp_review_id = $1 ORDER BY e.id",
+                                       "WHERE r.google_review_id = $1 ORDER BY e.id",
                                        pqxx::params{review_id})) {
             out.push_back(row[0].as<std::string>());
         }
         return out;
     }
 
-    std::string zone_of(std::string_view gbp_location_id) {
-        return value<std::string>(std::format("SELECT time_zone FROM locations WHERE gbp_location_id = '{}'", gbp_location_id));
+    std::string zone_of(std::string_view google_location_id) {
+        return value<std::string>(std::format("SELECT time_zone FROM locations WHERE google_location_id = '{}'", google_location_id));
     }
 
     test::FakeGbp gbp_;
@@ -85,8 +85,8 @@ TEST_F(SyncTest, DiscoveryStoresLocationsOnceAndAuditsTheNewOnes) {
     await(sync_->discover_locations());
 
     EXPECT_EQ(count("locations"), 2);
-    EXPECT_EQ(count("locations WHERE gbp_account_id = '111' AND access_status = 'active' AND client_id IS NULL"), 2);
-    EXPECT_EQ(value<std::string>("SELECT raw->>'title' FROM locations WHERE gbp_location_id = '9001'"), "Spa");
+    EXPECT_EQ(count("locations WHERE google_account_id = '111' AND access_status = 'active' AND client_id IS NULL"), 2);
+    EXPECT_EQ(value<std::string>("SELECT raw->>'title' FROM locations WHERE google_location_id = '9001'"), "Spa");
     EXPECT_EQ(count("audit_log WHERE action = 'location.discovered' AND actor = 'system:location-discovery'"), 2);
     EXPECT_EQ(count("integration_status WHERE name = 'location_discovery' AND last_ok_at IS NOT NULL AND last_error IS NULL"), 1);
 }
@@ -101,7 +101,7 @@ TEST_F(SyncTest, ALocationMissingTwiceIsLostAndComesBack) {
 
     clock_.advance(15min);
     await(sync_->discover_locations());
-    EXPECT_EQ(count("locations WHERE gbp_location_id = '9002' AND access_status = 'lost' AND access_lost_at IS NOT NULL"), 1);
+    EXPECT_EQ(count("locations WHERE google_location_id = '9002' AND access_status = 'lost' AND access_lost_at IS NOT NULL"), 1);
     EXPECT_EQ(count("audit_log WHERE action = 'location.access_lost'"), 1);
 
     gbp_.locations.push_back(buffet);
@@ -129,7 +129,7 @@ TEST_F(SyncTest, AMovedLocationKeepsItsRowAndRebindsTheAccount) {
     gbp_.account_id = "222";  // the managing account changed (architecture section 3)
     await(sync_->discover_locations());
     EXPECT_EQ(count("locations"), 2);
-    EXPECT_EQ(count("locations WHERE gbp_account_id = '222'"), 2);
+    EXPECT_EQ(count("locations WHERE google_account_id = '222'"), 2);
     EXPECT_EQ(count("audit_log WHERE action = 'location.account_changed'"), 2);
 }
 
@@ -231,9 +231,9 @@ TEST_F(SyncTest, ALocationNotOnMapsYetWaitsAndTheRestIsApplied) {
     gbp_.add_location("9005", "New Branch");
     await(sync_->discover_locations());
 
-    EXPECT_EQ(count("locations WHERE gbp_location_id = '9004'"), 0) << "not inserted";
-    EXPECT_EQ(count("locations WHERE gbp_location_id = '9005' AND time_zone = 'America/New_York'"), 1) << "the rest is applied";
-    EXPECT_EQ(count("locations WHERE gbp_location_id = '9003' AND missed_discoveries = 1"), 1) << "a missing one is counted";
+    EXPECT_EQ(count("locations WHERE google_location_id = '9004'"), 0) << "not inserted";
+    EXPECT_EQ(count("locations WHERE google_location_id = '9005' AND time_zone = 'America/New_York'"), 1) << "the rest is applied";
+    EXPECT_EQ(count("locations WHERE google_location_id = '9003' AND missed_discoveries = 1"), 1) << "a missing one is counted";
     EXPECT_EQ(value<std::string>("SELECT last_error FROM integration_status WHERE name = 'location_discovery'"),
               "Waiting Buffet is not on Google Maps yet, so its time zone is not known; it is added once it is");
     // Applied, with a note: the success moved, at the same moment as the note.
@@ -249,8 +249,8 @@ TEST_F(SyncTest, ALocationNotOnMapsYetWaitsAndTheRestIsApplied) {
                     "AND actor = 'system:location-discovery' AND location_id IS NULL"),
               1);
     const auto after = boost::json::parse(value<std::string>("SELECT after::text FROM audit_log WHERE action = 'location.discovery_deferred'"));
-    EXPECT_EQ(after, (boost::json::value{{"gbp_location_id", "9004"},
-                                          {"gbp_account_id", "111"},
+    EXPECT_EQ(after, (boost::json::value{{"google_location_id", "9004"},
+                                          {"google_account_id", "111"},
                                           {"title", "Waiting Buffet"},
                                           {"reason", "not on Google Maps yet: no place id"}}));
 
@@ -272,9 +272,9 @@ TEST_F(SyncTest, ALocationNotOnMapsYetWaitsAndTheRestIsApplied) {
     gbp_.locations[gbp_.locations.size() - 2].metadata->placeId = "place-9004";
     clock_.advance(15min);
     await(sync_->discover_locations());
-    EXPECT_EQ(count("locations WHERE gbp_location_id = '9004' AND time_zone = 'America/New_York'"), 1);
+    EXPECT_EQ(count("locations WHERE google_location_id = '9004' AND time_zone = 'America/New_York'"), 1);
     EXPECT_EQ(count("audit_log WHERE action = 'location.discovered' AND object_id = "
-                    "(SELECT id::text FROM locations WHERE gbp_location_id = '9004')"),
+                    "(SELECT id::text FROM locations WHERE google_location_id = '9004')"),
               1);
     EXPECT_EQ(entries(), 2);
     EXPECT_EQ(count("integration_status WHERE name = 'location_discovery' AND last_error IS NULL"), 1);
@@ -386,9 +386,9 @@ TEST_F(SyncTest, StoresTheWholeReviewIncludingGooglesTranslationSplit) {
     await(sync_->full_sync(spa));
 
     pqxx::work tx{conn()};
-    const auto zh = tx.exec("SELECT original_text, translated_text, language, comment, reviewer_name, gbp_name, "
-                            "raw->>'reviewId', created_time::text, reply_text IS NULL, reply_origin IS NULL "
-                            "FROM reviews WHERE gbp_review_id = 'zh'")
+    const auto zh = tx.exec("SELECT original_text, translated_text, language, comment, reviewer_name, google_resource_name, "
+                            "raw->>'reviewId', google_created_at::text, reply_text IS NULL, reply_origin IS NULL "
+                            "FROM reviews WHERE google_review_id = 'zh'")
                         .one_row();
     EXPECT_EQ(zh[0].as<std::string>(), "很舒服的一次体验");
     EXPECT_EQ(zh[1].as<std::string>(), "A very comfortable experience");
@@ -402,7 +402,7 @@ TEST_F(SyncTest, StoresTheWholeReviewIncludingGooglesTranslationSplit) {
     EXPECT_TRUE(zh[9].as<bool>());
 
     const auto stars = tx.exec("SELECT rating, comment IS NULL, original_text IS NULL, language IS NULL FROM reviews "
-                               "WHERE gbp_review_id = 'stars-only'")
+                               "WHERE google_review_id = 'stars-only'")
                            .one_row();
     EXPECT_EQ(stars[0].as<int>(), 4);
     EXPECT_TRUE(stars[1].as<bool>() && stars[2].as<bool>() && stars[3].as<bool>());
@@ -427,7 +427,7 @@ TEST_F(SyncTest, AReviewIsRemovedOnlyWhenGoogleSaysItIsGone) {
     clock_.advance(1h);
     await(sync_->full_sync(spa));
 
-    EXPECT_EQ(count("reviews WHERE gbp_review_id = 'r5' AND removed_at IS NOT NULL"), 1);
+    EXPECT_EQ(count("reviews WHERE google_review_id = 'r5' AND removed_at IS NOT NULL"), 1);
     EXPECT_EQ(count("reviews WHERE removed_at IS NOT NULL"), 1) << "missing from the list is not enough";
     EXPECT_THAT(events("r5"), testing::ElementsAre("discovered:full_sync", "removed:full_sync"));
     EXPECT_THAT(events("r6"), testing::ElementsAre("discovered:full_sync"));
@@ -494,7 +494,7 @@ TEST_F(SyncTest, PollFindsANewReviewAndStopsAtTheFirstPageWithNothingNew) {
     EXPECT_EQ(gbp_.batch_calls, 3) << "page 1 had the new review, page 2 had nothing new, page 3 was not fetched";
     EXPECT_EQ(count("reviews"), 121);
     EXPECT_THAT(events("new1"), testing::ElementsAre("discovered:poll"));
-    EXPECT_EQ(count("reviews WHERE gbp_review_id = 'new1' AND rating = 1 AND reply_text IS NULL"), 1);
+    EXPECT_EQ(count("reviews WHERE google_review_id = 'new1' AND rating = 1 AND reply_text IS NULL"), 1);
     EXPECT_EQ(count("locations WHERE id = " + std::to_string(spa) + " AND reviews_polled_at = '" +
                     db::to_timestamptz(clock_.now()) + "'"),
               1);
@@ -559,7 +559,7 @@ TEST_F(SyncTest, OneBatchCallCoversEveryDueLocationOfAnAccount) {
     await(sync_->poll_reviews());
     EXPECT_EQ(gbp_.batch_calls, 1);
     EXPECT_THAT(gbp_.last_batch_locations, testing::UnorderedElementsAre(std::string(kSpa), std::string(kBuffet)));
-    EXPECT_EQ(count("reviews r JOIN locations l ON l.id = r.location_id WHERE l.gbp_location_id = '9002'"), 2);
+    EXPECT_EQ(count("reviews r JOIN locations l ON l.id = r.location_id WHERE l.google_location_id = '9002'"), 2);
 }
 
 TEST_F(SyncTest, PollNoticesAnEditAndAReplyPostedOutsideTheSystem) {
@@ -577,8 +577,8 @@ TEST_F(SyncTest, PollNoticesAnEditAndAReplyPostedOutsideTheSystem) {
 
     EXPECT_THAT(events("a"), testing::ElementsAre("discovered:full_sync", "reply_added:poll"));
     EXPECT_THAT(events("b"), testing::ElementsAre("discovered:full_sync", "review_edited:poll"));
-    EXPECT_EQ(count("reviews WHERE gbp_review_id = 'a' AND reply_text = 'Thanks for coming!' AND reply_origin = 'external'"), 1);
-    EXPECT_EQ(count("reviews WHERE gbp_review_id = 'b' AND rating = 2 AND comment = 'Actually, not good'"), 1);
+    EXPECT_EQ(count("reviews WHERE google_review_id = 'a' AND reply_text = 'Thanks for coming!' AND reply_origin = 'external'"), 1);
+    EXPECT_EQ(count("reviews WHERE google_review_id = 'b' AND rating = 2 AND comment = 'Actually, not good'"), 1);
     EXPECT_EQ(value<std::string>("SELECT detail->'before'->>'comment' FROM review_events WHERE kind = 'review_edited'"), "Good");
 }
 
@@ -602,7 +602,7 @@ TEST_F(SyncTest, OnlyLocationsThatAreSwitchedOnAndAccessibleAreSynced) {
     seed_reviews(2);
     await(sync_->full_sync(spa));
     gbp_.put(make_review(kAccount, kBuffet, "b1", "FIVE", "x", "2026-10-05T00:00:00Z", "2026-10-05T00:00:00Z"));
-    const auto buffet = value<std::int64_t>("SELECT id FROM locations WHERE gbp_location_id = '9002'");
+    const auto buffet = value<std::int64_t>("SELECT id FROM locations WHERE google_location_id = '9002'");
 
     // Linked to a client, and never switched on: linking switches nothing on (D-102).
     link(kBuffet, make_client("Gangnam AYCE Buffet"));

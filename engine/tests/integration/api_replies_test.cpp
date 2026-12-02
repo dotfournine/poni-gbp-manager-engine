@@ -404,7 +404,7 @@ TEST_F(RepliesApi, EscalationsAreListedAssignedAndClosed) {
     const auto path = "/api/escalations/" + std::to_string(id);
     EXPECT_EQ(first.at("status").as_string(), "open");
     EXPECT_EQ(first.at("severity_flags").as_array().at(0).at("id").as_string(), "injury");
-    EXPECT_EQ(gbp_review_id(first.at("review_id").as_int64()), "hurt");
+    EXPECT_EQ(google_review_id(first.at("review_id").as_int64()), "hurt");
     EXPECT_EQ(first.at("review").at("draft").at("route").as_string(), "escalate");
     EXPECT_TRUE(first.at("assignee").is_null());
     EXPECT_EQ(read("/api/system/status").at("posting").at("open_escalations").as_int64(), 2);

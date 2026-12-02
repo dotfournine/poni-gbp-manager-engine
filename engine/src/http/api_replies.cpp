@@ -11,7 +11,7 @@
 #include "db/audit.hpp"
 #include "db/database.hpp"
 #include "db/repo_analysis.hpp"
-#include "db/repo_cases.hpp"
+#include "db/repo_escalations.hpp"
 #include "db/repo_devices.hpp"
 #include "db/repo_notifications.hpp"
 #include "db/repo_posting.hpp"
