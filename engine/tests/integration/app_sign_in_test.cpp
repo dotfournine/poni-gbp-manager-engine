@@ -22,7 +22,7 @@ using testing::Not;
 
 namespace {
 
-const std::string kStaff = "staff@xvisionmediaus.com";
+const std::string kStaff = "staff@heyponi.com";
 const std::string kCallback = "/api/auth/google/callback";
 
 class AppSignIn : public test::ApiTest {

@@ -22,7 +22,7 @@ protected:
         ApiTest::SetUp();
         browser_ = sign_in();
         spa_and_buffet();
-        user_ = value<std::int64_t>("SELECT id FROM users WHERE email = 'staff@xvisionmediaus.com'");
+        user_ = value<std::int64_t>("SELECT id FROM users WHERE email = 'staff@heyponi.com'");
     }
 
     test::FakeStore store_{"https://storage.googleapis.com/poni-public-test/"};
@@ -88,7 +88,7 @@ TEST_F(LocalPosts, ADraftIsShownWithItsContentAndItsAuthor) {
     EXPECT_EQ(post.at("topic_type").as_string(), "standard");
     EXPECT_EQ(post.at("summary").as_string(), "Fall specials start Monday.");
     EXPECT_EQ(post.at("language_code").as_string(), "en");
-    EXPECT_EQ(post.at("created_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(post.at("created_by").as_string(), "staff@heyponi.com");
     for (const auto* nothing : {"status_reason", "google_state", "google_name", "search_url", "call_to_action", "event", "offer",
                                 "scheduled_time", "edit", "edited_by", "decided_by", "decided_at", "sent_at",
                                 "removal_requested_by", "removal_requested_at", "removed_at", "google_created_at", "synced_at"}) {
@@ -230,7 +230,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     const auto target = std::format("/api/local-posts/{}", id);
     EXPECT_EQ(json(created).at("status").as_string(), "draft");
     EXPECT_EQ(json(created).at("origin").as_string(), "system");
-    EXPECT_EQ(json(created).at("created_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(created).at("created_by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(json(created).at("scheduled_time").as_string(), "2026-12-19T17:00:00.000000Z");
     EXPECT_EQ(json(created).at("checks").as_array().size(), 12u);
     for (const auto& check : json(created).at("checks").as_array()) EXPECT_TRUE(check.at("passed").as_bool()) << check.at("name").as_string();
@@ -240,7 +240,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     with_phone["summary"] = "Call (212) 555-0100 to book.";
     const auto edited = put_current(target, boost::json::serialize(with_phone));
     ASSERT_EQ(edited.status, 200u) << edited.body;
-    EXPECT_EQ(json(edited).at("edited_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(edited).at("edited_by").as_string(), "staff@heyponi.com");
     bool phone_failed = false;
     for (const auto& check : json(edited).at("checks").as_array()) {
         if (check.at("name").as_string() == "no_phone") phone_failed = !check.at("passed").as_bool() && !check.at("detail").as_string().empty();
@@ -259,7 +259,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     const auto approved = post(target + "/approve", content_of(json(fixed)));
     ASSERT_EQ(approved.status, 202u) << approved.body;
     EXPECT_EQ(json(approved).at("status").as_string(), "approved");
-    EXPECT_EQ(json(approved).at("decided_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(approved).at("decided_by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.publish'"), 1);
 
     EXPECT_EQ(error_code(put_current(target, kStandard)), "local_post_not_open");
@@ -271,7 +271,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     EXPECT_EQ(log[0].at("action").as_string(), "local_post.approve");
     EXPECT_EQ(log[0].at("after").at("content").at("summary").as_string(), "Fall specials start Monday.") << "what was approved is kept";
     EXPECT_EQ(log[3].at("action").as_string(), "local_post.create");
-    EXPECT_EQ(log[1].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[1].at("actor").as_string(), "staff@heyponi.com");
 }
 
 // D-108: a draft is saved and deleted only against the ETag of the content the person read.
@@ -417,7 +417,7 @@ TEST_F(LocalPostMedia, APhotoGoesIntoThePublicBucketExactlyAsItWasUploaded) {
     EXPECT_EQ(media.at("bytes").as_int64(), 300 * 1024);
     EXPECT_EQ(media.at("width").as_int64(), 1200);
     EXPECT_EQ(media.at("height").as_int64(), 900);
-    EXPECT_EQ(media.at("created_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(media.at("created_by").as_string(), "staff@heyponi.com");
 
     ASSERT_EQ(store_.objects.size(), 1u);
     const auto& [name, object] = *store_.objects.begin();
@@ -543,13 +543,13 @@ TEST_F(LocalPostMedia, OnlyASignedInPersonsFileIsReadAtAll) {
 TEST_F(LocalPostMedia, TheAppUploadsWithItsToken) {
     // A signed-in app sends a post's photo (D-095). The check before the body knows the caller from the
     // Authorization header alone, as it knows a browser from its cookie.
-    const auto token = app_sign_in(staff("phone@xvisionmediaus.com"));
+    const auto token = app_sign_in(staff("phone@heyponi.com"));
     EXPECT_EQ(before_body(bearer(token)), std::nullopt) << "no CSRF token, and the body may be read";
     EXPECT_EQ(before_body(bearer("not-a-token")), 401u) << "nobody's token: the file is never read";
 
     const auto response = as_app(verb::post, "/api/local-post-media", token, png(1200, 900), {{"content-type", "image/png"}});
     ASSERT_EQ(response.status, 201u) << response.body;
-    EXPECT_EQ(json(response).at("created_by").as_string(), "phone@xvisionmediaus.com");
+    EXPECT_EQ(json(response).at("created_by").as_string(), "phone@heyponi.com");
     EXPECT_EQ(store_.puts, 1);
 }
 
@@ -584,7 +584,7 @@ TEST_F(LocalPosts, APostThatGoogleHasIsRemovedOnRequestAndADraftIsNot) {
     const auto target = std::format("/api/local-posts/{}/remove", at_google);
     const auto requested = post(target, "");
     ASSERT_EQ(requested.status, 202u) << requested.body;
-    EXPECT_EQ(json(requested).at("removal_requested_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(requested).at("removal_requested_by").as_string(), "staff@heyponi.com");
     EXPECT_FALSE(json(requested).at("removal_requested_at").is_null());
     EXPECT_EQ(json(requested).at("status").as_string(), "sent") << "until Google has deleted it";
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.remove'"), 1);
@@ -616,7 +616,7 @@ TEST_F(LocalPosts, RefreshQueuesTheReadOfOneLocationNow) {
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.sync'"), 2) << "pressed twice, read twice: a read changes nothing at Google";
     const auto log = read("/api/audit-log?action=local_posts.refresh").at("items").as_array();
     ASSERT_EQ(log.size(), 2u);
-    EXPECT_EQ(log[0].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[0].at("actor").as_string(), "staff@heyponi.com");
     EXPECT_EQ(log[0].at("object_id").as_string(), std::to_string(spa_));
 
     EXPECT_EQ(post("/api/locations/999999/local-posts/refresh", "").status, 404u);
@@ -771,7 +771,7 @@ TEST_F(LocalPosts, ACopyOfAPostWrittenHereIsANewDraftOfTheCallerWithItsUpload) {
     EXPECT_EQ(copy.at("status").as_string(), "draft");
     EXPECT_EQ(copy.at("origin").as_string(), "system");
     EXPECT_EQ(copy.at("location_id").as_int64(), spa_);
-    EXPECT_EQ(copy.at("created_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(copy.at("created_by").as_string(), "staff@heyponi.com");
     EXPECT_TRUE(copy.at("status_reason").is_null()) << "nothing was left out";
     EXPECT_TRUE(copy.at("google_name").is_null());
     EXPECT_EQ(copy.at("summary").as_string(), "Fall specials start Monday.");
@@ -787,7 +787,7 @@ TEST_F(LocalPosts, ACopyOfAPostWrittenHereIsANewDraftOfTheCallerWithItsUpload) {
     const auto log = read(std::format("/api/audit-log?object_type=local_post&object_id={}", copy.at("id").as_int64())).at("items").as_array();
     ASSERT_EQ(log.size(), 1u);
     EXPECT_EQ(log[0].at("action").as_string(), "local_post.copy");
-    EXPECT_EQ(log[0].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[0].at("actor").as_string(), "staff@heyponi.com");
     EXPECT_EQ(log[0].at("after").at("copied_from").as_int64(), source);
     EXPECT_EQ(log[0].at("after").at("content").at("summary").as_string(), "Fall specials start Monday.");
 }
@@ -1141,7 +1141,7 @@ TEST_F(LocalPosts, ADraftOrARejectedPostIsDeletedAndTheAuditLogKeepsWhatItSaid) 
     const auto log = read(std::format("/api/audit-log?object_type=local_post&object_id={}", a_draft)).at("items").as_array();
     ASSERT_EQ(log.size(), 1u);
     EXPECT_EQ(log[0].at("action").as_string(), "local_post.delete");
-    EXPECT_EQ(log[0].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[0].at("actor").as_string(), "staff@heyponi.com");
     const auto& before = log[0].at("before");
     EXPECT_EQ(before.at("status").as_string(), "draft");
     EXPECT_EQ(before.at("location_id").as_int64(), spa_);
@@ -1412,7 +1412,7 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     const auto& edit = shown.at("edit");
     EXPECT_EQ(edit.at("status").as_string(), "draft");
     EXPECT_TRUE(edit.at("status_reason").is_null());
-    EXPECT_EQ(edit.at("written_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(edit.at("written_by").as_string(), "staff@heyponi.com");
     EXPECT_FALSE(edit.at("written_at").as_string().empty());
     EXPECT_TRUE(edit.at("decided_by").is_null());
     EXPECT_TRUE(edit.at("decided_at").is_null());
@@ -1432,7 +1432,7 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     EXPECT_EQ(json(written).at("status").as_string(), "sent");
     EXPECT_TRUE(json(written).at("edited_by").is_null());
     // Everyone who reads the post or the list sees that an edit is open, and by whom.
-    EXPECT_EQ(read("/api/local-posts").at("items").at(0).at("edit").at("written_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(read("/api/local-posts").at("items").at(0).at("edit").at("written_by").as_string(), "staff@heyponi.com");
 
     // Sent again, it replaces the draft.
     const auto replaced = put(target(id), edit_request(id, R"({"summary": "Open late on Sundays.", "call_to_action": null})"));
@@ -1449,7 +1449,7 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     const auto approved = post(target(id) + "/approve", boost::json::serialize(json(replaced).at("edit").at("content")));
     ASSERT_EQ(approved.status, 202u) << approved.body;
     EXPECT_EQ(json(approved).at("edit").at("status").as_string(), "approved");
-    EXPECT_EQ(json(approved).at("edit").at("decided_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(approved).at("edit").at("decided_by").as_string(), "staff@heyponi.com");
     EXPECT_FALSE(json(approved).at("edit").at("decided_at").is_null());
     EXPECT_EQ(json(approved).at("summary").as_string(), "Open late on Fridays.") << "nothing has changed at Google yet";
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.edit'"), 1);
@@ -1471,7 +1471,7 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     EXPECT_EQ(log[1].at("action").as_string(), "local_post.edit_write");
     EXPECT_EQ(log[1].at("before").at("edit").at("summary").as_string(), "Open late on Saturdays.");
     EXPECT_EQ(log[2].at("action").as_string(), "local_post.edit_write");
-    EXPECT_EQ(log[2].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[2].at("actor").as_string(), "staff@heyponi.com");
 }
 
 TEST_F(LocalPostEdits, TheSnapshotIsTakenOnEverySave) {
@@ -1618,10 +1618,10 @@ TEST_F(LocalPostEdits, TheAppWritesAndDiscardsAnEditWithItsToken) {
     const auto id = at_google();
     const auto body = edit_body(id, R"({"summary": "Open late on Saturdays."})");
     const auto request = edit_request(id, R"({"summary": "Open late on Saturdays."})");
-    const auto token = app_sign_in(staff("phone@xvisionmediaus.com"));
+    const auto token = app_sign_in(staff("phone@heyponi.com"));
     const auto written = as_app(verb::put, target(id), token, request);
     ASSERT_EQ(written.status, 200u) << written.body;
-    EXPECT_EQ(json(written).at("edit").at("written_by").as_string(), "phone@xvisionmediaus.com") << "no CSRF token, and the edit names the caller";
+    EXPECT_EQ(json(written).at("edit").at("written_by").as_string(), "phone@heyponi.com") << "no CSRF token, and the edit names the caller";
     EXPECT_EQ(as_app(verb::post, target(id) + "/approve", token, body).status, 409u) << "posting is off";
     EXPECT_EQ(as_app(verb::delete_, target(id), token).status, 204u);
     EXPECT_EQ(as_app(verb::put, target(id), "not-a-token", request).status, 401u);
@@ -1736,7 +1736,7 @@ TEST_F(LocalPostRefresh, GooglesPostIsStoredAndReturned) {
         << "nothing is written to Google";
     const auto log = read("/api/audit-log?action=local_post.refresh").at("items").as_array();
     ASSERT_EQ(log.size(), 1u);
-    EXPECT_EQ(log[0].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[0].at("actor").as_string(), "staff@heyponi.com");
     EXPECT_EQ(log[0].at("object_id").as_string(), std::to_string(id));
     EXPECT_EQ(log[0].at("after").at("status").as_string(), "sent");
     EXPECT_EQ(count("jobs"), 0) << "nothing is queued";

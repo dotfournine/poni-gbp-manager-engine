@@ -38,10 +38,10 @@ BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status))
 struct SignInMethods {
     bool google = false;
     bool dev = false;
-    // The Workspace domains whose accounts may sign in with Google.
-    std::vector<std::string> domains;
+    // The Workspace domain whose accounts may sign in with Google.
+    std::string domain;
 };
-BOOST_DESCRIBE_STRUCT(SignInMethods, (), (google, dev, domains))
+BOOST_DESCRIBE_STRUCT(SignInMethods, (), (google, dev, domain))
 
 struct Session {
     bool authenticated = false;

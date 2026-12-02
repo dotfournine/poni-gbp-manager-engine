@@ -25,7 +25,7 @@ inline constexpr std::string_view kGmailApi = "gmail";
 inline constexpr std::string_view kGmailSendScope = "https://www.googleapis.com/auth/gmail.send";
 
 struct Sender {
-    std::string address;  // "host@xvisionmediaus.com"
+    std::string address;  // "gbp@heyponi.com"
     std::string name;     // shown next to the address
 };
 

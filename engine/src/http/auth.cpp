@@ -150,24 +150,19 @@ repo::NewUser new_user_of(const identity::Identity& identity) {
 }  // namespace
 
 // Only a verified address of a Workspace account, with both the organization
-// (the "hd" claim) and the address's own domain among the allowed ones. "hd"
-// is what says the account belongs to an organization; the email suffix alone
-// would also match a consumer account with a look-alike address. The two may
-// be different allowed domains: an organization can only hold addresses of
-// domains it has proven to own, and Google may name the organization's main
-// domain for an address on one of its other domains.
-bool domain_allowed(const identity::Identity& identity, std::span<const std::string> domains) {
+// (the "hd" claim) and the address's own domain the sign-in domain. "hd" is
+// what says the account belongs to an organization; the email suffix alone
+// would also match a consumer account with a look-alike address.
+bool domain_allowed(const identity::Identity& identity, std::string_view domain) {
     if (!identity.email_verified || !identity.hosted_domain || identity.hosted_domain->empty()) return false;
-    const auto& organization = *identity.hosted_domain;
-    if (!std::ranges::any_of(domains, [&](const std::string& d) { return text::ascii_iequals(d, organization); })) return false;
-    return address_in_domains(identity.email, domains);
+    return text::ascii_iequals(*identity.hosted_domain, domain) && address_in_domain(identity.email, domain);
 }
 
-bool address_in_domains(std::string_view email, std::span<const std::string> domains) {
+bool address_in_domain(std::string_view email, std::string_view domain) {
     const auto at = email.rfind('@');
     if (at == std::string_view::npos) return false;
-    const auto domain = email.substr(at + 1);
-    return !domain.empty() && std::ranges::any_of(domains, [&](const std::string& d) { return text::ascii_iequals(d, domain); });
+    const auto own = email.substr(at + 1);
+    return !own.empty() && text::ascii_iequals(own, domain);
 }
 
 std::optional<std::chrono::seconds> LoginThrottle::attempt(std::string_view client) {
@@ -236,7 +231,7 @@ model::Session AuthService::describe(const std::optional<Principal>& principal) 
     model::Session session;
     session.sign_in = {.google = provider_ != nullptr,
                        .dev = !config_.dev_login_email.empty(),
-                       .domains = config_.signin_domains};
+                       .domain = config_.signin_domain};
     session.google_mock = config_.google_mock();
     if (principal) {
         session.authenticated = true;
@@ -357,7 +352,7 @@ asio::awaitable<Response> AuthService::google_callback(const Request& request) {
         log::warn("sign-in failed", {{"reason", identity.error()}});
         co_return login_error("failed", kind);
     }
-    if (!domain_allowed(*identity, config_.signin_domains)) {
+    if (!domain_allowed(*identity, config_.signin_domain)) {
         co_await audit_refusal(identity->email, "not an account of an allowed domain", ip);
         co_return login_error("domain", kind);
     }

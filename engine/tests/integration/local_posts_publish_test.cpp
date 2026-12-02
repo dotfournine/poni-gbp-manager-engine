@@ -97,7 +97,7 @@ TEST_F(LocalPostsPublish, AnApprovedPostIsSentOnceWithItsTimeAndRepeatAndGoogleS
     const auto approved = approve(id);
     ASSERT_TRUE(approved) << approved.error().message;
     EXPECT_EQ(approved->status, "approved");
-    EXPECT_EQ(approved->decided_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(approved->decided_by, "staff@heyponi.com");
     EXPECT_TRUE(google_.creates.empty()) << "the approval itself sends nothing";
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.publish'"), 1);
 
@@ -124,7 +124,7 @@ TEST_F(LocalPostsPublish, AnApprovedPostIsSentOnceWithItsTimeAndRepeatAndGoogleS
     EXPECT_EQ(count("local_posts"), 1);
 
     // Who did what: the person approved, the engine sent.
-    EXPECT_EQ(value<std::string>("SELECT actor FROM audit_log WHERE action = 'local_post.approve'"), "staff@xvisionmediaus.com");
+    EXPECT_EQ(value<std::string>("SELECT actor FROM audit_log WHERE action = 'local_post.approve'"), "staff@heyponi.com");
     EXPECT_EQ(value<std::string>("SELECT after->'content'->>'summary' FROM audit_log WHERE action = 'local_post.approve'"),
               "Live music every Friday evening.");
     EXPECT_EQ(value<std::string>("SELECT actor FROM audit_log WHERE action = 'local_post.sent'"), "system:local-posts");

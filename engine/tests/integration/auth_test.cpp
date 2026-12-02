@@ -26,7 +26,7 @@ TEST_F(Auth, NobodyIsSignedInAtFirst) {
     EXPECT_TRUE(session.at("csrf_token").is_null());
     EXPECT_TRUE(session.at("sign_in").at("google").as_bool());
     EXPECT_FALSE(session.at("sign_in").at("dev").as_bool());
-    EXPECT_EQ(session.at("sign_in").at("domains").as_array(), (boost::json::array{"xvisionmediaus.com", "xvisionus.com"}))
+    EXPECT_EQ(session.at("sign_in").at("domain").as_string(), "heyponi.com")
         << "the sign-in page shows which accounts are accepted";
     EXPECT_FALSE(session.at("google_mock").as_bool());
 }
@@ -61,15 +61,15 @@ TEST_F(Auth, SigningInWithGoogleCreatesTheUserASessionAndAnAuditEntry) {
     const test::Browser browser{.cookie = pair_of(cookie)};
     const auto session = json(get("/api/session", browser));
     EXPECT_TRUE(session.at("authenticated").as_bool());
-    EXPECT_EQ(session.at("user").at("email").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(session.at("user").at("email").as_string(), "staff@heyponi.com");
     EXPECT_GE(session.at("csrf_token").as_string().size(), 40u);
 
-    EXPECT_EQ(count("users WHERE email = 'staff@xvisionmediaus.com' AND status = 'active'"), 1);
+    EXPECT_EQ(count("users WHERE email = 'staff@heyponi.com' AND status = 'active'"), 1);
     EXPECT_EQ(count("sessions"), 1);
     const auto token = cookie.substr(std::string("poni_session=").size(), cookie.find(';') - std::string("poni_session=").size());
     EXPECT_EQ(count("sessions WHERE token_hash = '" + core::sha256_hex(token) + "'"), 1);
     EXPECT_EQ(count("sessions WHERE token_hash = '" + token + "'"), 0) << "only the token's hash is stored";
-    EXPECT_EQ(count("audit_log WHERE action = 'session.login' AND actor = 'staff@xvisionmediaus.com' AND actor_type = 'user' "
+    EXPECT_EQ(count("audit_log WHERE action = 'session.login' AND actor = 'staff@heyponi.com' AND actor_type = 'user' "
                     "AND ip = '203.0.113.10' AND (after->>'first_sign_in')::boolean"),
               1);
 
@@ -80,12 +80,12 @@ TEST_F(Auth, SigningInWithGoogleCreatesTheUserASessionAndAnAuditEntry) {
 }
 
 TEST_F(Auth, BehindHttpsTheCookieIsSecureAndHostBound) {
-    build({.public_url = "https://gbp.xvisionmediaus.com"});
+    build({.public_url = "https://gbp.heyponi.com"});
     const auto done = sign_in_response(staff());
     const auto cookie = set_cookie(done, "__Host-poni_session");
     EXPECT_THAT(cookie, testing::AllOf(HasSubstr("; Secure"), HasSubstr("HttpOnly"), HasSubstr("SameSite=Strict"), HasSubstr("Path=/;")));
     EXPECT_THAT(cookie, Not(HasSubstr("Domain="))) << "__Host- cookies must not name a domain";
-    EXPECT_EQ(header(done, "Location"), "https://gbp.xvisionmediaus.com/");
+    EXPECT_EQ(header(done, "Location"), "https://gbp.heyponi.com/");
     EXPECT_TRUE(json(get("/api/session", {.cookie = pair_of(cookie)})).at("authenticated").as_bool());
 }
 
@@ -110,23 +110,16 @@ TEST_F(Auth, OnlyWorkspaceAccountsOfTheDomainGetIn) {
     EXPECT_EQ(count("audit_log WHERE action = 'session.login_refused' AND actor = 'someone@gmail.com'"), 1);
 }
 
-TEST_F(Auth, AccountsOfTheSecondDomainGetInAndOtherDomainsStayOut) {
-    auto second = staff("staff@xvisionus.com");
-    second.hosted_domain = "xvisionus.com";
-    const auto browser = sign_in(second);
-    EXPECT_EQ(json(get("/api/session", browser)).at("user").at("email").as_string(), "staff@xvisionus.com");
-    EXPECT_EQ(count("audit_log WHERE action = 'session.login' AND actor = 'staff@xvisionus.com'"), 1);
+TEST_F(Auth, OnlyTheConfiguredDomainGetsIn) {
+    build({.signin_domain = "second.example"});
+    auto configured = staff("staff@second.example");
+    configured.hosted_domain = "second.example";
+    const auto browser = sign_in(configured);
+    EXPECT_EQ(json(get("/api/session", browser)).at("user").at("email").as_string(), "staff@second.example");
+    EXPECT_EQ(json(get("/api/session")).at("sign_in").at("domain").as_string(), "second.example");
 
-    // Another Workspace organization is still refused.
-    auto stranger = staff("staff@elsewhere.example");
-    stranger.hosted_domain = "elsewhere.example";
-    EXPECT_THAT(header(sign_in_response(stranger), "Location"), HasSubstr("error=domain"));
-
-    // With one domain configured, the second one is refused like any other.
-    build({.signin_domains = {"xvisionmediaus.com"}});
-    EXPECT_THAT(header(sign_in_response(second), "Location"), HasSubstr("error=domain"));
-    EXPECT_EQ(json(get("/api/session")).at("sign_in").at("domains").as_array(), (boost::json::array{"xvisionmediaus.com"}));
-    EXPECT_EQ(count("audit_log WHERE action = 'session.login_refused'"), 2);
+    EXPECT_THAT(header(sign_in_response(staff()), "Location"), HasSubstr("error=domain"));
+    EXPECT_EQ(count("audit_log WHERE action = 'session.login_refused'"), 1);
 }
 
 TEST_F(Auth, TheCallbackOnlyWorksForTheBrowserThatStarted) {
@@ -187,7 +180,7 @@ TEST_F(Auth, ChangingRequestsNeedTheCsrfTokenAndOurOrigin) {
     EXPECT_EQ(get("/api/clients", {.cookie = browser.cookie}).status, 200u) << "reading needs no token";
 
     // One session's token doesn't work for another session.
-    const auto second = sign_in(staff("other@xvisionmediaus.com"));
+    const auto second = sign_in(staff("other@heyponi.com"));
     EXPECT_EQ(call(verb::post, "/api/clients", {.cookie = second.cookie, .csrf = browser.csrf}, R"({"name": "B"})").status, 403u);
 }
 
@@ -201,7 +194,7 @@ TEST_F(Auth, SigningOutEndsTheSession) {
     EXPECT_EQ(get("/api/clients", browser).status, 401u);
     EXPECT_FALSE(json(get("/api/session", browser)).at("authenticated").as_bool());
     EXPECT_EQ(count("sessions"), 0);
-    EXPECT_EQ(count("audit_log WHERE action = 'session.logout' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'session.logout' AND actor = 'staff@heyponi.com'"), 1);
 }
 
 TEST_F(Auth, SessionsEndWhenIdleAndAtTheirAbsoluteLimit) {

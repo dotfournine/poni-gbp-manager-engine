@@ -93,7 +93,7 @@ protected:
     }
 
     long audited(const std::string& action) {
-        return count("audit_log WHERE action = '" + action + "' AND actor_type = 'user' AND actor = 'staff@xvisionmediaus.com'");
+        return count("audit_log WHERE action = '" + action + "' AND actor_type = 'user' AND actor = 'staff@heyponi.com'");
     }
 
     FakeLlm llm_;
@@ -161,7 +161,7 @@ TEST_F(RepliesApi, ApprovingPostsTheExactTextOnceUnderTheApproversName) {
     const auto approved = approve(draft_id);
     ASSERT_EQ(approved.status, 202u) << approved.body;
     EXPECT_EQ(json(approved).at("status").as_string(), "approved");
-    EXPECT_EQ(json(approved).at("decided_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(approved).at("decided_by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(audited("draft.approve"), 1);
     EXPECT_EQ(error_code(approve(draft_id)), "draft_not_open");
     EXPECT_EQ(error_code(patch_current(path, body_of("text", "Too late to edit this."))), "draft_not_open");
@@ -226,7 +226,7 @@ TEST_F(RepliesApi, AnEditRunsTheChecksAgainAndAFailedCheckBlocksApproval) {
     const auto edited = patch_current(path, body_of("text", "Thank you so much! Call us on 212-555-0143 to book your next head spa with Eva."));
     ASSERT_EQ(edited.status, 200u) << edited.body;
     const auto draft = json(edited);
-    EXPECT_EQ(draft.at("edited_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(draft.at("edited_by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(draft.at("generated_text").as_string(), original);
     bool phone_failed = false;
     for (const auto& check : draft.at("checks").as_array()) {
@@ -280,7 +280,7 @@ TEST_F(RepliesApi, RegeneratingWritesANewDraftWithTheStaffInstructions) {
     EXPECT_EQ(fresh.at("status").as_string(), "draft");
     EXPECT_EQ(fresh.at("text").as_string(), "Thank you! Eva says hello, and your next head spa is waiting whenever you are.");
     EXPECT_EQ(fresh.at("instructions").as_string(), "Mention Eva by name and keep it to two sentences.");
-    EXPECT_EQ(fresh.at("created_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(fresh.at("created_by").as_string(), "staff@heyponi.com");
     // A draft shaped by a person's words always waits for a person, also once auto reply exists.
     EXPECT_EQ(fresh.at("route").as_string(), "approval_queue");
     EXPECT_EQ(read(path).at("status").as_string(), "superseded");
@@ -331,7 +331,7 @@ TEST_F(RepliesApi, AReviewCanBeMarkedAsNeedingNoReplyAndTheDecisionCanBeUndone) 
     const auto ignored = post(path + "/ignore", "");  // no body at all: one click
     ASSERT_EQ(ignored.status, 200u) << ignored.body;
     const auto decision = json(ignored).at("ignored");
-    EXPECT_EQ(decision.at("by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(decision.at("by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(decision.at("reason").as_string(), "");
     EXPECT_EQ(json(ignored).at("draft").at("status").as_string(), "cancelled");
     EXPECT_EQ(json(ignored).at("draft").at("status_reason").as_string(), "a person decided that this review needs no reply");
@@ -416,7 +416,7 @@ TEST_F(RepliesApi, EscalationsAreListedAssignedAndClosed) {
     EXPECT_EQ(error_code(post(path + "/assign", R"({"assignee_id": 424242})")), "user_not_found");
     const auto assigned = post(path + "/assign", boost::json::serialize(boost::json::object{{"assignee_id", me}}));
     ASSERT_EQ(assigned.status, 200u) << assigned.body;
-    EXPECT_EQ(json(assigned).at("assignee").at("email").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(assigned).at("assignee").at("email").as_string(), "staff@heyponi.com");
     EXPECT_EQ(read("/api/escalations?assignee_id=" + std::to_string(me)).at("total").as_int64(), 1);
     EXPECT_EQ(json(post(path + "/assign", R"({"assignee_id": null})")).at("assignee").is_null(), true);
 
@@ -425,7 +425,7 @@ TEST_F(RepliesApi, EscalationsAreListedAssignedAndClosed) {
     ASSERT_EQ(closed.status, 200u) << closed.body;
     EXPECT_EQ(json(closed).at("status").as_string(), "closed");
     EXPECT_EQ(json(closed).at("close_reason").as_string(), "no_response");
-    EXPECT_EQ(json(closed).at("closed_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(json(closed).at("closed_by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(error_code(post(path + "/close", R"({"reason": "resolved"})")), "escalation_closed");
     EXPECT_EQ(error_code(post(path + "/assign", R"({"assignee_id": null})")), "escalation_closed");
     EXPECT_EQ(read("/api/escalations?status=open").at("total").as_int64(), 1);
@@ -441,13 +441,13 @@ TEST_F(RepliesApi, ADisabledAssigneeStaysAssignedAndShowsSo) {
     draft_for("hurt", "ONE", "The therapist pressed so hard that my neck has hurt for a week.");
     const auto id = read("/api/escalations").at("items").at(0).at("id").as_int64();
     const auto path = "/api/escalations/" + std::to_string(id);
-    sign_in(staff("other@xvisionmediaus.com"));
-    const auto colleague = value<std::int64_t>("SELECT id FROM users WHERE email = 'other@xvisionmediaus.com'");
+    sign_in(staff("other@heyponi.com"));
+    const auto colleague = value<std::int64_t>("SELECT id FROM users WHERE email = 'other@heyponi.com'");
     const auto assign = boost::json::serialize(boost::json::object{{"assignee_id", colleague}});
     ASSERT_EQ(post(path + "/assign", assign).status, 200u);
     EXPECT_EQ(read(path).at("assignee").at("status").as_string(), "active");
 
-    exec("UPDATE users SET status = 'disabled' WHERE email = 'other@xvisionmediaus.com'");
+    exec("UPDATE users SET status = 'disabled' WHERE email = 'other@heyponi.com'");
     const auto shown = read(path);
     EXPECT_EQ(shown.at("assignee").at("id").as_int64(), colleague) << "still assigned";
     EXPECT_EQ(shown.at("assignee").at("status").as_string(), "disabled");
@@ -457,7 +457,7 @@ TEST_F(RepliesApi, ADisabledAssigneeStaysAssignedAndShowsSo) {
 
 // The owner's rule: a disabled person stays visible to their colleagues wherever they did something.
 TEST_F(RepliesApi, ADisabledPersonStillNamesWhatTheyDid) {
-    constexpr std::string_view kColleague = "other@xvisionmediaus.com";
+    constexpr std::string_view kColleague = "other@heyponi.com";
     const auto draft_id = draft_for();
     llm_.analyzer = FakeLlm::always(kSevere);
     draft_for("hurt", "ONE", "The therapist pressed so hard that my neck has hurt for a week.");
@@ -506,12 +506,12 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
         EXPECT_EQ(error_code(refused), "invalid_request") << type;
     }
     const auto created = post("/api/notification-rules",
-                              R"({"event_type": "approval_needed", "location_id": )" + location + R"(, "recipients": ["Team@XVisionMediaUS.com"]})");
+                              R"({"event_type": "approval_needed", "location_id": )" + location + R"(, "recipients": ["Team@HeyPoni.com"]})");
     ASSERT_EQ(created.status, 201u) << created.body;
     const auto rule = json(created);
     const auto path = "/api/notification-rules/" + std::to_string(rule.at("id").as_int64());
     EXPECT_EQ(rule.at("location_title").as_string(), "LU DREAM SPA - Chelsea");
-    EXPECT_EQ(rule.at("recipients").as_array().at(0).as_string(), "team@xvisionmediaus.com");
+    EXPECT_EQ(rule.at("recipients").as_array().at(0).as_string(), "team@heyponi.com");
     EXPECT_EQ(error_code(post("/api/notification-rules",
                               R"({"event_type": "approval_needed", "location_id": )" + location + R"(, "recipients": ["b@example.com"]})")),
               "rule_exists");
@@ -525,13 +525,13 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
     ASSERT_EQ(log.at("total").as_int64(), 1);
     EXPECT_EQ(log.at("items").as_array().at(0).at("status").as_string(), "not_sent");
     EXPECT_EQ(log.at("items").as_array().at(0).at("status_reason").as_string(), "email sending is switched off");
-    EXPECT_EQ(log.at("items").as_array().at(0).at("recipient").as_string(), "team@xvisionmediaus.com");
+    EXPECT_EQ(log.at("items").as_array().at(0).at("recipient").as_string(), "team@heyponi.com");
     EXPECT_TRUE(log.at("items").as_array().at(0).at("escalation_id").is_null()) << "a draft's event is not about an escalation";
     EXPECT_EQ(read("/api/notification-deliveries?escalation_id=1").at("total").as_int64(), 0);
     EXPECT_EQ(get("/api/notification-deliveries?escalation_id=first", browser_).status, 400u);
     EXPECT_TRUE(channel_.sent.empty());
 
-    const auto changed = patch_current(path, R"({"recipients": ["team@xvisionmediaus.com", "owner@xvisionmediaus.com"], "enabled": false})");
+    const auto changed = patch_current(path, R"({"recipients": ["team@heyponi.com", "owner@heyponi.com"], "enabled": false})");
     ASSERT_EQ(changed.status, 200u) << changed.body;
     EXPECT_FALSE(json(changed).at("enabled").as_bool());
     EXPECT_EQ(patch_current(path, R"({"recipients": ["broken@"]})").status, 400u);
@@ -540,12 +540,12 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
     ASSERT_EQ(patch_current("/api/system/settings", R"({"email_sending_enabled": true})").status, 200u);
     EXPECT_EQ(audited("email_sending.enabled"), 1);
     EXPECT_EQ(post("/api/notifications/test", R"({"recipient": "nope"})").status, 400u);
-    const auto test_message = post("/api/notifications/test", R"({"recipient": "owner@xvisionmediaus.com"})");
+    const auto test_message = post("/api/notifications/test", R"({"recipient": "owner@heyponi.com"})");
     ASSERT_EQ(test_message.status, 202u) << test_message.body;
     EXPECT_EQ(json(test_message).at("status").as_string(), "pending");
     run_jobs();
     ASSERT_EQ(channel_.sent.size(), 1u);
-    EXPECT_EQ(channel_.sent[0].recipient, "owner@xvisionmediaus.com");
+    EXPECT_EQ(channel_.sent[0].recipient, "owner@heyponi.com");
     EXPECT_EQ(read("/api/notification-deliveries?status=sent").at("total").as_int64(), 1);
     EXPECT_EQ(get("/api/notification-deliveries?status=lost", browser_).status, 400u);
 
@@ -564,7 +564,7 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
 
 // D-108: a rule is changed and removed only against the ETag of what the person read.
 TEST_F(RepliesApi, ARuleIsChangedAndRemovedOnlyAgainstItsCurrentEtag) {
-    const auto created = post("/api/notification-rules", R"({"event_type": "escalation", "recipients": ["team@xvisionmediaus.com"]})");
+    const auto created = post("/api/notification-rules", R"({"event_type": "escalation", "recipients": ["team@heyponi.com"]})");
     ASSERT_EQ(created.status, 201u) << created.body;
     const auto path = "/api/notification-rules/" + std::to_string(json(created).at("id").as_int64());
     const auto read_tag = etag(path, browser_);
@@ -574,11 +574,11 @@ TEST_F(RepliesApi, ARuleIsChangedAndRemovedOnlyAgainstItsCurrentEtag) {
     const auto changed = patch(path, R"({"enabled": false})", if_match(read_tag));
     ASSERT_EQ(changed.status, 200u) << changed.body;
     EXPECT_NE(header(changed, "ETag"), read_tag);
-    const auto stale = patch(path, R"({"recipients": ["owner@xvisionmediaus.com"]})", if_match(read_tag));
+    const auto stale = patch(path, R"({"recipients": ["owner@heyponi.com"]})", if_match(read_tag));
     EXPECT_EQ(stale.status, 412u);
     EXPECT_EQ(error_code(stale), "precondition_failed");
     EXPECT_EQ(del(path, if_match(read_tag)).status, 412u) << "a removal by someone who has not seen the change";
-    EXPECT_EQ(read(path).at("recipients").as_array().at(0).as_string(), "team@xvisionmediaus.com");
+    EXPECT_EQ(read(path).at("recipients").as_array().at(0).as_string(), "team@heyponi.com");
     EXPECT_EQ(del(path, if_match(header(changed, "ETag"))).status, 204u);
     EXPECT_EQ(audited("notification_rule.update") + audited("notification_rule.delete"), 2);
 }
@@ -728,7 +728,7 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(done.at("status").as_string(), "passed") << done.at("summary");
     EXPECT_EQ(done.at("real_reviews").as_int64(), 1);
     EXPECT_EQ(done.at("cases_done").as_int64(), done.at("cases_total").as_int64());
-    EXPECT_EQ(done.at("started_by").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(done.at("started_by").as_string(), "staff@heyponi.com");
     const auto& cases = done.at("cases").as_array();
     ASSERT_FALSE(cases.empty());
     const auto& own = cases.back();

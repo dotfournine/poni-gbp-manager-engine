@@ -11,7 +11,7 @@ using namespace poni;
 
 namespace {
 
-constexpr std::string_view kColleague = "other@xvisionmediaus.com";
+constexpr std::string_view kColleague = "other@heyponi.com";
 
 class UsersApi : public test::ApiTest {
 protected:
@@ -43,8 +43,8 @@ TEST_F(UsersApi, TheListIsByStatusAndTheDefaultIsWhoCanBeAssigned) {
     EXPECT_TRUE(read("/api/users?status=disabled").at("items").as_array().empty());
 
     disable(kColleague);
-    EXPECT_EQ(emails("/api/users"), std::vector<std::string>{"staff@xvisionmediaus.com"});
-    EXPECT_EQ(emails("/api/users?status=active"), std::vector<std::string>{"staff@xvisionmediaus.com"});
+    EXPECT_EQ(emails("/api/users"), std::vector<std::string>{"staff@heyponi.com"});
+    EXPECT_EQ(emails("/api/users?status=active"), std::vector<std::string>{"staff@heyponi.com"});
     EXPECT_EQ(emails("/api/users?status=disabled"), std::vector<std::string>{std::string(kColleague)});
     EXPECT_EQ(read("/api/users?status=disabled").at("items").at(0).at("status").as_string(), "disabled");
     EXPECT_EQ(emails("/api/users?status=all").size(), 2u);

@@ -48,7 +48,7 @@ protected:
           }) {}
 
     // What the connected mailbox's address is, as the email channel asks for it before every message (D-100).
-    std::expected<std::string, std::string> mailbox_ = std::string("host@xvisionmediaus.com");
+    std::expected<std::string, std::string> mailbox_ = std::string("gbp@heyponi.com");
     google::CachedTokenSource tokens_;
     google::Api api_{http_, tokens_, limiter_};
     gbp::HttpReplyWriter writer_;
@@ -696,12 +696,12 @@ TEST(OutboundPatch, NoHeaderTurnsAnotherRequestIntoAPatchOrThePatchIntoAnotherRe
 // ---- email ----------------------------------------------------------------------------
 
 TEST_F(WritePath, AnEmailIsPlainTextAndNothingInItCanAddAHeader) {
-    const auto mime = notify::build_mime({.address = "host@xvisionmediaus.com", .name = "PONI GBP Manager"}, "owner@xvisionmediaus.com",
+    const auto mime = notify::build_mime({.address = "gbp@heyponi.com", .name = "PONI GBP Manager"}, "owner@heyponi.com",
                                          "Escalation: 路梦养生馆\r\nBcc: evil@example.com",
                                          "Review:\nGreat place.\r\nBcc: evil@example.com\n\n<script>alert(1)</script> 很好");
     const auto headers = mime.substr(0, mime.find("\r\n\r\n"));
-    EXPECT_THAT(headers, HasSubstr("To: <owner@xvisionmediaus.com>\r\n"));
-    EXPECT_THAT(headers, HasSubstr("<host@xvisionmediaus.com>\r\n"));
+    EXPECT_THAT(headers, HasSubstr("To: <owner@heyponi.com>\r\n"));
+    EXPECT_THAT(headers, HasSubstr("<gbp@heyponi.com>\r\n"));
     EXPECT_THAT(headers, HasSubstr("Content-Type: text/plain; charset=UTF-8"));
     EXPECT_THAT(headers, Not(HasSubstr("Bcc"))) << "the subject is encoded, so its line break starts no header";
     EXPECT_THAT(headers, Not(HasSubstr("evil@example.com")));
@@ -718,15 +718,15 @@ TEST_F(WritePath, AnEmailIsPlainTextAndNothingInItCanAddAHeader) {
 TEST_F(WritePath, GmailSendIsAPostWithTheMessageBase64UrlEncoded) {
     http_.reply(200, std::string(kTokenOk));
     http_.reply(200, R"({"id": "m1"})");
-    const auto sent = await(gmail_.send({.recipient = "owner@xvisionmediaus.com", .subject = "Test", .body = "Hello."}));
+    const auto sent = await(gmail_.send({.recipient = "owner@heyponi.com", .subject = "Test", .body = "Hello."}));
     ASSERT_TRUE(sent);
     const auto& request = http_.requests[1];
     EXPECT_EQ(request.method, http::ClientMethod::post);
     EXPECT_EQ(std::string_view(request.url.buffer()), "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
     const auto raw = core::base64_decode(std::string(boost::json::parse(request.body).at("raw").as_string()));
     ASSERT_TRUE(raw);
-    EXPECT_THAT(*raw, HasSubstr("To: <owner@xvisionmediaus.com>"));
-    EXPECT_THAT(*raw, HasSubstr("<host@xvisionmediaus.com>\r\n"));
+    EXPECT_THAT(*raw, HasSubstr("To: <owner@heyponi.com>"));
+    EXPECT_THAT(*raw, HasSubstr("<gbp@heyponi.com>\r\n"));
     EXPECT_EQ(mime_body(*raw), "Hello.");
 }
 
@@ -738,17 +738,17 @@ TEST_F(WritePath, GmailSendsFromTheConnectedMailboxAndFromNothingElse) {
         const auto at = raw.find("From: ");
         return raw.substr(at, raw.find("\r\n", at) - at);
     };
-    mailbox_ = std::string("alerts@xvisionus.com");
+    mailbox_ = std::string("alerts@second.example");
     http_.reply(200, std::string(kTokenOk));
     http_.reply(200, R"({"id": "m1"})");
     ASSERT_TRUE(await(gmail_.send({"a@example.com", "s", "b"})));
-    EXPECT_THAT(from_of(http_.requests.back()), testing::EndsWith(" <alerts@xvisionus.com>"));
+    EXPECT_THAT(from_of(http_.requests.back()), testing::EndsWith(" <alerts@second.example>"));
 
     // Another mailbox was connected: the next message is sent from it, without a restart.
-    mailbox_ = std::string("host@xvisionmediaus.com");
+    mailbox_ = std::string("gbp@heyponi.com");
     http_.reply(200, R"({"id": "m2"})");
     ASSERT_TRUE(await(gmail_.send({"a@example.com", "s", "b"})));
-    EXPECT_THAT(from_of(http_.requests.back()), testing::EndsWith(" <host@xvisionmediaus.com>"));
+    EXPECT_THAT(from_of(http_.requests.back()), testing::EndsWith(" <gbp@heyponi.com>"));
 
     // No address known: nothing is sent, not even a token is asked for, and the reason goes to the delivery log.
     mailbox_ = std::unexpected(std::string("the sending mailbox was connected before the engine kept its address"));
@@ -774,7 +774,7 @@ TEST_F(WritePath, GmailFailuresAreSortedIntoRetryRefusedAndNotSignedIn) {
         co_return std::unexpected(google::not_configured("the sending mailbox is not signed in"));
     }));
     notify::GmailChannel unsigned_channel({http_, nobody, limiter_}, "PONI", []() -> boost::asio::awaitable<std::expected<std::string, std::string>> {
-        co_return std::string("host@xvisionmediaus.com");
+        co_return std::string("gbp@heyponi.com");
     });
     const auto before = http_.requests.size();
     EXPECT_EQ(await(unsigned_channel.send({"a@example.com", "s", "b"})).error().kind, Kind::not_configured);

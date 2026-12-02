@@ -74,7 +74,7 @@ TEST_F(Api, ClientsAreCreatedChangedArchivedAndAudited) {
     EXPECT_EQ(log[0].at("action").as_string(), "client.archive");
     EXPECT_EQ(log[1].at("action").as_string(), "client.update");
     EXPECT_EQ(log[2].at("action").as_string(), "client.create");
-    EXPECT_EQ(log[1].at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(log[1].at("actor").as_string(), "staff@heyponi.com");
     EXPECT_EQ(log[1].at("before").at("name").as_string(), "LU DREAM SPA");
     EXPECT_EQ(log[1].at("after").at("name").as_string(), "LU DREAM SPA 路梦养生馆");
     EXPECT_EQ(log[1].at("object_id").as_string(), std::to_string(id));
@@ -147,7 +147,7 @@ TEST_F(Api, DeletingAClientUnlinksItsLocationsAndChangesNothingElse) {
     EXPECT_EQ(read(std::format("/api/reports/{}", report)).at("location_id").as_int64(), spa) << "the location's report stays";
     const auto entry = read("/api/audit-log?action=client.delete").at("items").at(0);
     EXPECT_EQ(entry.at("object_id").as_string(), std::to_string(client));
-    EXPECT_EQ(entry.at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(entry.at("actor").as_string(), "staff@heyponi.com");
     EXPECT_EQ(entry.at("before").at("name").as_string(), "LU DREAM SPA");
     EXPECT_EQ(entry.at("before").at("notes").as_string(), "Two shops");
     EXPECT_EQ(boost::json::serialize(entry.at("before").at("location_ids")), std::format("[{},{}]", spa, buffet));
@@ -383,7 +383,7 @@ TEST_F(Api, ALocationIsSwitchedOnAndOffByAPerson) {
     EXPECT_TRUE(json(on).at("enabled").as_bool());
     EXPECT_TRUE(json(on).at("client_id").is_null());
     EXPECT_EQ(read("/api/locations?enabled=true").at("total").as_int64(), 1);
-    EXPECT_EQ(read("/api/audit-log?action=location.enable").at("items").at(0).at("actor").as_string(), "staff@xvisionmediaus.com");
+    EXPECT_EQ(read("/api/audit-log?action=location.enable").at("items").at(0).at("actor").as_string(), "staff@heyponi.com");
     jobs::Sync sync(db(), clock_, gbp_, places_, queue(), {});
     await(sync.poll_reviews());
     EXPECT_EQ(count(std::format("jobs WHERE kind = 'reviews.full_sync' AND (payload->>'location_id')::bigint = {}", spa)), 1);
@@ -511,7 +511,7 @@ TEST_F(Api, DiscoveryCanBeRequestedAndRunsAsAJob) {
     EXPECT_EQ(response.status, 202u);
     EXPECT_TRUE(json(response).at("enqueued").as_bool());
     EXPECT_EQ(count("jobs WHERE kind = 'locations.discover' AND status = 'queued'"), 1);
-    EXPECT_EQ(count("audit_log WHERE action = 'location.discovery_requested' AND actor = 'staff@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'location.discovery_requested' AND actor = 'staff@heyponi.com'"), 1);
 }
 
 // ---- reviews ---------------------------------------------------------------------

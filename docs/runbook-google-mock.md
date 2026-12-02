@@ -28,7 +28,7 @@ PONI_SECRET_KEY=$(openssl rand -base64 32)
 PONI_GOOGLE_MOCK_URL=http://127.0.0.1:8090
 PONI_GBP_OAUTH_CLIENT_ID=mock-client
 PONI_GBP_OAUTH_CLIENT_SECRET=mock-secret
-PONI_SIGNIN_DOMAINS=example.com
+PONI_SIGNIN_DOMAIN=example.com
 PONI_LOCATION_DISCOVERY_INTERVAL_S=60
 PONI_REVIEW_POLL_TICK_S=10
 PONI_REVIEW_POLL_INTERVAL_S=60
@@ -40,7 +40,7 @@ PONI_PUBLIC_FOLDER_URL=http://127.0.0.1:8088
 EOF
 ```
 
-`PONI_SIGNIN_DOMAINS=example.com` is for the Workspace directory's connection, which is refused for an address outside the sign-in domains, and for making the directory's people users (step 8); the mock's administrator is `mock-owner@example.com`, and development sign-in does not read the setting. `PONI_STAFF_CHECK_INTERVAL_S=60` runs the staff check every minute instead of every five (60 is the shortest it takes), and `PONI_REVIEW_POLL_INTERVAL_S=60` polls each location's reviews every minute instead of every two (D-112; 60 is the shortest it takes too). A `mock.env` made before needs those three lines added. No Places key is needed against the mock: the engine sends a fixed stand-in, and the mock takes any key.
+`PONI_SIGNIN_DOMAIN=example.com` is for the Workspace directory's connection, which is refused for an address outside the sign-in domain, and for making the directory's people users (step 8); the mock's administrator is `mock-owner@example.com`, and development sign-in does not read the setting. `PONI_STAFF_CHECK_INTERVAL_S=60` runs the staff check every minute instead of every five (60 is the shortest it takes), and `PONI_REVIEW_POLL_INTERVAL_S=60` polls each location's reviews every minute instead of every two (D-112; 60 is the shortest it takes too). A `mock.env` made before needs those three lines added. No Places key is needed against the mock: the engine sends a fixed stand-in, and the mock takes any key.
 
 The public folder is served on 127.0.0.1:8088 so that the dashboard can show a report's page (D-105). Start the server once (from the repository's root):
 

@@ -84,7 +84,7 @@ services:
       # the Google sign-in redirect address.
       PONI_PUBLIC_URL: https://${PONI_SITE_ADDRESS}
       PONI_SECRET_KEY: ${PONI_SECRET_KEY:?set PONI_SECRET_KEY (openssl rand -base64 32)}
-      PONI_SIGNIN_DOMAINS: ${PONI_SIGNIN_DOMAINS:-xvisionmediaus.com,xvisionus.com}
+      PONI_SIGNIN_DOMAIN: ${PONI_SIGNIN_DOMAIN:-heyponi.com}
       PONI_GOOGLE_SIGNIN_CLIENT_ID: ${PONI_GOOGLE_SIGNIN_CLIENT_ID:-}
       PONI_GOOGLE_SIGNIN_CLIENT_SECRET: ${PONI_GOOGLE_SIGNIN_CLIENT_SECRET:-}
       # The web OAuth client through which the GBP managing account and the

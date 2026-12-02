@@ -66,7 +66,7 @@ public:
     // Reads the public address (the OAuth client must list <public_url>/api/connections/gbp/callback,
     // .../gmail/callback and .../workspace/callback among its redirect addresses), the OAuth client the
     // three accounts sign in through (PONI_GBP_OAUTH_CLIENT_ID and _SECRET), the key (without
-    // PONI_SECRET_KEY a token can't be encrypted, so nothing can be connected), the sign-in domains (the
+    // PONI_SECRET_KEY a token can't be encrypted, so nothing can be connected), the sign-in domain (the
     // only ones "workspace" accepts an address of), the session lifetime and the Google mock (its consent
     // page instead of Google's, D-087) from `config`, which must outlive the service.
     ConnectService(db::Database& db, const core::Clock& clock, Client& http, core::RateLimiter& limiter, const core::Config& config,

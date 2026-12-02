@@ -59,12 +59,11 @@ inline constexpr std::string_view kSignInApi = "google.signin";
 
 class GoogleProvider final : public Provider {
 public:
-    // `hosted_domains` only shapes the hint Google gets so its account chooser
-    // offers the right accounts: the one domain, or "any Workspace account"
-    // when there are several. It is not the check: the caller verifies the
+    // `hosted_domain` only shapes the hint Google gets so its account chooser
+    // offers the right accounts. It is not the check: the caller verifies the
     // returned identity's domain itself.
     GoogleProvider(http::Client& http, const core::Clock& clock, core::RateLimiter& limiter, std::string client_id,
-                   std::string client_secret, std::vector<std::string> hosted_domains);
+                   std::string client_secret, std::string hosted_domain);
 
     std::string authorization_url(const AuthorizationRequest& request) const override;
     boost::asio::awaitable<std::expected<Identity, std::string>> redeem(std::string code, std::string code_verifier,
@@ -77,7 +76,7 @@ private:
     core::RateLimiter& limiter_;
     std::string client_id_;
     std::string client_secret_;
-    std::vector<std::string> hosted_domains_;
+    std::string hosted_domain_;
 };
 
 // Checks an ID token's claims (issuer, audience, expiry, nonce) and maps

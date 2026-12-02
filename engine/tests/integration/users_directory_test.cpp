@@ -21,7 +21,7 @@ namespace {
 
 // A Google account's id: 21 digits, as a sign-in's `sub` and the directory's id are.
 constexpr std::string_view kRobin = "100000000000000000042";
-constexpr std::string_view kRobinEmail = "robin.newhire@xvisionmediaus.com";
+constexpr std::string_view kRobinEmail = "robin.newhire@heyponi.com";
 
 constexpr std::string_view kSevere = R"({
     "language": "en", "script": "Latn", "sentiment": "negative", "contains_complaint": true, "topics": [], "items": [],
@@ -42,7 +42,7 @@ protected:
     void connect() {
         tx([&](pqxx::work& tx) {
             repo::save_oauth_credentials(tx, box_, repo::kWorkspaceCredential, {"client", "secret", "1//refresh"},
-                                         "admin@xvisionmediaus.com", clock_.now());
+                                         "admin@heyponi.com", clock_.now());
         });
     }
 
@@ -98,7 +98,7 @@ protected:
         return {.subject = std::string(kRobin),
                 .email = std::string(kRobinEmail),
                 .email_verified = true,
-                .hosted_domain = "xvisionmediaus.com",
+                .hosted_domain = "heyponi.com",
                 .name = "Robin Newhire",
                 .picture_url = "https://lh3.googleusercontent.com/a/robin"};
     }
@@ -111,20 +111,20 @@ protected:
 }  // namespace
 
 TEST_F(UsersDirectory, TheSearchFindsByNameAndAddressWithoutCaseSortedAndSaysWhoIsAUser) {
-    list("100000000000000000043", "sam.brooks@xvisionus.com", "Sam Lee");  // by the address
-    list("100000000000000000044", "aaron.ross@xvisionmediaus.com", "aaron Ross");
-    list("100000000000000000045", "avery.stone@xvisionmediaus.com", "Avery Stone");  // no "ro" anywhere
+    list("100000000000000000043", "sam.brooks@heyponi.com", "Sam Lee");  // by the address
+    list("100000000000000000044", "aaron.ross@heyponi.com", "aaron Ross");
+    list("100000000000000000045", "avery.stone@heyponi.com", "Avery Stone");  // no "ro" anywhere
     const auto aaron = stored("INSERT INTO users (google_sub, email, name, created_at, last_login_at) "
-                              "VALUES ('100000000000000000044', 'aaron.ross@xvisionmediaus.com', 'aaron Ross', now(), now()) RETURNING id");
+                              "VALUES ('100000000000000000044', 'aaron.ross@heyponi.com', 'aaron Ross', now(), now()) RETURNING id");
 
     const auto answer = search("RO");
     ASSERT_EQ(answer.status, 200u) << answer.body;
     const auto items = json(answer).at("items").as_array();
     ASSERT_EQ(items.size(), 3u);
     // By the name without case: "aaron Ross" first, where a sort by bytes would put it last.
-    EXPECT_EQ(items[0].at("email").as_string(), "aaron.ross@xvisionmediaus.com");
+    EXPECT_EQ(items[0].at("email").as_string(), "aaron.ross@heyponi.com");
     EXPECT_EQ(items[1].at("email").as_string(), kRobinEmail);
-    EXPECT_EQ(items[2].at("email").as_string(), "sam.brooks@xvisionus.com");
+    EXPECT_EQ(items[2].at("email").as_string(), "sam.brooks@heyponi.com");
     EXPECT_EQ(items[0].at("user_id").as_int64(), aaron);
     EXPECT_TRUE(items[1].at("user_id").is_null());
     EXPECT_EQ(items[1].at("directory_id").as_string(), kRobin);
@@ -137,21 +137,21 @@ TEST_F(UsersDirectory, TheSearchFindsByNameAndAddressWithoutCaseSortedAndSaysWho
 }
 
 TEST_F(UsersDirectory, TheSearchLeavesOutTheSuspendedTheArchivedAndOtherDomains) {
-    list("100000000000000000050", "rory.here@xvisionmediaus.com", "Rory Here");
-    list("100000000000000000051", "rory.suspended@xvisionmediaus.com", "Rory Suspended", true);
-    list("100000000000000000052", "rory.archived@xvisionmediaus.com", "Rory Archived", false, true);
+    list("100000000000000000050", "rory.here@heyponi.com", "Rory Here");
+    list("100000000000000000051", "rory.suspended@heyponi.com", "Rory Suspended", true);
+    list("100000000000000000052", "rory.archived@heyponi.com", "Rory Archived", false, true);
     list("100000000000000000053", "rory@example.com", "Rory Outside");
-    EXPECT_EQ(emails("rory"), std::vector<std::string>{"rory.here@xvisionmediaus.com"});
+    EXPECT_EQ(emails("rory"), std::vector<std::string>{"rory.here@heyponi.com"});
 }
 
 TEST_F(UsersDirectory, TheSearchAnswersAtMostFifty) {
     for (int i = 0; i < 60; ++i) {
-        list(std::format("2{:020d}", i), std::format("person.{:02d}@xvisionmediaus.com", i), std::format("Person {:02d}", 59 - i));
+        list(std::format("2{:020d}", i), std::format("person.{:02d}@heyponi.com", i), std::format("Person {:02d}", 59 - i));
     }
     const auto found = emails("person");
     ASSERT_EQ(found.size(), 50u);
-    EXPECT_EQ(found.front(), "person.59@xvisionmediaus.com") << "Person 00";
-    EXPECT_EQ(found.back(), "person.10@xvisionmediaus.com") << "Person 49";
+    EXPECT_EQ(found.front(), "person.59@heyponi.com") << "Person 00";
+    EXPECT_EQ(found.back(), "person.10@heyponi.com") << "Person 49";
 }
 
 TEST_F(UsersDirectory, TheSearchRefusesABadQueryAndAnswersNoListWithoutADirectory) {
@@ -196,7 +196,7 @@ TEST_F(UsersDirectory, APersonIsMadeAUserFromTheDirectorysOwnEntry) {
     EXPECT_EQ(count(where + "AND last_login_at IS NULL AND picture_url IS NULL AND status = 'active'"), 1) << "no sign-in yet";
     EXPECT_EQ(count(where + std::format("AND created_at = '{}'::timestamptz", db::to_timestamptz(clock_.now()))), 1) << "the engine's clock";
     EXPECT_EQ(count(std::format("sessions WHERE user_id = {}", id)), 0);
-    EXPECT_EQ(count(std::format("audit_log WHERE action = 'user.create' AND actor_type = 'user' AND actor = 'staff@xvisionmediaus.com' "
+    EXPECT_EQ(count(std::format("audit_log WHERE action = 'user.create' AND actor_type = 'user' AND actor = 'staff@heyponi.com' "
                                 "AND object_type = 'user' AND object_id = '{}' AND after->>'email' = '{}' "
                                 "AND after->>'directory_id' = '{}' AND after->>'source' = 'directory'",
                                 id, kRobinEmail, kRobin)),
@@ -228,8 +228,8 @@ TEST_F(UsersDirectory, TheSamePersonAgainIsTheSameUser) {
 
 TEST_F(UsersDirectory, TheRequestCannotNameThePerson) {
     const auto before = users();
-    for (const auto* body : {R"({"directory_id": "100000000000000000042", "email": "someone.else@xvisionmediaus.com"})",
-                             R"({"directory_id": "100000000000000000042", "name": "Someone Else"})", R"({"email": "robin.newhire@xvisionmediaus.com"})"}) {
+    for (const auto* body : {R"({"directory_id": "100000000000000000042", "email": "someone.else@heyponi.com"})",
+                             R"({"directory_id": "100000000000000000042", "name": "Someone Else"})", R"({"email": "robin.newhire@heyponi.com"})"}) {
         const auto refused = post("/api/users", body);
         EXPECT_EQ(refused.status, 400u) << body;
         EXPECT_EQ(error_code(refused), "invalid_request") << body;
@@ -239,8 +239,8 @@ TEST_F(UsersDirectory, TheRequestCannotNameThePerson) {
 }
 
 TEST_F(UsersDirectory, NobodyInactiveOrOfAnotherDomainOrUnknownIsMadeAUser) {
-    list("100000000000000000060", "sus.pended@xvisionmediaus.com", "Sus Pended", true);
-    list("100000000000000000061", "ar.chived@xvisionmediaus.com", "Ar Chived", false, true);
+    list("100000000000000000060", "sus.pended@heyponi.com", "Sus Pended", true);
+    list("100000000000000000061", "ar.chived@heyponi.com", "Ar Chived", false, true);
     list("100000000000000000062", "out.side@example.com", "Out Side");
     const auto before = users();
     const auto refused = [&](std::string_view id, unsigned status, std::string_view code) {
@@ -262,7 +262,7 @@ TEST_F(UsersDirectory, NobodyInactiveOrOfAnotherDomainOrUnknownIsMadeAUser) {
 }
 
 TEST_F(UsersDirectory, AnIdThatIsNotPlainIsRefusedBeforeTheDirectoryIsRead) {
-    for (const auto* id : {"someone@xvisionmediaus.com", "..", "", "1/2"}) {
+    for (const auto* id : {"someone@heyponi.com", "..", "", "1/2"}) {
         const auto refused = create(id);
         EXPECT_EQ(refused.status, 400u) << id;
         EXPECT_EQ(error_code(refused), "invalid_request") << id;
@@ -323,10 +323,10 @@ TEST_F(UsersDirectory, ThePersonsFirstSignInFromThePhoneAppFindsTheRow) {
 }
 
 TEST_F(UsersDirectory, ABearerTokenMaySearchAndCreate) {
-    const auto token = app_sign_in(staff("colleague@xvisionmediaus.com"));
+    const auto token = app_sign_in(staff("colleague@heyponi.com"));
     ASSERT_FALSE(token.empty());
     EXPECT_EQ(as_app(verb::get, "/api/users/directory?q=robin", token).status, 200u);
     const auto made = as_app(verb::post, "/api/users", token, std::format(R"({{"directory_id": "{}"}})", kRobin));
     ASSERT_EQ(made.status, 201u) << made.body;
-    EXPECT_EQ(count("audit_log WHERE action = 'user.create' AND actor = 'colleague@xvisionmediaus.com'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'user.create' AND actor = 'colleague@heyponi.com'"), 1);
 }

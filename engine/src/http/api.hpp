@@ -60,12 +60,12 @@ namespace poni::http {
 // `advisor` asks the model for ideas and texts for local posts; `media` downloads the photos a post made at
 // Google shows, for its copy (D-114); `local_posts` reads one post from Google when a person asks (D-114 point 3).
 // `public_store` takes the photo of a local post; without one (no PONI_PUBLIC_BUCKET) a post can have no media.
-// `directory` is the Workspace directory a person finds a colleague in, and `signin_domains` the domains of the
+// `directory` is the Workspace directory a person finds a colleague in, and `signin_domain` the domain of the
 // addresses that may be made users from it (D-106 point 8).
 void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, ApiOptions options, jobs::ReviewPipeline& pipeline,
                     jobs::Reporter& reporter, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor,
                     google::MediaDownloader& media, jobs::LocalPosts& local_posts, workspace::Directory& directory,
-                    std::span<const std::string> signin_domains);
+                    const std::string& signin_domain);
 
 // The context every handler file gets (http/api_support.hpp).
 struct Api;
@@ -87,6 +87,6 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
 void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor,
                            google::MediaDownloader& media, jobs::LocalPosts& local_posts);
 // the users, and colleagues found in the Workspace directory and made users before they sign in (http/api_users.cpp).
-void add_user_routes(Router& router, const Api& api, workspace::Directory& directory, std::span<const std::string> signin_domains);
+void add_user_routes(Router& router, const Api& api, workspace::Directory& directory, const std::string& signin_domain);
 
 }  // namespace poni::http

@@ -231,7 +231,7 @@ TEST_F(LocalPostsEdit, ACorrectionOfAPostThatWasScheduledAndIsLiveStaysTheSamePo
     EXPECT_EQ(written->edit->content.summary, "Lunch special: two courses for $16.");
     EXPECT_THAT(written->edit->fields, ElementsAre("summary")) << "what the edit changes, and all it will ever write";
     EXPECT_TRUE(written->edit->media.empty());
-    EXPECT_EQ(written->edit->written_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(written->edit->written_by, "staff@heyponi.com");
     EXPECT_FALSE(written->edit->decided_by);
     EXPECT_EQ(written->edit->checks.size(), 12u);
     for (const auto& check : written->edit->checks) EXPECT_TRUE(check.passed) << check.name << ": the time it was published at has passed, and that is no fault";
@@ -244,7 +244,7 @@ TEST_F(LocalPostsEdit, ACorrectionOfAPostThatWasScheduledAndIsLiveStaysTheSamePo
     const auto approved = approve(id);
     ASSERT_TRUE(approved) << approved.error().message;
     EXPECT_EQ(approved->edit->status, "approved");
-    EXPECT_EQ(approved->edit->decided_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(approved->edit->decided_by, "staff@heyponi.com");
     EXPECT_TRUE(google_.updates.empty()) << "the approval itself sends nothing";
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.edit'"), 1);
     EXPECT_EQ(summary(id), "Lunch special: two courses for $18.");
@@ -263,7 +263,7 @@ TEST_F(LocalPostsEdit, ACorrectionOfAPostThatWasScheduledAndIsLiveStaysTheSamePo
     const auto after = shown(id);
     EXPECT_EQ(after.summary, "Lunch special: two courses for $16.");
     EXPECT_FALSE(after.edit) << "an edit Google accepted is no longer open";
-    EXPECT_EQ(after.edited_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(after.edited_by, "staff@heyponi.com");
     EXPECT_EQ(after.edited_at, now_text());
     EXPECT_EQ(after.id, before.id);
     EXPECT_EQ(after.google_name, before.google_name);
@@ -281,9 +281,9 @@ TEST_F(LocalPostsEdit, ACorrectionOfAPostThatWasScheduledAndIsLiveStaysTheSamePo
     EXPECT_EQ(problems(), 0);
 
     // Who did what: the person wrote and approved, the engine sent; the entry keeps the content before and after.
-    EXPECT_EQ(audit_entry(id, "local_post.edit_write", "actor"), "staff@xvisionmediaus.com");
+    EXPECT_EQ(audit_entry(id, "local_post.edit_write", "actor"), "staff@heyponi.com");
     EXPECT_EQ(audit_entry(id, "local_post.edit_write", "after->'edit'->>'summary'"), "Lunch special: two courses for $16.");
-    EXPECT_EQ(audit_entry(id, "local_post.edit_approve", "actor"), "staff@xvisionmediaus.com");
+    EXPECT_EQ(audit_entry(id, "local_post.edit_approve", "actor"), "staff@heyponi.com");
     EXPECT_EQ(audit_entry(id, "local_post.edit_approve", "after->'edit'->>'summary'"), "Lunch special: two courses for $16.");
     EXPECT_EQ(audit_entry(id, "local_post.edit_started", "actor"), "system:local-posts");
     EXPECT_EQ(audit_entry(id, "local_post.edit_applied", "actor"), "system:local-posts");
@@ -300,7 +300,7 @@ TEST_F(LocalPostsEdit, ACorrectionOfAPostThatWasScheduledAndIsLiveStaysTheSamePo
     await(local_posts_->enqueue_due());
     run_jobs();
     EXPECT_EQ(google_.updates.size(), 1u);
-    EXPECT_EQ(shown(id).edited_by, "staff@xvisionmediaus.com") << "a read does not undo who edited";
+    EXPECT_EQ(shown(id).edited_by, "staff@heyponi.com") << "a read does not undo who edited";
     EXPECT_EQ(summary(id), "Lunch special: two courses for $16.");
 }
 
@@ -1888,14 +1888,14 @@ TEST_F(LocalPostsEdit, TheReadOverwritesThePostAndLeavesItsEditAlone) {
 
 TEST_F(LocalPostsEdit, ASecondPersonSeesTheOpenEditReplacesADraftAndWaitsForOneThatIsOnItsWay) {
     exec("INSERT INTO users (google_sub, email, name, created_at, last_login_at) "
-         "VALUES ('sub-2', 'second@xvisionmediaus.com', 'Second Member', now(), now())");
+         "VALUES ('sub-2', 'second@heyponi.com', 'Second Member', now(), now())");
     const auto second = value<std::int64_t>("SELECT id FROM users WHERE google_sub = 'sub-2'");
-    const auto as_second = [&](auto f) { return transact(audit::Actor::user(second, "second@xvisionmediaus.com", "203.0.113.11"), f); };
+    const auto as_second = [&](auto f) { return transact(audit::Actor::user(second, "second@heyponi.com", "203.0.113.11"), f); };
     const auto id = at_google(kSpaPosts, 1, "Open late on Fridays.");
     ASSERT_TRUE(write(id, [](auto& c) { c.summary = "Open late on Saturdays."; }));
 
     // The open edit is on the post for everyone, with who wrote it.
-    EXPECT_EQ(shown(id).edit->written_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(shown(id).edit->written_by, "staff@heyponi.com");
     // While it is a draft, another person's edit replaces it, and the edit then names them.
     clock_.advance(1min);
     const auto as_it_is = shown(id).content();
@@ -1903,20 +1903,20 @@ TEST_F(LocalPostsEdit, ASecondPersonSeesTheOpenEditReplacesADraftAndWaitsForOneT
     const auto replaced = as_second(
         [&](pqxx::work& tx, audit::Writer& audit) { return repo::write_local_post_edit(tx, audit, id, sundays, as_it_is, test::kMediaBase); });
     ASSERT_TRUE(replaced) << replaced.error().message;
-    EXPECT_EQ(replaced->edit->written_by, "second@xvisionmediaus.com");
+    EXPECT_EQ(replaced->edit->written_by, "second@heyponi.com");
     EXPECT_EQ(replaced->edit->written_at, now_text());
     EXPECT_EQ(replaced->edit->content.summary, "Open late on Sundays.");
     EXPECT_EQ(count("local_post_edits"), 1) << "one open edit per post";
     EXPECT_EQ(audit_entry(id, "local_post.edit_write", "before->'edit'->>'summary'"), "Open late on Saturdays.");
     EXPECT_EQ(audit_entry(id, "local_post.edit_write", "before->>'written_by_user_id'"), std::to_string(user_));
-    EXPECT_EQ(audit_entry(id, "local_post.edit_write", "actor"), "second@xvisionmediaus.com");
+    EXPECT_EQ(audit_entry(id, "local_post.edit_write", "actor"), "second@heyponi.com");
 
     // The same content sent again is written again all the same: the edit names who sent it last, and when.
     clock_.advance(1min);
     const auto entries = audited("local_post.edit_write");
     ASSERT_TRUE(write(id, [](auto& c) { c.summary = "  Open late on Sundays. "; }));
     EXPECT_EQ(audited("local_post.edit_write"), entries + 1);
-    EXPECT_EQ(shown(id).edit->written_by, "staff@xvisionmediaus.com");
+    EXPECT_EQ(shown(id).edit->written_by, "staff@heyponi.com");
     EXPECT_EQ(shown(id).edit->written_at, now_text());
     EXPECT_EQ(shown(id).edit->content.summary, "Open late on Sundays.");
 
@@ -1938,14 +1938,14 @@ TEST_F(LocalPostsEdit, ASecondPersonSeesTheOpenEditReplacesADraftAndWaitsForOneT
 
 TEST_F(LocalPostsEdit, TheAuthorOfTheEditAndTheApproverAreBothKept) {
     exec("INSERT INTO users (google_sub, email, name, created_at, last_login_at) "
-         "VALUES ('sub-2', 'second@xvisionmediaus.com', 'Second Member', now(), now())");
+         "VALUES ('sub-2', 'second@heyponi.com', 'Second Member', now(), now())");
     const auto second = value<std::int64_t>("SELECT id FROM users WHERE google_sub = 'sub-2'");
     const auto id = sent(spa_, standard("Open late on Fridays."));
     const auto first_approval = post(id, "decided_at");
     clock_.advance(3min);
     const auto as_it_is = shown(id).content();
     const auto saturdays = changed(id, [](auto& c) { c.summary = "Open late on Saturdays."; });
-    const auto written = transact(audit::Actor::user(second, "second@xvisionmediaus.com", ""), [&](pqxx::work& tx, audit::Writer& audit) {
+    const auto written = transact(audit::Actor::user(second, "second@heyponi.com", ""), [&](pqxx::work& tx, audit::Writer& audit) {
         return repo::write_local_post_edit(tx, audit, id, saturdays, as_it_is, test::kMediaBase);
     });
     ASSERT_TRUE(written);
@@ -1955,10 +1955,10 @@ TEST_F(LocalPostsEdit, TheAuthorOfTheEditAndTheApproverAreBothKept) {
     run_jobs();
 
     const auto after = shown(id);
-    EXPECT_EQ(after.edited_by, "second@xvisionmediaus.com") << "who wrote the edit";
+    EXPECT_EQ(after.edited_by, "second@heyponi.com") << "who wrote the edit";
     EXPECT_EQ(after.edited_at, now_text()) << "and when Google accepted it";
-    EXPECT_EQ(after.created_by, "staff@xvisionmediaus.com");
-    EXPECT_EQ(after.decided_by, "staff@xvisionmediaus.com") << "who approved the post in the first place";
+    EXPECT_EQ(after.created_by, "staff@heyponi.com");
+    EXPECT_EQ(after.decided_by, "staff@heyponi.com") << "who approved the post in the first place";
     EXPECT_EQ(post(id, "decided_at"), first_approval);
     EXPECT_EQ(audit_entry(id, "local_post.edit_applied", "after->>'written_by_user_id'"), std::to_string(second));
     EXPECT_EQ(audit_entry(id, "local_post.edit_applied", "after->>'approved_by_user_id'"), std::to_string(user_));
@@ -1971,7 +1971,7 @@ TEST_F(LocalPostsEdit, ADiscardedEditIsGoneAndTheAuditLogKeepsWhatItSaid) {
     EXPECT_FALSE(has_edit(id));
     EXPECT_FALSE(shown(id).edit);
     EXPECT_EQ(summary(id), "Open late on Fridays.");
-    EXPECT_EQ(audit_entry(id, "local_post.edit_discard", "actor"), "staff@xvisionmediaus.com");
+    EXPECT_EQ(audit_entry(id, "local_post.edit_discard", "actor"), "staff@heyponi.com");
     EXPECT_EQ(audit_entry(id, "local_post.edit_discard", "before->'edit'->>'summary'"), "Open late on Saturdays.");
     EXPECT_EQ(audit_entry(id, "local_post.edit_discard", "before->>'written_by_user_id'"), std::to_string(user_));
     EXPECT_EQ(discard(id).error().code, "local_post_edit_not_open") << "there is none any more";

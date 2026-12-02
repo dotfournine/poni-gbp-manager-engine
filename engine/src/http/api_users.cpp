@@ -80,14 +80,14 @@ asio::awaitable<repo::Result<std::vector<workspace::DirectoryUser>>> read_direct
     co_return std::move(*list);
 }
 
-// A person who may be made a user: an account in use, with an address of the sign-in domains.
-bool can_be_user(const workspace::DirectoryUser& person, std::span<const std::string> signin_domains) {
-    return !person.suspended && !person.archived && address_in_domains(person.primary_email, signin_domains);
+// A person who may be made a user: an account in use, with an address of the sign-in domain.
+bool can_be_user(const workspace::DirectoryUser& person, std::string_view signin_domain) {
+    return !person.suspended && !person.archived && address_in_domain(person.primary_email, signin_domain);
 }
 
 }  // namespace
 
-void add_user_routes(Router& router, const Api& api, workspace::Directory& directory, std::span<const std::string> signin_domains) {
+void add_user_routes(Router& router, const Api& api, workspace::Directory& directory, const std::string& signin_domain) {
     router.add(verb::get, "/api/users", {Access::user, "users.list"}, [api](const Request& request) -> asio::awaitable<Response> {
         const QueryParams query(request.query);
         std::string status = "active";
@@ -100,7 +100,7 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
     // The whole list, filtered here: Google's own search matches whole words and prefixes only, and may not list a new
     // account for a day or more, and the new colleague is the very person this is for. Nothing of it is kept.
     router.add(verb::get, "/api/users/directory", {Access::user, "users.directory"},
-               [api, &directory, signin_domains](const Request& request) -> asio::awaitable<Response> {
+               [api, &directory, signin_domain](const Request& request) -> asio::awaitable<Response> {
                    const QueryParams query(request.query);
                    const std::string q(text::trim(query.get("q").value_or("")));
                    if (const auto length = text::length(q); length < 2 || length > 100) co_return invalid("\"q\" must be 2 to 100 characters.");
@@ -110,7 +110,7 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
                    const auto needle = text::ascii_lower(q);
                    std::vector<workspace::DirectoryUser> found;
                    for (auto& person : *people) {
-                       if (!can_be_user(person, signin_domains)) continue;
+                       if (!can_be_user(person, signin_domain)) continue;
                        if (!text::ascii_lower(person.full_name).contains(needle) && !text::ascii_lower(person.primary_email).contains(needle)) {
                            continue;
                        }
@@ -137,7 +137,7 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
 
     // The picker makes the user first and then assigns the escalation by the user's id: the assignment never makes users.
     router.add(verb::post, "/api/users", {Access::user, "users.create"},
-               [api, &directory, signin_domains](const Request& request) -> asio::awaitable<Response> {
+               [api, &directory, signin_domain](const Request& request) -> asio::awaitable<Response> {
                    const auto body = body_as<UserCreateBody>(request);
                    if (!body) co_return body.error();
                    if (!is_plain_id(body->directory_id)) co_return invalid("\"directory_id\" must be an id from GET /api/users/directory.");
@@ -149,8 +149,8 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
                    if (person->suspended || person->archived) {
                        co_return respond(repo::conflict("directory_user_inactive", "This account is suspended or archived at Google.").error());
                    }
-                   if (!address_in_domains(person->primary_email, signin_domains)) {
-                       co_return respond(repo::conflict("domain_not_allowed", "This address is not of the domains that may sign in.").error());
+                   if (!address_in_domain(person->primary_email, signin_domain)) {
+                       co_return respond(repo::conflict("domain_not_allowed", "This address is not of the domain that may sign in.").error());
                    }
                    const auto made = co_await api.change(request, [person = *person](pqxx::work& tx, audit::Writer& audit) {
                        return repo::create_directory_user(tx, audit, person);
