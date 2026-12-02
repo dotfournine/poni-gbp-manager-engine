@@ -92,8 +92,8 @@ protected:
     // A pass with a policy of this width, as a test leaves it.
     void pass_with(std::int64_t location, int min_stars) {
         exec(std::format("INSERT INTO go_live_runs (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
-                         "corpus_version, repeats, started_at, finished_at) "
-                         "VALUES ({}, '{}', '{{}}', 'passed', {}, 'test', 3, now(), now())",
+                         "corpus_version, kb_version, repeats, started_at, finished_at) "
+                         "VALUES ({}, '{}', '{{}}', 'passed', {}, 'test', 'test', 3, now(), now())",
                          location, fingerprint(location), min_stars));
     }
     std::string run_value(std::int64_t run_id, const std::string& column) {

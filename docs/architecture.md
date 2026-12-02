@@ -134,7 +134,7 @@ Discarding (`ready` or `failed`, never while `building`) is a person's: it marks
 
 ## 5. Data model
 
-Migrations in `engine/migrations/`, applied by `poni-tools migrate`, from `0001_baseline.sql` (D-091 point 10). Raw API payloads are `jsonb` next to the typed columns.
+Migrations in `engine/migrations/`, applied by `poni-tools migrate`: until the first deploy the one file `0001_baseline.sql`, edited in place (D-117). Raw API payloads are `jsonb` next to the typed columns; lists are arrays, and lists of allowed values are domains (D-118).
 
 | Area | Tables |
 | ---- | ------ |
@@ -145,7 +145,7 @@ Migrations in `engine/migrations/`, applied by `poni-tools migrate`, from `0001_
 | Replies | `reply_drafts` (draft, scheduled, approved, posting, posted, published, rejected, cancelled, superseded; model text beside a person's edit), `reply_posts` (one per PUT, at most one open per review) |
 | Local posts | `local_posts` (draft, approved, sending, sent, unknown, failed, rejected, removed, beside Google's state), `local_post_media`, `local_post_edits` (the open edit of a post at Google: draft, approved, sending) |
 | Other | `cases`, `go_live_runs` (one location's test), `go_live_cases`, `notification_rules`, `notification_deliveries`, `reports` and `report_schedules` (each names a location) |
-| Knowledge base | `kb_meta`, `kb_industries`, `kb_common`, `kb_corpus_cases`, `kb_defaults`, `kb_content_defaults`, `kb_reply_defaults`, `kb_report_defaults`, `kb_voice_templates`, `kb_model_prices` (written only by `poni-tools seed`) |
+| Knowledge base | `kb_meta`, `kb_industries`, `kb_common`, `kb_corpus_cases`, `kb_analysis_defaults`, `kb_content_defaults`, `kb_reply_defaults`, `kb_report_defaults`, `kb_voice_templates`, `kb_model_prices` (written only by `poni-tools seed`) |
 | Operations | `jobs`, `credentials` (encrypted, D-043), `integration_status`, `llm_calls`, `system_settings` (posting and email switches, the Google the database belongs to) |
 
 ## 6. Technology

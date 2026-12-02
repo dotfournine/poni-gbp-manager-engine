@@ -43,19 +43,11 @@ def cmd_migrate(args: argparse.Namespace, config: settings.Settings) -> int:
     with migrate.connect(config.database_url) as conn:
         if args.status:
             status = migrate.migration_status(conn, migrations)
-            if status.marked_baseline:
-                print("The database has migrations 0001 to 0026, which `migrate` marks as 0001_baseline.")
             print(f"{len(status.applied)} migration(s) applied, {len(status.pending)} pending.")
             for version in status.pending:
                 print(f"  pending: {version:04}_{migrations[version - 1].name}")
             return 0
-        applied = migrate.apply_migrations(
-            conn,
-            migrations,
-            on_baseline_marked=lambda: print(
-                "The database had migrations 0001 to 0026: it is marked as having 0001_baseline, nothing else changed."
-            ),
-        )
+        applied = migrate.apply_migrations(conn, migrations)
         for version in applied:
             print(f"applied migration {version:04}_{migrations[version - 1].name}")
         print(f"The database is up to date: {len(applied)} applied now, {len(migrations)} in total.")
@@ -157,6 +149,10 @@ def cmd_publish(args: argparse.Namespace, config: settings.Settings) -> int:
 
 
 def cmd_test_db(args: argparse.Namespace, config: settings.Settings) -> int:
+    if args.drop:
+        dropped = testdb.drop(config.test_database_url, args.name)
+        print(f"Dropped the test database {args.name} and its copies: {dropped} database(s).")
+        return 0
     applied, version = testdb.prepare(config.test_database_url, args.name, config.migrations_dir, config.knowledge_dir)
     print(f"Prepared the test database {args.name}: {applied} migration(s), knowledge base {version}.")
     return 0
@@ -245,9 +241,11 @@ def build_parser() -> argparse.ArgumentParser:
         "test-db",
         help="prepare the database the engine's tests start from (ctest runs this before the integration tests)",
         description="Drops and recreates a database on the server of PONI_TEST_DATABASE_URL, migrates it and seeds it. "
-        "Every engine integration test starts from a copy of it.",
+        "Every engine integration test starts from a copy of it. With --drop, drops it and its copies instead "
+        "(ctest does this after the integration tests).",
     )
     sub.add_argument("--name", default="poni_test_template", help="the database's name; must start with poni_test_")
+    sub.add_argument("--drop", action="store_true", help="drop the database and its copies instead of preparing it")
     sub.set_defaults(run=cmd_test_db)
 
     sub = commands.add_parser(

@@ -702,8 +702,9 @@ TEST_F(Api, TheStoredGbpTokenRoundTripsOnlyWithTheSameKey) {
     EXPECT_THAT(wrong_key.error(), testing::HasSubstr("another PONI_SECRET_KEY"));
 
     // Moving the ciphertext to another row doesn't make it readable there.
-    tx.exec("INSERT INTO credentials SELECT 'other', ciphertext, key_id, created_at, updated_at FROM credentials");
-    const auto moved = repo::load_credential(tx, "other");
+    tx.exec("INSERT INTO credentials (name, ciphertext, key_id, created_at, updated_at) "
+            "SELECT 'gmail', ciphertext, key_id, created_at, updated_at FROM credentials");
+    const auto moved = repo::load_credential(tx, "gmail");
     ASSERT_TRUE(moved);
-    EXPECT_FALSE(box.open(moved->ciphertext, "other"));
+    EXPECT_FALSE(box.open(moved->ciphertext, "gmail"));
 }

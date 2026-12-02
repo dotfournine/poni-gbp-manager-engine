@@ -67,9 +67,9 @@ std::string local_post_select(std::string_view base) {
     // (nothing where it takes them away), and what the post shows now where it does not.
     const auto edit = std::format(
         "(SELECT jsonb_build_object('content', p.content || coalesce((SELECT jsonb_object_agg(k.member, e.content->k.member) "
-        "FROM jsonb_array_elements_text(e.fields) AS f(name) "
-        "CROSS JOIN LATERAL (SELECT CASE f.name WHEN 'media' THEN 'media_ids' ELSE f.name END AS member) k), '{{}}'::jsonb), 'fields', e.fields, "
-        "'media', CASE WHEN NOT e.fields @> '[\"media\"]'::jsonb THEN {2} ELSE {3} END, "
+        "FROM unnest(e.fields) AS f(name) "
+        "CROSS JOIN LATERAL (SELECT CASE f.name WHEN 'media' THEN 'media_ids' ELSE f.name END AS member) k), '{{}}'::jsonb), 'fields', to_jsonb(e.fields), "
+        "'media', CASE WHEN NOT 'media' = ANY (e.fields) THEN {2} ELSE {3} END, "
         "'checks', e.checks, 'status', e.status, 'status_reason', e.status_reason, "
         "'written_by', (SELECT u.email FROM users u WHERE u.id = e.written_by), 'written_at', {0}, "
         "'decided_by', (SELECT u.email FROM users u WHERE u.id = e.decided_by), 'decided_at', {1}) "
@@ -867,11 +867,10 @@ boost::json::value content_of_post(pqxx::transaction_base& tx, std::int64_t id) 
 
 // Whether the items Google shows for the post (their names, in order) are other than those it showed
 // when the post's edit was last saved. Only an edit that changes `media` (its mask, `changes`) is
-// compared, and any other asks nothing (D-114 point 4). An edit saved before migration 0022 kept none:
-// not compared. The caller holds the post's lock.
+// compared, and any other asks nothing (D-114 point 4). The caller holds the post's lock.
 bool media_changed_at_google(pqxx::transaction_base& tx, std::int64_t id, const std::vector<std::string_view>& changes) {
     if (!std::ranges::contains(changes, std::string_view("media"))) return false;
-    return tx.query_value<bool>("SELECT e.base_google_media_names IS NOT NULL AND e.base_google_media_names IS DISTINCT FROM p.google_media_names "
+    return tx.query_value<bool>("SELECT e.base_google_media_names IS DISTINCT FROM p.google_media_names "
                                 "FROM local_post_edits e JOIN local_posts p ON p.id = e.local_post_id WHERE e.local_post_id = $1",
                                 pqxx::params{id});
 }
@@ -917,7 +916,8 @@ Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit
     // changes the media stops when they change (D-114 point 4).
     tx.exec("INSERT INTO local_post_edits (local_post_id, status, content, base_content, base_google_media_names, fields, checks, "
             "written_by, written_at) "
-            "VALUES ($1, 'draft', $2::jsonb, $3::jsonb, (SELECT google_media_names FROM local_posts WHERE id = $1), $4::jsonb, $5::jsonb, "
+            "VALUES ($1, 'draft', $2::jsonb, $3::jsonb, (SELECT google_media_names FROM local_posts WHERE id = $1), "
+            "ARRAY(SELECT e FROM jsonb_array_elements_text($4::jsonb) WITH ORDINALITY AS t(e, ord) ORDER BY ord), $5::jsonb, "
             "$6, $7::timestamptz) "
             "ON CONFLICT (local_post_id) DO UPDATE SET status = 'draft', status_reason = NULL, content = EXCLUDED.content, "
             "base_content = EXCLUDED.base_content, base_google_media_names = EXCLUDED.base_google_media_names, fields = EXCLUDED.fields, "

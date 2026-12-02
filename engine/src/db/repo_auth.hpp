@@ -76,6 +76,9 @@ void mark_integration_error(pqxx::transaction_base& tx, std::string_view name, s
 void record_integration(pqxx::transaction_base& tx, std::string_view name, const std::optional<std::string>& error, core::TimePoint now,
                         const boost::json::object& detail = {});
 
+// Pub/Sub's last message: after a pull that received one and recorded no error.
+void mark_message_received(pqxx::transaction_base& tx, std::string_view name, core::TimePoint now);
+
 // An integration_status row as the status page shows it; all empty if the integration never reported.
 struct Integration {
     std::optional<std::string> last_ok_at;

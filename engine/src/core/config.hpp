@@ -65,7 +65,7 @@ struct ApnsSettings {
 struct Config {
     // libpq connection URL. The default is the local development database
     // from deploy/docker-compose.dev.yml.
-    std::string database_url = "postgresql://poni:poni@127.0.0.1:55432/poni";
+    std::string database_url = "postgresql://poni:poni@127.0.0.1:55432/poni_gbp";
     unsigned db_pool_size = 8;
 
     std::string http_host = "127.0.0.1";

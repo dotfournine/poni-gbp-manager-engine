@@ -704,22 +704,6 @@ TEST_F(LocalPostsEdit, SavingAgainAfterAMediaStopLetsItThrough) {
     EXPECT_FALSE(has_edit(id));
 }
 
-TEST_F(LocalPostsEdit, AnEditSavedBeforeTheMigrationIsNotCompared) {
-    const auto id = with_photos({photo("A"), photo("B")});
-    const auto upload_id = upload("p/new.jpg");
-    ASSERT_TRUE(write(id, [&](auto& c) { c.media_ids = {upload_id}; }));
-    // As migration 0022 left an edit that was open: no names kept.
-    exec(std::format("UPDATE local_post_edits SET base_google_media_names = NULL WHERE local_post_id = {}", id));
-    at_google_change(id, [](auto& p) { p.media = std::vector{photo("C")}; });
-    sync(buffet_);
-    clock_.advance(1s);
-    const auto approved = approve(id);
-    ASSERT_TRUE(approved) << approved.error().code << ": " << approved.error().message;
-    run_jobs();
-    ASSERT_EQ(google_.updates.size(), 1u) << "approved and sent as before the migration";
-    EXPECT_THAT(google_.updates[0].mask, ElementsAre("media"));
-}
-
 TEST_F(LocalPostsEdit, ReorderedPhotosAtGoogleAreAChange) {
     const auto id = with_photos({photo("A"), photo("B")});
     const auto upload_id = upload("p/new.jpg");
@@ -1417,8 +1401,9 @@ TEST_F(LocalPostsEdit, AnEditNobodyApprovedIsNeverSent) {
         << "an edit that was claimed says when";
     EXPECT_THROW(exec(std::format("UPDATE local_post_edits SET content = jsonb_set(content, '{{topic_type}}', '\"alert\"') WHERE local_post_id = {}", id)),
                  pqxx::check_violation);
-    EXPECT_THROW(exec(std::format("INSERT INTO local_post_edits (local_post_id, status, content, base_content, written_by, written_at) "
-                                  "SELECT local_post_id, 'draft', content, base_content, written_by, written_at FROM local_post_edits "
+    EXPECT_THROW(exec(std::format("INSERT INTO local_post_edits (local_post_id, status, content, base_content, written_by, written_at, "
+                                  "base_google_media_names) SELECT local_post_id, 'draft', content, base_content, written_by, "
+                                  "written_at, base_google_media_names FROM local_post_edits "
                                   "WHERE local_post_id = {}",
                                   id)),
                  pqxx::unique_violation)

@@ -107,11 +107,17 @@ void record_integration(pqxx::transaction_base& tx, std::string_view name, const
     }
 }
 
+void mark_message_received(pqxx::transaction_base& tx, std::string_view name, core::TimePoint now) {
+    tx.exec("UPDATE integration_status SET last_message_at = $2::timestamptz WHERE name = $1",
+            pqxx::params{std::string(name), to_timestamptz(now)})
+        .no_rows();
+}
+
 Integration integration(pqxx::transaction_base& tx, std::string_view name) {
     return db::row_as<Integration>(tx,
-                                   std::format("SELECT {} AS last_ok_at, last_error, {} AS last_error_at, "
-                                               "detail->>'last_message_at' AS last_message_at FROM integration_status WHERE name = $1",
-                                               db::iso("last_ok_at"), db::iso("last_error_at")),
+                                   std::format("SELECT {} AS last_ok_at, last_error, {} AS last_error_at, {} AS last_message_at "
+                                               "FROM integration_status WHERE name = $1",
+                                               db::iso("last_ok_at"), db::iso("last_error_at"), db::iso("last_message_at")),
                                    pqxx::params{std::string(name)})
         .value_or(Integration{});
 }

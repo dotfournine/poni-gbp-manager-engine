@@ -36,9 +36,11 @@
 
 namespace poni::test {
 
+// The server tests make their throwaway databases on, through PostgreSQL's own maintenance database:
+// no test connects to the app's database.
 inline std::string base_database_url() {
     const char* url = std::getenv("PONI_TEST_DATABASE_URL");
-    return url && *url ? url : "postgresql://poni:poni@127.0.0.1:55432/poni";
+    return url && *url ? url : "postgresql://poni:poni@127.0.0.1:55432/postgres";
 }
 
 // The database `poni-tools test-db` prepared for this build.

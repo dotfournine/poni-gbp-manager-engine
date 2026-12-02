@@ -75,7 +75,7 @@ boost::json::value report_json(const model::Report& report) {
 
 std::string schedule_select() {
     return std::format("SELECT s.id, s.location_id, l.title AS location_title, s.frequency, s.weekday, s.month_day, "
-                       "lpad((s.minute_of_day / 60)::text, 2, '0') || ':' || lpad((s.minute_of_day % 60)::text, 2, '0') AS \"time\", "
+                       "to_char(s.time_of_day, 'HH24:MI') AS \"time\", "
                        "s.enabled, s.auto_send, s.recipients, s.sections, s.last_run_on::text AS last_run_on, {} AS created_at, "
                        "{} AS updated_at FROM report_schedules s JOIN locations l ON l.id = s.location_id",
                        iso("s.created_at"), iso("s.updated_at"));
@@ -493,8 +493,8 @@ Result<model::ReportSchedule> create_schedule(pqxx::transaction_base& tx, audit:
     auto params = schedule_params(location_id, wanted, rules->minute_of_day);
     params.append(to_timestamptz(audit.now()));
     const auto id = tx.query_value<std::int64_t>(
-        std::format("INSERT INTO report_schedules (location_id, frequency, weekday, month_day, minute_of_day, enabled, auto_send, recipients, "
-                    "sections, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, {}, {}, $10::timestamptz, $10::timestamptz) RETURNING id",
+        std::format("INSERT INTO report_schedules (location_id, frequency, weekday, month_day, time_of_day, enabled, auto_send, recipients, "
+                    "sections, created_at, updated_at) VALUES ($1, $2, $3, $4, make_time($5::int / 60, $5::int % 60, 0), $6, $7, {}, {}, $10::timestamptz, $10::timestamptz) RETURNING id",
                     db::text_array("$8"), sections_array()),
         params);
     auto created = *get_schedule(tx, location_id, id);
@@ -532,7 +532,8 @@ Result<model::ReportSchedule> replace_schedule(pqxx::transaction_base& tx, audit
     // A new updated_at also means: no run for a moment that passed before this change.
     auto params = schedule_params(id, wanted, rules->minute_of_day);
     params.append(to_timestamptz(audit.now()));
-    tx.exec(std::format("UPDATE report_schedules SET frequency = $2, weekday = $3, month_day = $4, minute_of_day = $5, enabled = $6, "
+    tx.exec(std::format("UPDATE report_schedules SET frequency = $2, weekday = $3, month_day = $4, "
+                        "time_of_day = make_time($5::int / 60, $5::int % 60, 0), enabled = $6, "
                         "auto_send = $7, recipients = {}, sections = {}, updated_at = $10::timestamptz WHERE id = $1",
                         db::text_array("$8"), sections_array()),
             params)
@@ -561,7 +562,8 @@ int fail_stalled_reports(pqxx::transaction_base& tx, core::TimePoint now) {
 int start_due_reports(pqxx::transaction_base& tx, std::string_view link_base, core::TimePoint now) {
     int started = 0;
     const auto rows = tx.exec(std::format(
-        "SELECT s.id, s.location_id, s.frequency, coalesce(s.weekday, 0), coalesce(s.month_day, 0), s.minute_of_day, l.time_zone, "
+        "SELECT s.id, s.location_id, s.frequency, coalesce(s.weekday, 0), coalesce(s.month_day, 0), "
+        "(date_part('hour', s.time_of_day) * 60 + date_part('minute', s.time_of_day))::int, l.time_zone, "
         "s.auto_send, s.last_run_on::text, {}, array_to_json(s.sections)::text FROM report_schedules s JOIN locations l ON l.id = s.location_id "
         "WHERE s.enabled AND l.enabled ORDER BY s.id FOR UPDATE OF s",
         micros("s.updated_at")));

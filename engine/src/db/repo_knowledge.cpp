@@ -129,7 +129,7 @@ KnowledgeDefaults knowledge_defaults(pqxx::transaction_base& tx) {
     const auto rows = tx.exec("SELECT (SELECT (to_jsonb(c) - 'id')::text FROM kb_content_defaults c), "
                               "(SELECT (to_jsonb(r) - 'id')::text FROM kb_reply_defaults r), "
                               "(SELECT (to_jsonb(p) - 'id')::text FROM kb_report_defaults p), "
-                              "(SELECT analysis::text FROM kb_defaults)");
+                              "(SELECT (to_jsonb(a) - 'id')::text FROM kb_analysis_defaults a)");
     const auto object_or_empty = [](const pqxx::field_ref& field) {
         return field.is_null() ? boost::json::object{} : object_column(field);
     };

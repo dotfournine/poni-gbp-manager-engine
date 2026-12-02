@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-DEFAULT_DATABASE_URL = "postgresql://poni:poni@127.0.0.1:55432/poni"
+DEFAULT_DATABASE_URL = "postgresql://poni:poni@127.0.0.1:55432/poni_gbp"
+# Where tests make their throwaway databases: the development server, through PostgreSQL's own
+# maintenance database, so that no test connects to the app's database.
+DEFAULT_TEST_SERVER_URL = "postgresql://poni:poni@127.0.0.1:55432/postgres"
 
 
 class SettingsError(Exception):
@@ -42,7 +45,7 @@ class Settings:
     database_url: str
     migrations_dir: Path
     knowledge_dir: Path
-    # Where tests make their throwaway schemas and databases; never the address of real data.
+    # Where tests make their throwaway databases, each dropped after its run; never the address of real data.
     test_database_url: str
     # Where published knowledge archives are kept, and the one this installation runs on
     # ("knowledge-20261115.tar.gz"). Both empty: seed from knowledge_dir.
@@ -77,7 +80,7 @@ def load(config: Path | None = None, env: Mapping[str, str] | None = None) -> Se
         migrations_dir=Path(get("PONI_MIGRATIONS_DIR") or REPOSITORY / "engine/migrations"),
         knowledge_dir=Path(get("PONI_KNOWLEDGE_DIR") or REPOSITORY / "knowledge"),
         # From the environment only, as the engine's tests read it: not a setting of the engine.
-        test_database_url=env.get("PONI_TEST_DATABASE_URL") or DEFAULT_DATABASE_URL,
+        test_database_url=env.get("PONI_TEST_DATABASE_URL") or DEFAULT_TEST_SERVER_URL,
         knowledge_bucket=get("PONI_KNOWLEDGE_BUCKET") or "",
         knowledge_archive=get("PONI_KNOWLEDGE_ARCHIVE") or "",
     )
