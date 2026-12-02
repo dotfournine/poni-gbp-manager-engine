@@ -32,7 +32,7 @@ TABLES = (
     "kb_industries",
     "kb_common",
     "kb_voice_templates",
-    "kb_defaults",
+    "kb_analysis_defaults",
     "kb_content_defaults",
     "kb_reply_defaults",
     "kb_report_defaults",
@@ -112,15 +112,16 @@ def _insert_templates_and_defaults(conn: psycopg.Connection, kb: Knowledge) -> N
             ),
         )
     defaults = kb.defaults
-    conn.execute("INSERT INTO kb_defaults (analysis) VALUES (%s)", (Jsonb(defaults["analysis"]),))
-    # One typed column per member, as a location's own rows have them (D-107); a list is a text[].
+    # One typed column per member, as a location's own rows and ai_settings have them (D-107, D-118); a list is a
+    # text[], and the two documents (the reply lengths, the requests' extras) are jsonb.
     for table, bundle in (
         ("kb_content_defaults", defaults["content"]),
         ("kb_reply_defaults", defaults["reply"]),
         ("kb_report_defaults", defaults["report"]),
+        ("kb_analysis_defaults", defaults["analysis"]),
     ):
         columns = list(bundle)
-        values = [Jsonb(bundle[c]) if c == "length" else bundle[c] for c in columns]
+        values = [Jsonb(bundle[c]) if c in ("length", "request_extras") else bundle[c] for c in columns]
         conn.execute(
             f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
             values,

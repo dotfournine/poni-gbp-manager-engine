@@ -4,8 +4,6 @@
 #include "db/database.hpp"
 #include "db/repo_reviews.hpp"
 
-#include <boost/json/serialize.hpp>
-#include <boost/json/value_from.hpp>
 
 #include <algorithm>
 #include <array>
@@ -28,7 +26,8 @@ const db::FilledLater kReview{"review"};
 
 std::string case_select() {
     return std::format(R"sql(
-        SELECT k.id, k.review_id, k.status, k.severity_flags,
+        SELECT k.id, k.review_id, k.status,
+               coalesce((SELECT x.severity_flags FROM review_analyses x WHERE x.id = k.analysis_id), '[]') AS severity_flags,
                CASE WHEN a.id IS NOT NULL
                     THEN jsonb_build_object('id', a.id, 'email', a.email, 'name', a.name, 'picture_url', a.picture_url, 'status', a.status) END AS assignee,
                {} AS assigned_at, k.close_reason, k.close_note, (SELECT u.email FROM users u WHERE u.id = k.closed_by) AS closed_by,
@@ -61,7 +60,6 @@ boost::json::value optional_json(const OptId& id) { return id ? boost::json::val
 OpenedCase open_case_for_flags(pqxx::transaction_base& tx, std::int64_t review_id, std::int64_t analysis_id,
                                const std::vector<domain::RaisedFlag>& flags, core::TimePoint now) {
     const auto now_text = to_timestamptz(now);
-    const auto flags_json = boost::json::serialize(boost::json::value_from(flags));
     const auto actor = audit::Actor::system("review-analysis");
     boost::json::array flag_ids;
     for (const auto& flag : flags) flag_ids.emplace_back(flag.id);
@@ -69,10 +67,10 @@ OpenedCase open_case_for_flags(pqxx::transaction_base& tx, std::int64_t review_i
     const auto existing = tx.exec("SELECT id, status, analysis_id FROM cases WHERE review_id = $1 FOR UPDATE", pqxx::params{review_id});
     if (existing.empty()) {
         const auto rows = tx.exec(
-            "INSERT INTO cases (review_id, opened_by, analysis_id, severity_flags, opened_at, updated_at) "
-            "VALUES ($1, 'severity_flag', $2, $3::jsonb, $4::timestamptz, $4::timestamptz) "
+            "INSERT INTO cases (review_id, analysis_id, opened_at, updated_at) "
+            "VALUES ($1, $2, $3::timestamptz, $3::timestamptz) "
             "ON CONFLICT (review_id) DO NOTHING RETURNING id",
-            pqxx::params{review_id, analysis_id, flags_json, now_text});
+            pqxx::params{review_id, analysis_id, now_text});
         // No row: another job opened it a moment ago, and alerted.
         if (rows.empty()) return {.id = tx.query_value<std::int64_t>("SELECT id FROM cases WHERE review_id = $1", pqxx::params{review_id})};
         const auto id = rows[0][0].as<std::int64_t>();
@@ -92,8 +90,8 @@ OpenedCase open_case_for_flags(pqxx::transaction_base& tx, std::int64_t review_i
         // The review was analyzed again (it was edited, or staff asked) and is
         // still flagged: the matter is not finished after all.
         tx.exec("UPDATE cases SET status = 'open', close_reason = NULL, close_note = '', closed_by = NULL, closed_at = NULL, "
-                "analysis_id = $2, severity_flags = $3::jsonb, opened_at = $4::timestamptz, updated_at = $4::timestamptz WHERE id = $1",
-                pqxx::params{id, analysis_id, flags_json, now_text})
+                "analysis_id = $2, opened_at = $3::timestamptz, updated_at = $3::timestamptz WHERE id = $1",
+                pqxx::params{id, analysis_id, now_text})
             .no_rows();
         audit::record(tx, actor,
                       {.action = "escalation.reopen",
@@ -104,8 +102,8 @@ OpenedCase open_case_for_flags(pqxx::transaction_base& tx, std::int64_t review_i
         return {.id = id, .alert = true};
     }
     if (!closed && newer_analysis) {
-        tx.exec("UPDATE cases SET analysis_id = $2, severity_flags = $3::jsonb, updated_at = $4::timestamptz WHERE id = $1",
-                pqxx::params{id, analysis_id, flags_json, now_text})
+        tx.exec("UPDATE cases SET analysis_id = $2, updated_at = $3::timestamptz WHERE id = $1",
+                pqxx::params{id, analysis_id, now_text})
             .no_rows();
     }
     return {.id = id};

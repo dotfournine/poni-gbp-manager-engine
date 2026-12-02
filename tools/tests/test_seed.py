@@ -57,9 +57,9 @@ def test_seed_fills_every_table(migrated, kb):
     )
     template = migrated.execute("SELECT content, reply FROM kb_voice_templates WHERE key = 'family_owned'").fetchone()
     assert template == (files.voices["family_owned"]["content"], files.voices["family_owned"]["reply"])
-    assert one(migrated, "SELECT analysis ->> 'judge_model' FROM kb_defaults") == "claude-opus-5-5"
-    assert one(migrated, "SELECT analysis ->> 'summary_model' FROM kb_defaults") == "qwen3.7-plus"
-    assert one(migrated, "SELECT analysis ->> 'posts_model' FROM kb_defaults") == "qwen3.7-plus"
+    assert one(migrated, "SELECT judge_model FROM kb_analysis_defaults") == "claude-opus-5-5"
+    assert one(migrated, "SELECT summary_model FROM kb_analysis_defaults") == "qwen3.7-plus"
+    assert one(migrated, "SELECT posts_model FROM kb_analysis_defaults") == "qwen3.7-plus"
     # The baseline starts the posts task from the writer's provider and model, and the summary task too.
     assert one(
         migrated, "SELECT posts_model = generator_model AND posts_provider = generator_provider FROM ai_settings"

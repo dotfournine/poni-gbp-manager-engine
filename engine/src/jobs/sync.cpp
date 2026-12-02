@@ -425,9 +425,8 @@ asio::awaitable<void> Sync::pull_notifications(pubsub::Subscriber& subscriber) {
 
     const auto now = clock_.now();
     co_await db_.tx([error, received, now](pqxx::work& tx) {
-        boost::json::object detail;
-        if (received > 0) detail["last_message_at"] = std::format("{:%FT%T}Z", now);
-        repo::record_integration(tx, repo::kPubsubStatus, error, now, detail);
+        repo::record_integration(tx, repo::kPubsubStatus, error, now);
+        if (!error && received > 0) repo::mark_message_received(tx, repo::kPubsubStatus, now);
     });
     if (error) {
         log::warn("notification pull failed", {{"error", *error}});

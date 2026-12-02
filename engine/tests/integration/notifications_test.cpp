@@ -71,8 +71,8 @@ TEST_F(Notifications, ASeverityFlagOpensAnEscalationAndAlertsAtOnce) {
     run_jobs();
 
     ASSERT_EQ(count("cases"), 1);
-    EXPECT_EQ(value<std::string>("SELECT status || ' ' || opened_by FROM cases"), "open severity_flag");
-    EXPECT_EQ(value<std::string>("SELECT severity_flags->0->>'id' FROM cases"), "illness_food_poisoning");
+    EXPECT_EQ(value<std::string>("SELECT status FROM cases"), "open");
+    EXPECT_EQ(value<std::string>("SELECT a.severity_flags->0->>'id' FROM cases k JOIN review_analyses a ON a.id = k.analysis_id"), "illness_food_poisoning");
     EXPECT_EQ(count("audit_log WHERE action = 'escalation.open' AND actor = 'system:review-analysis'"), 1);
 
     // Both recipients were written to, in the same run of jobs: no clock time passed at all.

@@ -267,7 +267,8 @@ std::optional<std::int64_t> store_draft_if_wanted(pqxx::transaction_base& tx, co
                                   language, script, generation_ok, generator_manipulation_suspected,
                                   checks, model, prompt_version, inputs, created_at, updated_at,
                                   generated_text, instructions, created_by)
-        VALUES ($1, $2, $3::timestamptz, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
+        VALUES ($1, $2, $3::timestamptz, $4,
+                ARRAY(SELECT e FROM jsonb_array_elements_text($5::jsonb) WITH ORDINALITY AS t(e, ord) ORDER BY ord), $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
                 $15::jsonb, $16::timestamptz, $16::timestamptz, $7, $17, $18)
         RETURNING id)sql",
         pqxx::params{draft.review_id,

@@ -227,11 +227,3 @@ The engine has a repository of its own and the dashboard another (D-096). These 
 **What.** The workflows here read the DashScope secrets as `PONI_LLM_DASHSCOPE_BASE_URL` and `PONI_LLM_DASHSCOPE_API_KEY` (`ai-live.yml`); they must be set on this repository under those names.
 
 **Done when:** CI is green here and the manually started AI live suite runs.
-
-### Remove the code for databases from before the baseline
-
-**What.** `poni-tools migrate` still marks a database that has exactly the 26 earlier migrations as having the baseline (`BEFORE_BASELINE` in `migrate.py`). It goes once no such database is left.
-
-**Done when:** every development database records `0001_baseline` and the code and its tests are removed.
-
-**Touches:** D-091 point 10.

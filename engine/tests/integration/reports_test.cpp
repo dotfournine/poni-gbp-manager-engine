@@ -234,16 +234,16 @@ TEST_F(Reports, AReportCountsTheReviewsOfItsLocationAndPeriodInTheLocationsTimeZ
     // The client's other location is not this location's report (D-102).
     add_review(uptown_, "other-location", 1, "2026-10-10T15:00:00Z", "Another location's review");
     const auto elsewhere = add_review(uptown_, "other-case", 1, "2026-10-11T15:00:00Z", "Cold at the other one");
-    exec(std::format("INSERT INTO cases (review_id, opened_by, opened_at, updated_at) "
-                     "VALUES ({}, 'severity_flag', '2026-10-11T16:00:00Z', '2026-10-11T16:00:00Z')",
+    exec(std::format("INSERT INTO cases (review_id, opened_at, updated_at) "
+                     "VALUES ({}, '2026-10-11T16:00:00Z', '2026-10-11T16:00:00Z')",
                      elsewhere));
     const auto removed = add_review(chelsea_, "gone", 1, "2026-10-08T15:00:00Z", "Removed by Google");
     exec(std::format("UPDATE reviews SET removed_at = now() WHERE id = {}", removed));
     analyze(praised, "positive", R"([{"id": "treatment_quality", "polarity": "positive"}])",
             R"([{"name": "Head spa", "type": "treatment", "polarity": "positive"}])");
     analyze(complaint, "negative", R"([{"id": "ambience", "polarity": "negative"}])");
-    exec(std::format("INSERT INTO cases (review_id, opened_by, opened_at, updated_at) "
-                     "VALUES ({}, 'severity_flag', '2026-10-07T16:00:00Z', '2026-10-07T16:00:00Z')",
+    exec(std::format("INSERT INTO cases (review_id, opened_at, updated_at) "
+                     "VALUES ({}, '2026-10-07T16:00:00Z', '2026-10-07T16:00:00Z')",
                      complaint));
 
     const auto id = generate(chelsea_);
@@ -2054,8 +2054,8 @@ TEST_F(Reports, AReportWithOnlyTopicsAndTheSummaryIsNotSummarized) {
 
 TEST_F(Reports, AReportWithoutTheReviewsSectionShowsNoSeriousIssues) {
     const auto complaint = add_review(chelsea_, "b1", 1, "2026-10-07T15:00:00Z", "The room was cold");
-    exec(std::format("INSERT INTO cases (review_id, opened_by, opened_at, updated_at) "
-                     "VALUES ({}, 'severity_flag', '2026-10-07T16:00:00Z', '2026-10-07T16:00:00Z')",
+    exec(std::format("INSERT INTO cases (review_id, opened_at, updated_at) "
+                     "VALUES ({}, '2026-10-07T16:00:00Z', '2026-10-07T16:00:00Z')",
                      complaint));
     const auto whole = generate(chelsea_);
     EXPECT_THAT(html(whole), HasSubstr("Serious issues raised by reviewers: 1 opened"));

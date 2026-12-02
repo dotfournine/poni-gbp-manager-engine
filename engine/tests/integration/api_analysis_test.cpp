@@ -169,7 +169,7 @@ TEST_F(AnalysisApi, NoRouteWritesTheKnowledgeBase) {
         "SELECT md5(coalesce((SELECT string_agg(i::text, '') FROM kb_industries i), '') || "
         "coalesce((SELECT string_agg(k::text, '' ORDER BY k.industry_key, k.case_id) FROM kb_corpus_cases k), '') || "
         "(SELECT c::text FROM kb_common c) || "
-        "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_defaults d) || "
+        "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_analysis_defaults d) || "
         "(SELECT d::text FROM kb_content_defaults d) || (SELECT d::text FROM kb_reply_defaults d) || "
         "(SELECT d::text FROM kb_report_defaults d) || "
         "coalesce((SELECT string_agg(p::text, '') FROM kb_model_prices p), '') || (SELECT m::text FROM kb_meta m))");
@@ -196,7 +196,7 @@ TEST_F(AnalysisApi, NoRouteWritesTheKnowledgeBase) {
                   "SELECT md5(coalesce((SELECT string_agg(i::text, '') FROM kb_industries i), '') || "
                   "coalesce((SELECT string_agg(k::text, '' ORDER BY k.industry_key, k.case_id) FROM kb_corpus_cases k), '') || "
                   "(SELECT c::text FROM kb_common c) || "
-                  "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_defaults d) || "
+                  "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_analysis_defaults d) || "
                   "(SELECT d::text FROM kb_content_defaults d) || (SELECT d::text FROM kb_reply_defaults d) || "
                   "(SELECT d::text FROM kb_report_defaults d) || "
                   "coalesce((SELECT string_agg(p::text, '') FROM kb_model_prices p), '') || (SELECT m::text FROM kb_meta m))"),

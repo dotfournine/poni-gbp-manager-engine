@@ -677,7 +677,7 @@ TEST_F(SyncTest, PullingNotificationsEnqueuesEachReviewOnceAndAcknowledges) {
               "accounts/111/locations/9001/reviews/n1");
     EXPECT_EQ(subscriber.acknowledged.size(), 4u) << "messages we don't act on are acknowledged too";
     EXPECT_TRUE(subscriber.waiting.empty());
-    EXPECT_EQ(count("integration_status WHERE name = 'pubsub' AND last_error IS NULL AND detail ? 'last_message_at'"), 1);
+    EXPECT_EQ(count("integration_status WHERE name = 'pubsub' AND last_error IS NULL AND last_message_at IS NOT NULL"), 1);
 
     // Pub/Sub delivers at least once: the same message again adds no job.
     subscriber.publish("m1", R"({"type": "NEW_REVIEW", "review": "accounts/111/locations/9001/reviews/n1"})");

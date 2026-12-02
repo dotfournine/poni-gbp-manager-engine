@@ -2,7 +2,7 @@
 -- never synced with Google: one client, one location grouped under it and
 -- switched on, as a person would (D-102), and two reviews. Made-up
 -- data; safe to apply more than once. engine/scripts/linux.sh applies it to
--- the poni_linux database, never to a database with real data.
+-- the throwaway database of each run, never to a database with real data.
 INSERT INTO clients (name, notes, created_at, updated_at)
 VALUES ('Contract Check Spa', 'Seeded for the contract check', now(), now())
 ON CONFLICT DO NOTHING;
@@ -97,7 +97,7 @@ INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, status, s
                           text, language, script, generation_ok,
                           generator_manipulation_suspected, checks, model, prompt_version, inputs,
                           generated_text, created_at, updated_at)
-SELECT r.id, a.id, r.updated_time, 'cancelled', 'the review was removed', 'escalate', '["severity: injury"]'::jsonb,
+SELECT r.id, a.id, r.updated_time, 'cancelled', 'the review was removed', 'escalate', ARRAY['severity: injury'],
        'severity', 'Thank you for letting us know. Please reach out to us directly.', 'en', NULL, true, false,
        '[{"name": "not_empty", "passed": true, "detail": ""},
         {"name": "length", "passed": false, "detail": "63 characters, expected 120 to 650"}]'::jsonb,
@@ -108,8 +108,8 @@ SELECT r.id, a.id, r.updated_time, 'cancelled', 'the review was removed', 'escal
    AND NOT EXISTS (SELECT 1 FROM reply_drafts d WHERE d.review_id = r.id);
 
 -- Phase 3: an escalation for the flagged review, so its endpoints have something to answer with.
-INSERT INTO cases (review_id, opened_by, analysis_id, severity_flags, opened_at, updated_at)
-SELECT r.id, 'severity_flag', a.id, a.severity_flags, now(), now()
+INSERT INTO cases (review_id, analysis_id, opened_at, updated_at)
+SELECT r.id, a.id, now(), now()
   FROM reviews r JOIN review_analyses a ON a.review_id = r.id
  WHERE r.gbp_review_id = 'contract-review-2'
     ON CONFLICT (review_id) DO NOTHING;
@@ -130,11 +130,11 @@ SELECT now(), v.task, 'seeded-model', l.id, r.id, v.attempt, v.status, v.error, 
 -- and no location on GET /api/go-live shows it, so it has a fixed id that
 -- check-contract.mjs reads it by. It was submitted for the seeded location.
 INSERT INTO go_live_runs (id, location_id, fingerprint, fingerprint_inputs, status, summary, auto_reply_min_stars,
-                          corpus_version, repeats, real_reviews, started_at, finished_at)
+                          corpus_version, kb_version, repeats, real_reviews, started_at, finished_at)
 OVERRIDING SYSTEM VALUE
 SELECT 900000001, l.id, 'contract-seeded', '{}'::jsonb,
        'failed', '1 of 2 cases failed: 1 reply that would have been posted the judge rated unacceptable.', 4,
-       'seeded', 3, 1, now() - interval '20 minutes', now() - interval '10 minutes'
+       'seeded', 'seeded', 3, 1, now() - interval '20 minutes', now() - interval '10 minutes'
   FROM locations l
  WHERE l.gbp_location_id = 'contract-location-1'
    AND NOT EXISTS (SELECT 1 FROM go_live_runs g WHERE g.id = 900000001);  -- also where an older seed left one under another id

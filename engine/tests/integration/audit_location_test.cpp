@@ -84,7 +84,7 @@ TEST_F(AuditLocation, EachKindOfObjectIsRecordedWithItsLocation) {
     const auto spa_review = review(spa_, "r-spa");
     const auto buffet_review = review(buffet_, "r-buffet");
     const auto escalation = stored(std::format(
-        "INSERT INTO cases (review_id, opened_by, opened_at, updated_at) VALUES ({}, 'severity_flag', now(), now()) RETURNING id",
+        "INSERT INTO cases (review_id, opened_at, updated_at) VALUES ({}, now(), now()) RETURNING id",
         buffet_review));
     const auto spa_report = report(spa_);
     become_test_clients();  // a go-live setup needs the location's industry

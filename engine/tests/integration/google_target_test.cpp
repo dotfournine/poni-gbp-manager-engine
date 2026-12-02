@@ -73,7 +73,7 @@ TEST_F(GoogleTarget, AGoogleDatabaseNeverStartsAgainstTheMock) {
 TEST_F(GoogleTarget, AnUnmarkedDatabaseWithDataFromGoogleCannotBecomeAMockDatabase) {
     // As if the engine had run before the mark existed; the migration marks such a database, this is the second guard.
     exec("INSERT INTO credentials (name, ciphertext, key_id, created_at, updated_at) "
-         "VALUES ('gbp_oauth', 'sealed', 'key', now(), now())");
+         "VALUES ('gbp', 'sealed', 'key', now(), now())");
     const auto problem = start(true);
     ASSERT_TRUE(problem);
     EXPECT_THAT(*problem, HasSubstr("came from Google"));
