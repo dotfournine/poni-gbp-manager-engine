@@ -18,6 +18,8 @@
 #include <boost/asio/awaitable.hpp>
 
 #include <chrono>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace poni::jobs {
@@ -26,8 +28,10 @@ inline constexpr std::string_view kStaffCheckKind = "workspace.check_staff";
 
 class StaffCheck {
 public:
-    StaffCheck(db::Database& db, const core::Clock& clock, workspace::Directory& directory, std::chrono::seconds interval)
-        : db_(db), clock_(clock), directory_(directory), interval_(interval) {}
+    // `role_account_unit`: PONI_DIRECTORY_ROLE_ACCOUNT_OU, the unit whose accounts are marked as role accounts (D-115).
+    StaffCheck(db::Database& db, const core::Clock& clock, workspace::Directory& directory, std::chrono::seconds interval,
+               std::optional<std::string> role_account_unit = std::nullopt)
+        : db_(db), clock_(clock), directory_(directory), interval_(interval), role_account_unit_(std::move(role_account_unit)) {}
 
     // One run. Nothing connected: nothing is read or recorded. A list that
     // could not be used is recorded for the status page and changes nobody.
@@ -40,6 +44,7 @@ private:
     const core::Clock& clock_;
     workspace::Directory& directory_;
     std::chrono::seconds interval_;
+    std::optional<std::string> role_account_unit_;
 };
 
 // One attempt per slot, as the other polling jobs: the next run repeats it.

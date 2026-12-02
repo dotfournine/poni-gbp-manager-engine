@@ -85,7 +85,7 @@ umask 077 && printf 'PONI_SECRET_KEY=%s\nPONI_DEV_LOGIN_EMAIL=dev@localhost\n' "
 - `PONI_SECRET_KEY` encrypts the GBP token in the database.
 - `PONI_DEV_LOGIN_EMAIL` switches on development sign-in, so the dashboard works locally without a Google OAuth client. The engine only accepts it while `PONI_PUBLIC_URL` is plain `http://localhost`.
 
-The GBP managing account is connected in the dashboard: **System status**, **Connect** on the GBP token card. That needs `PONI_GBP_OAUTH_CLIENT_ID` and `PONI_GBP_OAUTH_CLIENT_SECRET` in `engine.env`: a Google OAuth client of type "Web application" whose redirect addresses include `http://localhost:5173/api/connections/gbp/callback`, `http://localhost:5173/api/connections/gmail/callback` and `http://localhost:5173/api/connections/workspace/callback` (creating it: [deploy/README.md](deploy/README.md)). The engine exchanges the code, checks that the account can list its locations, and stores the token encrypted; the status page shows whether Google still accepts it. A database that already holds a token keeps it.
+The GBP managing account is connected in the dashboard: **System status**, **Connect** on the GBP token card. That needs `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `PONI_CONNECTIONS_OAUTH_CLIENT_SECRET` in `engine.env`: a Google OAuth client of type "Web application" whose redirect addresses include `http://localhost:5173/api/connections/gbp/callback`, `http://localhost:5173/api/connections/gmail/callback` and `http://localhost:5173/api/connections/workspace/callback` (creating it: [deploy/README.md](deploy/README.md)). The engine exchanges the code, checks that the account can list its locations, and stores the token encrypted; the status page shows whether Google still accepts it. A database that already holds a token keeps it.
 
 For review analysis and drafts, add a model provider's address, key and protocol to `engine.env` as `PONI_LLM_DASHSCOPE_BASE_URL`, `PONI_LLM_DASHSCOPE_API_KEY` and `PONI_LLM_DASHSCOPE_PROTOCOL=openai`. Any number of providers can be listed this way (`PONI_LLM_OPENAI_…`, and so on); which one each task uses is chosen in the dashboard under **Analysis settings**. Without them the engine runs as before and analyzes nothing; the System status page says so.
 
@@ -95,7 +95,7 @@ With the token stored, the engine discovers the account's locations within a min
 
 Optional: `PONI_PUBSUB_SUBSCRIPTION=projects/poni-gbp/subscriptions/gbp-notifications-engine` in `engine.env` adds review notifications. Locally they use gcloud's application-default credentials (`gcloud auth application-default login`), which Workspace expires about once a day; the System status page says so when that happens, and polling carries on regardless.
 
-To sign in with a real Google account locally, add the dashboard sign-in client's `PONI_GOOGLE_SIGNIN_CLIENT_ID` and `PONI_GOOGLE_SIGNIN_CLIENT_SECRET` to `engine.env` (creating the client: [deploy/README.md](deploy/README.md)).
+To sign in with a real Google account locally, add the dashboard sign-in client's `PONI_SIGNIN_OAUTH_CLIENT_ID` and `PONI_SIGNIN_OAUTH_CLIENT_SECRET` to `engine.env` (creating the client: [deploy/README.md](deploy/README.md)).
 
 To try every workflow on made-up data instead of real clients' reviews, run the engine against the local mock of Google with a database of its own: [docs/runbook-google-mock.md](docs/runbook-google-mock.md).
 
@@ -123,18 +123,19 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 | `PONI_SECRET_KEY` | none | Base64 of 32 random bytes; encrypts the stored GBP token. Without it nothing syncs |
 | `PONI_PUBLIC_URL` | `http://localhost:5173` | The dashboard's address as staff type it. Decides the cookie flags and the Google sign-in redirect address. Must be `https://…` except on localhost |
 | `PONI_SIGNIN_DOMAIN` | `heyponi.com` | Only Google Workspace accounts of this domain may sign in (D-053) |
-| `PONI_GOOGLE_SIGNIN_CLIENT_ID` / `_SECRET` | none | Google OAuth web client for staff sign-in. Without it Google sign-in is off |
+| `PONI_SIGNIN_OAUTH_CLIENT_ID` / `_SECRET` | none | Google OAuth web client for staff sign-in. Without it Google sign-in is off |
 | `PONI_DEV_LOGIN_EMAIL` | none | Local development only: sign in as this address without Google. Refused with an `https` public URL |
 | `PONI_SESSION_TTL_HOURS` / `PONI_SESSION_IDLE_HOURS` | `168` / `24` | A dashboard session ends after this long, or after this long without use |
 | `PONI_APP_SESSION_TTL_HOURS` / `PONI_APP_SESSION_IDLE_HOURS` | `2160` / `720` | The same for the phone app's session (D-095): 90 days, or 30 days without use |
 | `PONI_TRUST_FORWARDED_FOR` | `false` | `true` behind a reverse proxy: the visitor's address is taken from `X-Forwarded-For` |
-| `PONI_GBP_OAUTH_CLIENT_ID` / `_SECRET` | none | The Google OAuth client (a web client) through which the GBP managing account, the sending mailbox and the Workspace administrator are connected on the status page. Its redirect addresses must include `<PONI_PUBLIC_URL>/api/connections/gbp/callback`, `.../gmail/callback` and `.../workspace/callback` |
-| `PONI_GOOGLE_PLACES_API_KEY` | none | A Google Maps Platform key restricted to the Places API (New), with which a newly discovered location's time zone is read (D-109). Required with `PONI_GBP_OAUTH_CLIENT_ID` unless `PONI_GOOGLE_MOCK_URL` is set |
+| `PONI_CONNECTIONS_OAUTH_CLIENT_ID` / `_SECRET` | none | The Google OAuth client (a web client) through which the GBP managing account, the sending mailbox and the Workspace administrator are connected on the status page. Its redirect addresses must include `<PONI_PUBLIC_URL>/api/connections/gbp/callback`, `.../gmail/callback` and `.../workspace/callback` |
+| `PONI_GOOGLE_PLACES_API_KEY` | none | A Google Maps Platform key restricted to the Places API (New), with which a newly discovered location's time zone is read (D-109). Required with `PONI_CONNECTIONS_OAUTH_CLIENT_ID` unless `PONI_GOOGLE_MOCK_URL` is set |
 | `PONI_LOCATION_DISCOVERY_INTERVAL_S` | `900` | How often locations are discovered |
 | `PONI_REVIEW_POLL_TICK_S` | `60` | How often the review poll job runs. Due polls are picked up at this tick; how often a location is polled is `PONI_REVIEW_POLL_INTERVAL_S` |
 | `PONI_REVIEW_POLL_INTERVAL_S` | `120` | How often each location's reviews are polled (D-112); at least 60 |
 | `PONI_REVIEW_FULL_SYNC_INTERVAL_S` | `3600` | How often every review of a location is reconciled |
 | `PONI_STAFF_CHECK_INTERVAL_S` | `300` | How often the staff check reads the Workspace directory's list and disables or enables users (D-106); at least 60 |
+| `PONI_DIRECTORY_ROLE_ACCOUNT_OU` | none | The Workspace's organizational unit of role accounts, its full path as in the Admin console (`/Role Accounts`). Accounts in it or in a unit under it are not listed and cannot be assigned an escalation (D-115). Unset: there are none |
 | `PONI_PUBSUB_SUBSCRIPTION` | none | `projects/…/subscriptions/…`; empty means polling only |
 | `PONI_GOOGLE_CREDENTIALS` | `adc` | Pub/Sub credentials: `adc` (gcloud, development) or `metadata` (the VM's service account) |
 | `PONI_PUBSUB_PULL_INTERVAL_S` | `30` | How often notifications are pulled |

@@ -1,8 +1,8 @@
 // The Workspace directory, read-only: the list of the account's users, a GET
 // and nothing else (D-106).
 //
-// The list holds suspended and archived users too, each with its flag; what
-// each means is the caller's to decide. A list that could not be read whole
+// The list holds suspended and archived users too, each with its flag, and
+// each user's organizational unit; what each means is the caller's to decide. A list that could not be read whole
 // is an error, never a shorter list.
 #pragma once
 
@@ -10,6 +10,7 @@
 
 #include <boost/asio/awaitable.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +21,10 @@ namespace poni::workspace {
 // and one more when an account is connected or a person searches or picks someone.
 inline constexpr std::string_view kDirectoryApi = "workspace.directory";
 
+// Whether an organizational unit's path is `unit` or a unit under it, regardless of case: Google keeps no two units
+// whose names differ only in case. `unit` is a full path such as "/Role Accounts", never "/" (load_config's check).
+bool in_unit(std::string_view org_unit_path, std::string_view unit);
+
 // What the directory says about one person.
 struct DirectoryUser {
     std::string id;  // the Directory id: the `sub` of that person's sign-in (D-106 point 2)
@@ -29,6 +34,13 @@ struct DirectoryUser {
     bool archived = false;
     bool is_admin = false;            // Google's isAdmin: a super administrator
     bool is_delegated_admin = false;  // Google's isDelegatedAdmin: an administrator with a role
+    std::string org_unit_path;        // Google's orgUnitPath, "/" for the top; empty when Google names none
+
+    // In the unit that holds the Workspace's role accounts (PONI_DIRECTORY_ROLE_ACCOUNT_OU), or in one under it: a
+    // shared mailbox or the like, never offered or taken as an escalation's assignee (D-115). Nobody without that unit.
+    bool role_account(const std::optional<std::string>& role_account_unit) const {
+        return role_account_unit && in_unit(org_unit_path, *role_account_unit);
+    }
 };
 
 class Directory {

@@ -133,8 +133,13 @@ Result<model::Escalation> assign_escalation(pqxx::transaction_base& tx, audit::W
     if (rows.empty()) return not_found("escalation");
     if (rows[0][0].as<std::string>() != "open") return conflict("escalation_closed", "The escalation is closed.");
     const auto before = rows[0][1].as<OptId>();
-    if (assignee_id && tx.exec("SELECT 1 FROM users WHERE id = $1 AND status = 'active'", pqxx::params{*assignee_id}).empty()) {
-        return conflict("user_not_found", "There is no such user, or the user is disabled.");
+    if (assignee_id) {
+        const auto assignee = tx.exec("SELECT status, role_account FROM users WHERE id = $1", pqxx::params{*assignee_id});
+        if (assignee.empty() || assignee[0][0].as<std::string>() != "active") {
+            return conflict("user_not_found", "There is no such user, or the user is disabled.");
+        }
+        // A role account is no person (D-115); the staff check marks one from the directory's organizational unit.
+        if (assignee[0][1].as<bool>()) return conflict("user_role_account", "The user is a role account, not a person.");
     }
     if (before == assignee_id) {
         audit.nothing_changed();

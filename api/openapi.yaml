@@ -364,7 +364,7 @@ paths:
         "409":
           description: |
             The engine can't connect an account (`not_configured`): it has
-            no OAuth client (`PONI_GBP_OAUTH_CLIENT_ID` and `_SECRET`) or no
+            no OAuth client (`PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `_SECRET`) or no
             key to encrypt the token with (`PONI_SECRET_KEY`).
           content:
             application/json:
@@ -3307,7 +3307,12 @@ paths:
     post:
       operationId: assignEscalation
       summary: Assign an escalation
-      description: Gives the escalation to one staff member, or to nobody (`assignee_id` null).
+      description: |
+        Gives the escalation to one staff member, or to nobody (`assignee_id`
+        null). A role account (a Google account in the Workspace's
+        organizational unit of role accounts, or in a unit under it, D-115)
+        is refused; an escalation given to an account before it was moved there
+        keeps its assignee until someone assigns it again.
       tags: [escalations]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3380,7 +3385,11 @@ paths:
         disabled. The list is not paged. A disabled person was disabled by
         the staff check, because their Google account is suspended, archived
         or no longer in the Workspace directory, and is enabled again by it
-        when the directory holds the account active (D-106).
+        when the directory holds the account active (D-106). Role accounts
+        are never listed, whatever `status`: a user whose Google account is
+        in the Workspace's organizational unit of role accounts, or in a
+        unit under it, as the staff check last read the directory (every
+        five minutes, D-115).
       tags: [session]
       parameters:
         - name: status
@@ -3412,12 +3421,13 @@ paths:
         or a name. The engine reads the directory's list itself and takes
         the person's address and name from it. Only an account that is
         neither suspended nor archived, with an address of the sign-in
-        domains, is made a user. The user has not signed in and has no
-        session until they do; their own Google sign-in, with every check it
-        always passes, finds this user. The refusals below come first, so an
-        account that is suspended, archived, gone from the directory or
-        outside the sign-in domain is refused even when it is a user
-        already. Otherwise a person who is a user already, signed in or not,
+        domains, and not in the organizational unit of role accounts or a
+        unit under it (D-115), is made a user. The user has not signed in
+        and has no session until they do; their own Google sign-in, with
+        every check it always passes, finds this user. The refusals below
+        come first, so an account that is suspended, archived, gone from the
+        directory, outside the sign-in domain or a role account is refused
+        even when it is a user already. Otherwise a person who is a user already, signed in or not,
         is answered as they are, with 200, and nothing changes.
       tags: [session]
       parameters:
@@ -3465,8 +3475,10 @@ paths:
       description: |
         The people of the connected Workspace whose full name or address
         contains `q` (A to Z without regard to case, every other character
-        as written), by name, at most 50. Suspended and archived accounts
-        and addresses outside the sign-in domain are left out. `user_id`
+        as written), by name, at most 50. Suspended and archived accounts,
+        addresses outside the sign-in domain, and role accounts (the
+        organizational unit of role accounts and the units under it, D-115)
+        are left out. `user_id`
         says who is a user already, and is null for a person who is not:
         make that person a user with `POST /api/users`, then assign them by
         the returned `id`. Every search reads the whole directory from
@@ -4087,8 +4099,9 @@ components:
             $ref: "#/components/schemas/Error"
     EscalationConflict:
       description: |
-        The escalation is closed (`escalation_closed`), or the user named
-        doesn't exist or is disabled (`user_not_found`).
+        The escalation is closed (`escalation_closed`), the user named
+        doesn't exist or is disabled (`user_not_found`), or the user named
+        is a role account (`user_role_account`, D-115).
       content:
         application/json:
           schema:
@@ -4097,8 +4110,9 @@ components:
       description: |
         No Workspace administrator is connected (`workspace_not_connected`);
         or, when making a user, the account is suspended or archived at
-        Google (`directory_user_inactive`), or its address is not of the
-        sign-in domain (`domain_not_allowed`).
+        Google (`directory_user_inactive`), its address is not of the
+        sign-in domain (`domain_not_allowed`), or it is a role account
+        (`role_account`, D-115).
       content:
         application/json:
           schema:

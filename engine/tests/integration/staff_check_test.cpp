@@ -36,16 +36,18 @@ protected:
         admin_ = add_user("100", kAdmin, "Ada Admin");
         // The connected administrator, as a custom role shows them.
         directory_.users.push_back({.id = "100", .primary_email = std::string(kAdmin), .full_name = "Ada Admin", .is_delegated_admin = true});
-        check_.emplace(db(), clock_, directory_, 300s);
+        check_.emplace(db(), clock_, directory_, 300s, "/Role Accounts");
     }
 
     // The directory's entry for a person.
-    void list(std::string_view id, std::string_view email, std::string_view full_name, bool suspended = false, bool archived = false) {
+    void list(std::string_view id, std::string_view email, std::string_view full_name, bool suspended = false, bool archived = false,
+              std::string_view org_unit_path = "/") {
         directory_.users.push_back({.id = std::string(id),
                                     .primary_email = std::string(email),
                                     .full_name = std::string(full_name),
                                     .suspended = suspended,
-                                    .archived = archived});
+                                    .archived = archived,
+                                    .org_unit_path = std::string(org_unit_path)});
     }
 
     void run() { await(check_->run()); }
@@ -95,6 +97,7 @@ protected:
     }
 
     std::string status(std::int64_t user) { return value<std::string>(std::format("SELECT status FROM users WHERE id = {}", user)); }
+    bool role_account(std::int64_t user) { return value<bool>(std::format("SELECT role_account FROM users WHERE id = {}", user)); }
     std::string name(std::int64_t user) { return value<std::string>(std::format("SELECT name FROM users WHERE id = {}", user)); }
     long sessions_of(std::int64_t user) { return count(std::format("sessions WHERE user_id = {}", user)); }
     long devices_of(std::int64_t user) {
@@ -293,6 +296,30 @@ TEST_F(StaffCheckApply, ANameFollowsTheDirectory) {
     EXPECT_EQ(all_notices(), 0) << "a name is no notice";
 }
 
+TEST_F(StaffCheckApply, ARoleAccountFollowsTheDirectoryAndAMissingUserKeepsTheirs) {
+    const auto desk = add_user("200", "desk@example.com", "Front Desk");
+    const auto gone = add_user("201", "gone@example.com", "Gone Desk");
+    exec(std::format("UPDATE users SET role_account = true WHERE id = {}", gone));
+    apply({{.user_id = desk, .answer = DirectoryAnswer::present, .full_name = "Front Desk", .role_account = true},
+           {.user_id = gone, .answer = DirectoryAnswer::missing}});
+
+    EXPECT_TRUE(role_account(desk));
+    EXPECT_TRUE(role_account(gone)) << "a user the list does not hold keeps the flag they had";
+    EXPECT_EQ(status(desk), "active") << "a role account is not disabled for being one";
+    EXPECT_EQ(count(std::format("audit_log WHERE action = 'user.update' AND actor = 'system:workspace' AND object_id = '{}' AND "
+                                "(before->>'role_account')::boolean = false AND (after->>'role_account')::boolean = true AND "
+                                "after->>'source' = 'directory'",
+                                desk)),
+              1);
+
+    const auto entries_before = all_entries();
+    apply({{.user_id = desk, .answer = DirectoryAnswer::present, .full_name = "Front Desk", .role_account = true}});
+    EXPECT_EQ(all_entries(), entries_before) << "the same flag is not written again";
+
+    apply({{.user_id = desk, .answer = DirectoryAnswer::present, .full_name = "Front Desk", .role_account = false}});
+    EXPECT_FALSE(role_account(desk)) << "an account moved out of the unit is a person again";
+}
+
 TEST_F(StaffCheckApply, AnEmptyNameInTheDirectoryChangesNothing) {
     const auto sam = add_user("200", "sam@example.com", "Sam Staff");
     const auto before = all_entries();
@@ -340,6 +367,34 @@ TEST_F(StaffCheck, OneRunReadsTheListOnceAndDisablesASuspendedUser) {
     EXPECT_EQ(count("integration_status WHERE name = 'workspace' AND (detail->>'listed')::int = 2 AND (detail->>'disabled')::int = 1 "
                     "AND (detail->>'enabled')::int = 0"),
               1);
+}
+
+TEST_F(StaffCheck, ARunMarksTheUsersInTheRoleAccountsUnit) {
+    const auto desk = add_user("200", "desk@example.com", "Front Desk");
+    const auto inbox = add_user("201", "inbox@example.com", "Shared Inbox");
+    const auto sam = add_user("202", "sam@example.com", "Sam Staff");
+    list("200", "desk@example.com", "Front Desk", false, false, "/Role Accounts");
+    list("201", "inbox@example.com", "Shared Inbox", false, false, "/Role Accounts/Mailboxes");
+    list("202", "sam@example.com", "Sam Staff", false, false, "/Staff");
+
+    run();
+
+    EXPECT_TRUE(role_account(desk));
+    EXPECT_TRUE(role_account(inbox));
+    EXPECT_FALSE(role_account(sam));
+    EXPECT_FALSE(role_account(admin_));
+    EXPECT_EQ(status(desk), "active");
+}
+
+TEST_F(StaffCheck, WithoutARoleAccountUnitNobodyIsMarked) {
+    const auto desk = add_user("200", "desk@example.com", "Front Desk");
+    exec(std::format("UPDATE users SET role_account = true WHERE id = {}", desk));
+    list("200", "desk@example.com", "Front Desk", false, false, "/Role Accounts");
+    check_.emplace(db(), clock_, directory_, 300s);
+
+    run();
+
+    EXPECT_FALSE(role_account(desk)) << "a unit taken out of the configuration unmarks its accounts at the next run";
 }
 
 TEST_F(StaffCheck, AUserMissingFromTheListIsDisabledWhateverTheirDomain) {

@@ -66,6 +66,19 @@ std::expected<long long, std::string> parse_int(std::string_view key, std::strin
 }
 
 // " Example.com " -> "example.com".
+// "/Role Accounts" or "/Shared/Mailboxes": a full path of an organizational unit as the Directory API writes
+// `orgUnitPath`. Never "/" (the top would make every account a role account), no empty name, no "/" at the end.
+std::expected<std::optional<std::string>, std::string> parse_org_unit(std::string_view key, std::string_view value) {
+    const std::string path(trim(value));
+    const bool valid = path.size() > 1 && path.starts_with('/') && !path.ends_with('/') && !path.contains("//") &&
+                       text::length(path) <= 1000;
+    if (!valid) {
+        return std::unexpected(std::format("{}: '{}' is not the full path of an organizational unit below the top, such as /Role Accounts",
+                                           key, path));
+    }
+    return path;
+}
+
 std::expected<std::string, std::string> parse_domain(std::string_view key, std::string_view value) {
     auto domain = text::ascii_lower(trim(value));
     const bool valid = domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') &&
@@ -278,8 +291,8 @@ void check_combinations(Settings& s, const Config& c) {
         return s.fail("PONI_PUBLIC_FOLDER_URL is the address of a local folder: PONI_PUBLIC_BUCKET must be that folder's path "
                       "(a bucket's address is Cloud Storage's own)");
     }
-    if (!c.google_mock() && !c.gbp_oauth_client_id.empty() && c.google_places_api_key.empty()) {
-        return s.fail("PONI_GOOGLE_PLACES_API_KEY is required with a GBP OAuth client: a newly discovered location's time zone is read "
+    if (!c.google_mock() && !c.connections_oauth_client_id.empty() && c.google_places_api_key.empty()) {
+        return s.fail("PONI_GOOGLE_PLACES_API_KEY is required with PONI_CONNECTIONS_OAUTH_CLIENT_ID: a newly discovered location's time zone is read "
                       "from Google Places.");
     }
     if (c.google_mock()) {
@@ -287,8 +300,8 @@ void check_combinations(Settings& s, const Config& c) {
             return s.fail("PONI_PUBSUB_SUBSCRIPTION must be empty with PONI_GOOGLE_MOCK_URL: the mock has no Pub/Sub, and a real "
                           "subscription would bring real reviews' names into a mock database");
         }
-        if (!c.google_signin_client_id.empty() || !c.google_signin_client_secret.empty()) {
-            return s.fail("PONI_GOOGLE_SIGNIN_CLIENT_ID and _SECRET must be empty with PONI_GOOGLE_MOCK_URL: sign in with "
+        if (!c.signin_oauth_client_id.empty() || !c.signin_oauth_client_secret.empty()) {
+            return s.fail("PONI_SIGNIN_OAUTH_CLIENT_ID and _SECRET must be empty with PONI_GOOGLE_MOCK_URL: sign in with "
                           "PONI_DEV_LOGIN_EMAIL against the mock");
         }
         if (!c.public_bucket.empty() && !c.public_bucket_is_folder()) {
@@ -401,8 +414,8 @@ std::expected<Config, std::string> load_config(const Environment& env, const std
     });
     s.text("PONI_PUBLIC_URL", c.public_url);
     s.parsed("PONI_SIGNIN_DOMAIN", c.signin_domain, [](std::string_view v) { return parse_domain("PONI_SIGNIN_DOMAIN", v); });
-    s.text("PONI_GOOGLE_SIGNIN_CLIENT_ID", c.google_signin_client_id);
-    s.text("PONI_GOOGLE_SIGNIN_CLIENT_SECRET", c.google_signin_client_secret);
+    s.text("PONI_SIGNIN_OAUTH_CLIENT_ID", c.signin_oauth_client_id);
+    s.text("PONI_SIGNIN_OAUTH_CLIENT_SECRET", c.signin_oauth_client_secret);
     s.text("PONI_DEV_LOGIN_EMAIL", c.dev_login_email);
     s.hours("PONI_SESSION_TTL_HOURS", c.session_ttl);
     s.hours("PONI_SESSION_IDLE_HOURS", c.session_idle);
@@ -413,14 +426,16 @@ std::expected<Config, std::string> load_config(const Environment& env, const std
         if (v == "false" || v == "0") return false;
         return std::unexpected(std::format("PONI_TRUST_FORWARDED_FOR: '{}' is not true or false", v));
     });
-    s.text("PONI_GBP_OAUTH_CLIENT_ID", c.gbp_oauth_client_id);
-    s.text("PONI_GBP_OAUTH_CLIENT_SECRET", c.gbp_oauth_client_secret);
+    s.text("PONI_CONNECTIONS_OAUTH_CLIENT_ID", c.connections_oauth_client_id);
+    s.text("PONI_CONNECTIONS_OAUTH_CLIENT_SECRET", c.connections_oauth_client_secret);
     s.text("PONI_GOOGLE_PLACES_API_KEY", c.google_places_api_key);
     s.seconds("PONI_LOCATION_DISCOVERY_INTERVAL_S", 60, c.location_discovery_interval);
     s.seconds("PONI_REVIEW_POLL_TICK_S", 10, c.review_poll_tick);
     s.seconds("PONI_REVIEW_POLL_INTERVAL_S", 60, c.review_poll_interval);
     s.seconds("PONI_REVIEW_FULL_SYNC_INTERVAL_S", 300, c.review_full_sync_interval);
     s.seconds("PONI_STAFF_CHECK_INTERVAL_S", 60, c.staff_check_interval);
+    s.parsed("PONI_DIRECTORY_ROLE_ACCOUNT_OU", c.directory_role_account_ou,
+             [](std::string_view v) { return parse_org_unit("PONI_DIRECTORY_ROLE_ACCOUNT_OU", v); });
     s.parsed("PONI_PUBSUB_SUBSCRIPTION", c.pubsub_subscription,
              [](std::string_view v) -> std::expected<std::optional<std::pair<std::string, std::string>>, std::string> {
                  if (auto parts = parse_subscription(v)) return parts;

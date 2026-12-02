@@ -109,13 +109,14 @@ def _test_clients(knowledge_dir: Path) -> list[tuple[str, str]]:
 
 
 def directory_users() -> list[dict]:
-    """The made-up Workspace directory: the person the consent page signs in as, and three staff.
+    """The made-up Workspace directory: the person the consent page signs in as, three staff, and a role account.
 
     Ids are 21 decimal digits, the form a Google account's id has. The owner is a delegated administrator and no
     super administrator (Google's isAdmin), the kind of account the engine's connection is meant to be made with.
+    The role account is in the unit the engine never offers as an assignee (D-115).
     """
 
-    def user(number: int, email: str, given: str, family: str, *, delegated: bool = False) -> dict:
+    def user(number: int, email: str, given: str, family: str, *, delegated: bool = False, unit: str = "/") -> dict:
         return {
             "id": f"1{number:020d}",
             "primaryEmail": email,
@@ -126,6 +127,7 @@ def directory_users() -> list[dict]:
             "deleted": False,
             "isAdmin": False,
             "isDelegatedAdmin": delegated,
+            "orgUnitPath": unit,
         }
 
     return [
@@ -133,6 +135,7 @@ def directory_users() -> list[dict]:
         user(2, "avery.stone@example.com", "Avery", "Stone"),
         user(3, "jordan.park@example.com", "Jordan", "Park"),
         user(4, "casey.moreno@example.com", "Casey", "Moreno"),
+        user(5, "front.desk@example.com", "Front", "Desk", unit="/Role Accounts"),
     ]
 
 

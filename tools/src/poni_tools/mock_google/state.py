@@ -330,7 +330,8 @@ class MockGoogle:
             "suspended": user["suspended"],
             "archived": user["archived"],
             "customerId": "C0mock0001",
-            "orgUnitPath": "/",
+            # A state saved before units were kept has every user at the top.
+            "orgUnitPath": user.get("orgUnitPath", "/"),
         }
 
     def directory_user(self, user_id: str) -> Answer:
@@ -486,6 +487,7 @@ class MockGoogle:
                         "suspended": user["suspended"],
                         "deleted": user["deleted"],
                         "administrator": user["isAdmin"] or user["isDelegatedAdmin"],
+                        "org_unit_path": user.get("orgUnitPath", "/"),
                     }
                     for user in self.state["directory"]
                 ],
@@ -570,6 +572,7 @@ class MockGoogle:
                     "deleted": False,
                     "isAdmin": False,
                     "isDelegatedAdmin": False,
+                    "orgUnitPath": "/",
                 }
             )
             self._save()
@@ -586,6 +589,21 @@ class MockGoogle:
             if user["deleted"]:
                 raise PortalError("The user is deleted; restore them first.")
             user["suspended"] = suspended
+            self._save()
+            return {"id": user_id}
+
+    def move_directory_user(self, user_id: str, form: dict) -> dict:
+        """Puts a user into another organizational unit: the engine leaves out those under /Role Accounts (D-115)."""
+        path = str(form.get("org_unit_path") or "").strip()
+        if not re.fullmatch(r"/([^/]{1,60}(/[^/]{1,60})*)?", path):
+            raise PortalError('A unit\'s path starts with "/", as "/" or "/Role Accounts".')
+        with self.lock:
+            user = self._directory_find("id", user_id)
+            if user is None:
+                raise PortalError("No such user.")
+            if user["deleted"]:
+                raise PortalError("The user is deleted; restore them first.")
+            user["orgUnitPath"] = path
             self._save()
             return {"id": user_id}
 

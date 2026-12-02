@@ -45,7 +45,7 @@ In the Google Cloud console, project `poni-gbp`: **Google Auth Platform → Clie
   - `http://localhost:5173/api/auth/google/callback` (local development)
 - Authorized JavaScript origins: none needed.
 
-The client ID and the client secret go into `PONI_GOOGLE_SIGNIN_CLIENT_ID` and `PONI_GOOGLE_SIGNIN_CLIENT_SECRET`: on the server in `/etc/poni-gbp/poni.env`, locally in `~/.config/poni-gbp/engine.env`. Never into the repository.
+The client ID and the client secret go into `PONI_SIGNIN_OAUTH_CLIENT_ID` and `PONI_SIGNIN_OAUTH_CLIENT_SECRET`: on the server in `/etc/poni-gbp/poni.env`, locally in `~/.config/poni-gbp/engine.env`. Never into the repository.
 
 The existing app is "External" and "In production" with only the `business.manage` scope. Sign-in adds the scopes `openid`, `email` and `profile`, which need no Google review. The engine itself refuses every account that isn't a verified Google Workspace account of `heyponi.com` (`PONI_SIGNIN_DOMAIN`, D-053), so the app's audience setting doesn't have to change.
 
@@ -60,7 +60,7 @@ This needs one OAuth client of type **Web application** in the same Google Auth 
 - `https://<the dashboard address>/api/connections/workspace/callback`
 - `http://localhost:5173/api/connections/gbp/callback`, `http://localhost:5173/api/connections/gmail/callback` and `http://localhost:5173/api/connections/workspace/callback` (local development)
 
-Its ID and secret go into `PONI_GBP_OAUTH_CLIENT_ID` and `PONI_GBP_OAUTH_CLIENT_SECRET`. The dashboard's sign-in client above could carry these addresses too, but a client of its own keeps the two purposes apart: a refresh token belongs to the client that issued it, so replacing this client means connecting the three accounts again, and nothing else. A "Desktop app" client, as the removed `auth` command used, does not work here. A token that is already stored in a database stays valid as long as its client exists; the token the spike obtained through the OAuth Playground can no longer be imported (`auth --import-env` is gone): connect the account in the dashboard instead.
+Its ID and secret go into `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `PONI_CONNECTIONS_OAUTH_CLIENT_SECRET`. The dashboard's sign-in client above could carry these addresses too, but a client of its own keeps the two purposes apart: a refresh token belongs to the client that issued it, so replacing this client means connecting the three accounts again, and nothing else. A "Desktop app" client, as the removed `auth` command used, does not work here. A token that is already stored in a database stays valid as long as its client exists; the token the spike obtained through the OAuth Playground can no longer be imported (`auth --import-env` is gone): connect the account in the dashboard instead.
 
 Until the status page's **Connect** was used, the engine syncs nothing and the status page says so. Any signed-in staff member can connect or replace an account; each time is in the audit log (`credential.store`).
 
@@ -99,7 +99,7 @@ Then, in the dashboard: **System status → Workspace directory → Connect**, a
 
 ### Google Places: a new location's time zone
 
-When the engine discovers a location, it reads the location's time zone once from Google Places, by the place id Google Business Profile gives it (D-109): one request of Place Details with the field mask `timeZone`, which Google bills as Place Details Pro. It needs an API key, not an OAuth token, and the engine refuses to start without one while `PONI_GBP_OAUTH_CLIENT_ID` is set (the mock needs none).
+When the engine discovers a location, it reads the location's time zone once from Google Places, by the place id Google Business Profile gives it (D-109): one request of Place Details with the field mask `timeZone`, which Google bills as Place Details Pro. It needs an API key, not an OAuth token, and the engine refuses to start without one while `PONI_CONNECTIONS_OAUTH_CLIENT_ID` is set (the mock needs none).
 
 In the Google Cloud console of the project, signed in as someone who can edit it:
 

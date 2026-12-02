@@ -18,10 +18,11 @@
 namespace poni::repo {
 
 model::UserList list_users(pqxx::transaction_base& tx, std::string_view status) {
-    const std::string select = "SELECT id, email, name, picture_url, status FROM users";
+    // A role account is no person: it is never offered as an assignee (D-115).
+    const std::string select = "SELECT id, email, name, picture_url, status FROM users WHERE NOT role_account";
     const std::string order = " ORDER BY lower(name), id";
     if (status == "all") return {.items = db::rows_as<model::User>(tx, select + order)};
-    return {.items = db::rows_as<model::User>(tx, select + " WHERE status = $1" + order, pqxx::params{status})};
+    return {.items = db::rows_as<model::User>(tx, select + " AND status = $1" + order, pqxx::params{status})};
 }
 
 // ---- people from the directory (D-106 point 8) ---------------------------------
@@ -74,8 +75,9 @@ struct LockedUser {
     std::string email;
     std::string name;
     std::string status;
+    bool role_account = false;
 };
-BOOST_DESCRIBE_STRUCT(LockedUser, (), (id, email, name, status))
+BOOST_DESCRIBE_STRUCT(LockedUser, (), (id, email, name, status, role_account))
 
 const audit::Actor& workspace_actor() {
     static const auto actor = audit::Actor::system("workspace");
@@ -114,6 +116,20 @@ void follow_name(pqxx::transaction_base& tx, const LockedUser& user, const std::
                    .object_id = std::to_string(user.id),
                    .before = {{"name", user.name}},
                    .after = {{"name", full_name}, {"source", "directory"}}},
+                  now);
+}
+
+// Whether the directory puts the user in the role accounts' unit (D-115). Never without an entry: a user missing from
+// the list keeps the flag they had.
+void follow_role_account(pqxx::transaction_base& tx, const LockedUser& user, bool role_account, core::TimePoint now) {
+    if (role_account == user.role_account) return;
+    tx.exec("UPDATE users SET role_account = $2 WHERE id = $1", pqxx::params{user.id, role_account}).no_rows();
+    audit::record(tx, workspace_actor(),
+                  {.action = "user.update",
+                   .object_type = "user",
+                   .object_id = std::to_string(user.id),
+                   .before = {{"role_account", user.role_account}},
+                   .after = {{"role_account", role_account}, {"source", "directory"}}},
                   now);
 }
 
@@ -224,7 +240,7 @@ StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view 
     // would abort one of them, perhaps this whole run. This lock lets the exchange finish and commit its session,
     // which the delete of the sessions then sees; it still conflicts with a sign-in's upsert and with another run's.
     const auto users = db::rows_as<LockedUser>(tx,
-                                               "SELECT id, email, name, status FROM users "
+                                               "SELECT id, email, name, status, role_account FROM users "
                                                "WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint) "
                                                "ORDER BY id FOR NO KEY UPDATE",
                                                pqxx::params{db::json_list(std::views::keys(by_user))});
@@ -232,7 +248,10 @@ StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view 
     StaffCheckResult result;
     for (const auto& user : users) {
         const auto& finding = *by_user.at(user.id);
-        if (finding.answer != DirectoryAnswer::missing) follow_name(tx, user, finding.full_name, now);
+        if (finding.answer != DirectoryAnswer::missing) {
+            follow_name(tx, user, finding.full_name, now);
+            follow_role_account(tx, user, finding.role_account, now);
+        }
         if (user.status == "active" && finding.answer != DirectoryAnswer::present) {
             if (disable(tx, user, finding.answer, now)) ++result.disabled;
         } else if (user.status == "disabled" && finding.answer == DirectoryAnswer::present) {

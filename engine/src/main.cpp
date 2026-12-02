@@ -290,7 +290,7 @@ int run(const core::Config& config) {
     // The photos of a post made at Google, downloaded for its copy when a person asks (D-114).
     google::HttpMediaDownloader media_downloader(http_client, limiter);
     // Who may use the engine, from the directory's list (D-106 point 4). Also against the mock: it judges only Google ids.
-    jobs::StaffCheck staff_check(database, clock, directory, config.staff_check_interval);
+    jobs::StaffCheck staff_check(database, clock, directory, config.staff_check_interval, config.directory_role_account_ou);
 
     jobs::Registry registry;
     jobs::install_builtin(registry, database, queue,
@@ -308,11 +308,11 @@ int run(const core::Config& config) {
 
     // ---- inbound: the dashboard's API ------------------------------------------
     std::optional<identity::GoogleProvider> google_signin;
-    if (!config.google_signin_client_id.empty() && !config.google_signin_client_secret.empty()) {
-        google_signin.emplace(http_client, clock, limiter, config.google_signin_client_id, config.google_signin_client_secret,
+    if (!config.signin_oauth_client_id.empty() && !config.signin_oauth_client_secret.empty()) {
+        google_signin.emplace(http_client, clock, limiter, config.signin_oauth_client_id, config.signin_oauth_client_secret,
                               config.signin_domain);
     } else {
-        log::warn("Google sign-in is not configured (PONI_GOOGLE_SIGNIN_CLIENT_ID / _SECRET): staff can't sign in");
+        log::warn("Google sign-in is not configured (PONI_SIGNIN_OAUTH_CLIENT_ID / _SECRET): staff can't sign in");
     }
     if (!config.dev_login_email.empty()) {
         log::warn("development sign-in is ON: anyone who can reach this engine can sign in without Google",
@@ -330,7 +330,7 @@ int run(const core::Config& config) {
         if (account == http::kConnectWorkspace) workspace_tokens.invalidate();
     });
     if (!connect.configured()) {
-        log::warn("Google accounts can't be connected from the dashboard: set PONI_GBP_OAUTH_CLIENT_ID, PONI_GBP_OAUTH_CLIENT_SECRET "
+        log::warn("Google accounts can't be connected from the dashboard: set PONI_CONNECTIONS_OAUTH_CLIENT_ID, PONI_CONNECTIONS_OAUTH_CLIENT_SECRET "
                   "and PONI_SECRET_KEY");
     }
 
@@ -347,7 +347,8 @@ int run(const core::Config& config) {
                           .job_workers = static_cast<int>(std::max(config.job_workers, 1u)),
                           .connect_configured = connect.configured(),
                           .google_mock = config.google_mock(),
-                          .push_environment = config.apns ? std::optional(config.apns->environment) : std::nullopt},
+                          .push_environment = config.apns ? std::optional(config.apns->environment) : std::nullopt,
+                          .role_account_unit = config.directory_role_account_ou},
                          pipeline, reporter, public_store.get(), post_advisor, media_downloader, local_posts, directory,
                          config.signin_domain);
 

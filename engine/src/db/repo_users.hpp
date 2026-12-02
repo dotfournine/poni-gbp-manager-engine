@@ -33,7 +33,8 @@ namespace poni::repo {
 inline constexpr std::array<std::string_view, 3> kUserStatusFilters{"active", "disabled", "all"};
 
 // The users of one status (`active`: everyone who can be assigned), or of
-// both (`all`), by name. `status` is one of kUserStatusFilters.
+// both (`all`), by name, never a role account (D-115). `status` is one of
+// kUserStatusFilters.
 model::UserList list_users(pqxx::transaction_base& tx, std::string_view status);
 
 // ---- people from the directory (D-106 point 8) ---------------------------------
@@ -73,13 +74,15 @@ struct StaffFinding {
     std::int64_t user_id = 0;
     DirectoryAnswer answer = DirectoryAnswer::present;
     std::string full_name;  // the directory's; empty for `missing`, or when Google names none
+    bool role_account = false;  // in the role accounts' unit (D-115); not read for `missing`
 };
 struct StaffCheckResult {
     int disabled = 0;
     int enabled = 0;
     bool stale = false;  // another connection (or none) is stored since the list was read: nothing changed
 };
-// Carries one run's findings out (D-106 points 4 to 7). The only function that writes users.status.
+// Carries one run's findings out (D-106 points 4 to 7). The only function that writes users.status; it also writes
+// users.role_account (D-115) for every user the list holds, with an audit entry when it changes.
 // A disable ends the person's codes, sessions and devices, with an audit entry and a notification;
 // an enable creates no session. Nothing happens unless the stored connection is still the one whose
 // `updated_at` the run read the list through.
