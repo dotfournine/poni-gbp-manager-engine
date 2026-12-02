@@ -40,7 +40,7 @@ export VCPKG_ROOT=~/vcpkg PATH="/opt/homebrew/bin:$PATH"
 docker compose -f deploy/docker-compose.dev.yml up -d --wait db
 ```
 
-This starts PostgreSQL 17 on `127.0.0.1:55432` (database, user and password are all `poni`; local use only).
+This starts PostgreSQL 17 on `127.0.0.1:55432` with the app's database, `poni_gbp` (user and password are `poni`; local use only). It is the only database the server keeps: tests and checks make throwaway databases and drop them.
 
 ### 3. Engine
 
@@ -51,7 +51,7 @@ cmake --build --preset macos-llvm
 ctest --preset macos-llvm
 ```
 
-The first configure builds the dependencies (about 4 minutes); after that they come from vcpkg's binary cache. The integration tests need the database server from step 2. `ctest` first has `poni-tools` prepare one migrated and seeded database (`poni_test_macos_llvm`); each test then works in its own copy of it and leaves the development data alone.
+The first configure builds the dependencies (about 4 minutes); after that they come from vcpkg's binary cache. The integration tests need the database server from step 2. `ctest` first has `poni-tools` prepare one migrated and seeded database (`poni_test_macos_llvm`); each test then works in its own copy of it and leaves the development data alone, and `ctest` drops the database and its copies at the end.
 
 The engine is a daemon and does not set up its database. `poni-tools` does, from `tools/`:
 
@@ -61,7 +61,7 @@ uv run poni-tools migrate
 uv run poni-tools seed
 ```
 
-`migrate` applies the numbered files in `engine/migrations/`; `seed` checks the files in `knowledge/` and puts them into the `kb_*` tables (see [knowledge/README.md](knowledge/README.md)). Both read the same settings as the engine, so they work on the same database. Then start the engine, which takes no command:
+`migrate` applies the numbered files in `engine/migrations/` (until the first deploy there is one, `0001_baseline.sql`, edited in place: a database migrated from an earlier version of it is dropped and made again, and `migrate` says so, D-117); `seed` checks the files in `knowledge/` and puts them into the `kb_*` tables (see [knowledge/README.md](knowledge/README.md)). Both read the same settings as the engine, so they work on the same database. Then start the engine, which takes no command:
 
 ```bash
 cd ../engine
@@ -109,7 +109,7 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
-| `PONI_DATABASE_URL` | `postgresql://poni:poni@127.0.0.1:55432/poni` | libpq connection URL |
+| `PONI_DATABASE_URL` | `postgresql://poni:poni@127.0.0.1:55432/poni_gbp` | libpq connection URL |
 | `PONI_DB_POOL_SIZE` | `8` | Database threads and connections |
 | `PONI_HTTP_HOST` / `PONI_HTTP_PORT` | `127.0.0.1` / `8080` | Listen address |
 | `PONI_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -164,14 +164,14 @@ From `tools/`, with the same settings as the engine (`PONI_DATABASE_URL` and so 
 | `uv run poni-tools check` | Checks `knowledge/`: every file against its schema, the files against each other, and that every industry's pack is complete |
 | `uv run poni-tools seed` | Checks, then replaces the `kb_*` tables in one transaction. With `PONI_KNOWLEDGE_ARCHIVE` and `PONI_KNOWLEDGE_BUCKET` (production) it seeds from that published archive instead |
 | `uv run poni-tools pack` / `publish --bucket <bucket>` | Packs the knowledge base into one archive; `publish` uploads it, from a clean checkout of `main` |
-| `uv run poni-tools test-db` | Prepares the database the engine's tests start from (`ctest` runs it) |
+| `uv run poni-tools test-db` | Prepares the database the engine's tests start from, or with `--drop` drops it and its copies (`ctest` runs both) |
 
 | Setting | Default | Meaning |
 | ------- | ------- | ------- |
 | `PONI_KNOWLEDGE_DIR` | `knowledge/` of the checkout | The knowledge base's files |
 | `PONI_KNOWLEDGE_BUCKET` / `PONI_KNOWLEDGE_ARCHIVE` | none | Where published archives are kept (a Cloud Storage bucket; a folder path stands in for one in development), and the archive this installation runs on |
 | `PONI_MIGRATIONS_DIR` | `engine/migrations` of the checkout | The migration files |
-| `PONI_TEST_DATABASE_URL` | the development database | The server the tests make their databases on |
+| `PONI_TEST_DATABASE_URL` | the development server's `postgres` database | The server the tests make their throwaway databases on |
 
 ## Checks
 
@@ -180,7 +180,7 @@ From `tools/`, with the same settings as the engine (`PONI_DATABASE_URL` and so 
 | Engine build and tests, macOS | `cmake --build --preset macos-llvm && ctest --preset macos-llvm` (in `engine/`) |
 | Tools and knowledge base | `uv run ruff check . && uv run ruff format --check . && uv run pytest -q && uv run poni-tools check` (in `tools/`; the tests need the database server) |
 | Engine build and tests, Linux container | `engine/scripts/linux.sh test` |
-| Engine answers match the API contract | `npm run check:contract` (in `api/`, engine running with development sign-in and a public bucket or a folder for one; it signs in and creates a test client), or `engine/scripts/linux.sh contract` for the Linux build, which uses its own database `poni_linux` |
+| Engine answers match the API contract | `npm run check:contract` (in `api/`, engine running with development sign-in and a public bucket or a folder for one; it signs in and creates a test client), or `engine/scripts/linux.sh contract` for the Linux build, which makes a throwaway database, `poni_test_contract_<pid>`, and drops it when it ends |
 | API contract lint | `npm run lint` (in `api/`) |
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push and pull request: the engine on Linux arm64 and x86_64 with clang, through the same `engine/scripts/linux.sh`, the contract check and lint, and the tools with the knowledge base check. `.github/workflows/ai-live.yml` runs the adversarial suite against the real model, by hand only.

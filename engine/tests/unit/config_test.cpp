@@ -40,7 +40,7 @@ private:
 TEST(Config, DefaultsPointAtTheDevDatabase) {
     const auto c = load_config(env_of({}), std::nullopt);
     ASSERT_TRUE(c) << c.error();
-    EXPECT_EQ(c->database_url, "postgresql://poni:poni@127.0.0.1:55432/poni");
+    EXPECT_EQ(c->database_url, "postgresql://poni:poni@127.0.0.1:55432/poni_gbp");
     EXPECT_EQ(c->http_host, "127.0.0.1");
     EXPECT_EQ(c->http_port, 8080);
     EXPECT_EQ(c->log_format, poni::log::Format::json);

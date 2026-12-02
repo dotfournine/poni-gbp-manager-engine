@@ -11,10 +11,13 @@
 # `serve` and `contract` use the binary that `test` built. `contract` needs
 # Node.js and `npm ci` in api/ on the host.
 #
-# `serve` and `contract` run against their own database, poni_linux, with
+# `serve` and `contract` run against a throwaway database of their own,
+# poni_test_serve_<pid> or poni_test_contract_<pid>, made when the script
+# starts and dropped when it exits, with
 # development sign-in on: the contract check signs in and writes test rows,
-# which must never land in a database that holds real reviews. The tests use
-# databases of their own on the development server, as they do natively.
+# which must never land in the app's database. The tests make and drop
+# databases of their own on the development server, as they do natively, so
+# the server keeps nothing but the app's database, poni_gbp.
 #
 # Environment:
 #   PONI_SKIP_IMAGE_BUILD=1   use the existing poni-gbp-toolchain image (CI builds it with a cache)
@@ -34,33 +37,41 @@ if [[ "${PONI_SKIP_IMAGE_BUILD:-0}" != "1" ]]; then
   "${compose[@]}" build engine-linux
 fi
 
-# Creates the poni_linux database on first use.
-ensure_linux_database() {
-  "${compose[@]}" up -d --wait db >/dev/null
-  "${compose[@]}" exec -T db sh -c \
-    "psql -U poni -d poni -tAc \"SELECT 1 FROM pg_database WHERE datname = 'poni_linux'\" | grep -q 1 || createdb -U poni poni_linux"
+# The throwaway database of `serve` and `contract`, and what goes when the script exits.
+# Every throwaway database on the server is named poni_test_*; the only other one is the app's, poni_gbp.
+database="poni_test_${command}_$$"
+container=""
+cleanup() {
+  if [[ -n "${container}" ]]; then docker rm -f "${container}" >/dev/null 2>&1 || true; fi
+  "${compose[@]}" exec -T db dropdb -U poni --if-exists --force "${database}" >/dev/null 2>&1 || true
 }
+make_database() {
+  "${compose[@]}" up -d --wait db >/dev/null
+  trap cleanup EXIT
+  "${compose[@]}" exec -T db createdb -U poni "${database}"
+}
+database_url="postgresql://poni:poni@db:5432/${database}"
 
 case "${command}" in
   test)  exec "${compose[@]}" run --rm -T engine-linux test ;;
   serve)
-    ensure_linux_database
-    exec "${compose[@]}" run --rm -T --service-ports engine-linux serve
+    make_database
+    "${compose[@]}" run --rm -T --service-ports -e PONI_DATABASE_URL="${database_url}" engine-linux serve
     ;;
   contract)
     port="${PONI_LINUX_HTTP_PORT:-8081}"
     name="poni-gbp-engine-contract"
     docker rm -f "${name}" >/dev/null 2>&1 || true
-    ensure_linux_database
-    "${compose[@]}" run -d -T --service-ports --name "${name}" engine-linux serve >/dev/null
-    trap 'docker rm -f "${name}" >/dev/null 2>&1 || true' EXIT
+    make_database
+    container="${name}"
+    "${compose[@]}" run -d -T --service-ports --name "${name}" -e PONI_DATABASE_URL="${database_url}" engine-linux serve >/dev/null
     for _ in $(seq 1 30); do
       curl -fs -o /dev/null "http://127.0.0.1:${port}/api/health" && break
       sleep 1
     done
     # The database is migrated and seeded by the time the engine answers. Made-up rows give the
     # check a location and reviews to validate (there is no Google here).
-    "${compose[@]}" exec -T db psql -q -U poni -d poni_linux -v ON_ERROR_STOP=1 < "${root}/api/scripts/contract-seed.sql"
+    "${compose[@]}" exec -T db psql -q -U poni -d "${database}" -v ON_ERROR_STOP=1 < "${root}/api/scripts/contract-seed.sql"
     status=0
     PONI_API_BASE_URL="http://127.0.0.1:${port}" PONI_CONTRACT_REQUIRE_DATA=1 \
       npm --prefix "${root}/api" run -s check:contract || status=$?

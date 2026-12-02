@@ -13,6 +13,8 @@ import psycopg
 import psycopg.conninfo
 import pytest
 
+from poni_tools import settings
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 
@@ -59,18 +61,32 @@ def kb(tmp_path: Path) -> Folder:
 
 
 def base_database_url() -> str:
-    """PONI_TEST_DATABASE_URL, or the development database of deploy/docker-compose.dev.yml (as the engine's tests)."""
-    return os.environ.get("PONI_TEST_DATABASE_URL") or "postgresql://poni:poni@127.0.0.1:55432/poni"
+    """PONI_TEST_DATABASE_URL, or the server of deploy/docker-compose.dev.yml through its maintenance database (as the
+    engine's tests). Tests only create and drop databases of their own there."""
+    return os.environ.get("PONI_TEST_DATABASE_URL") or settings.DEFAULT_TEST_SERVER_URL
+
+
+@pytest.fixture(scope="session")
+def run_database() -> Iterator[str]:
+    """A throwaway database for this test run, dropped when the run ends; a missing server fails, it never skips."""
+    name = f"poni_test_tools_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(base_database_url(), autocommit=True, connect_timeout=5) as admin:
+        admin.execute(f"CREATE DATABASE {name}")
+    try:
+        yield psycopg.conninfo.make_conninfo(base_database_url(), dbname=name)
+    finally:
+        with psycopg.connect(base_database_url(), autocommit=True, connect_timeout=5) as admin:
+            admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
 
 
 @pytest.fixture
-def db_url() -> Iterator[str]:
-    """The address of an empty schema of its own; a missing database fails the test, it is never skipped."""
-    schema = f"tools_test_{os.getpid()}_{uuid.uuid4().hex[:8]}"
-    with psycopg.connect(base_database_url(), autocommit=True, connect_timeout=5) as admin:
+def db_url(run_database: str) -> Iterator[str]:
+    """The address of an empty schema of its own, in the run's throwaway database."""
+    schema = f"tools_test_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(run_database, autocommit=True, connect_timeout=5) as admin:
         admin.execute(f"CREATE SCHEMA {schema}")
         try:
-            yield psycopg.conninfo.make_conninfo(base_database_url(), options=f"-csearch_path={schema}")
+            yield psycopg.conninfo.make_conninfo(run_database, options=f"-csearch_path={schema}")
         finally:
             admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
 

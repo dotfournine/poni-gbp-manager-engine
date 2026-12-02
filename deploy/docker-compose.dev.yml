@@ -14,14 +14,16 @@ services:
     environment:
       POSTGRES_USER: poni
       POSTGRES_PASSWORD: poni  # local development only; never used anywhere else
-      POSTGRES_DB: poni
+      # The app's database, and the only one this server keeps: every test, the
+      # contract check and `linux.sh serve` make a throwaway database and drop it.
+      POSTGRES_DB: poni_gbp
     ports:
       # Loopback only.
       - "127.0.0.1:55432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "poni", "-d", "poni"]
+      test: ["CMD", "pg_isready", "-U", "poni", "-d", "poni_gbp"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -60,10 +62,11 @@ services:
       # Parallel compiles. Four jobs may not fit into Docker Desktop's
       # default 4 GB (the compiler gets killed): use PONI_BUILD_JOBS=2 there.
       PONI_BUILD_JOBS: ${PONI_BUILD_JOBS:-4}
-      # `serve` gets its own database (created by linux.sh): the contract check
-      # writes to it. Tests use databases of their own on the development server.
-      PONI_DATABASE_URL: postgresql://poni:poni@db:5432/poni_linux
-      PONI_TEST_DATABASE_URL: postgresql://poni:poni@db:5432/poni
+      # `serve` and `contract` get a throwaway database from linux.sh, which
+      # sets PONI_DATABASE_URL; the contract check writes to it. Tests make
+      # and drop databases of their own through the server's maintenance
+      # database, never touching the app's.
+      PONI_TEST_DATABASE_URL: postgresql://poni:poni@db:5432/postgres
       PONI_HTTP_HOST: 0.0.0.0
       # Development sign-in, so the contract check can reach the API. The
       # engine only allows it because PONI_PUBLIC_URL is plain http://localhost.

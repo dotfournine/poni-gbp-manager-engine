@@ -44,8 +44,9 @@ set(PONI_KNOWLEDGE_DIR "${PONI_REPOSITORY_DIR}/knowledge")
 # Integration tests: need a real PostgreSQL (PONI_TEST_DATABASE_URL, default: the dev compose database).
 # Each test starts from a copy of one database that the real scripts migrated
 # and seeded (poni-tools test-db, D-079). ctest prepares it once per run, as a
-# fixture; its name carries the build's name, so the native build and the Linux
-# build can run against one server at the same time.
+# fixture, and drops it with its copies afterwards, so that a run leaves no
+# database behind; its name carries the build's name, so the native build and the
+# Linux build can run against one server at the same time.
 get_filename_component(PONI_BUILD_NAME "${CMAKE_BINARY_DIR}" NAME)
 string(MAKE_C_IDENTIFIER "${PONI_BUILD_NAME}" PONI_BUILD_NAME)
 string(TOLOWER "poni_test_${PONI_BUILD_NAME}" PONI_TEST_TEMPLATE)
@@ -53,6 +54,9 @@ find_program(PONI_UV uv REQUIRED)
 add_test(NAME prepare_test_database
   COMMAND "${PONI_UV}" run --project "${PONI_REPOSITORY_DIR}/tools" --locked --no-dev poni-tools test-db --name "${PONI_TEST_TEMPLATE}")
 set_tests_properties(prepare_test_database PROPERTIES FIXTURES_SETUP prepared_database LABELS integration)
+add_test(NAME drop_test_database
+  COMMAND "${PONI_UV}" run --project "${PONI_REPOSITORY_DIR}/tools" --locked --no-dev poni-tools test-db --drop --name "${PONI_TEST_TEMPLATE}")
+set_tests_properties(drop_test_database PROPERTIES FIXTURES_CLEANUP prepared_database LABELS integration)
 add_executable(poni_integration_tests
   integration/analysis_test.cpp
   integration/api_analysis_test.cpp
