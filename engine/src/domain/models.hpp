@@ -65,6 +65,9 @@ BOOST_DESCRIBE_STRUCT(AppToken, (), (token, expires_at, session))
 struct Client {
     std::int64_t id = 0;
     std::string name;
+    // Bookkeeping only (D-122): nothing is sent to these addresses.
+    std::string email;
+    std::vector<std::string> additional_emails;  // in the order given, without `email`
     std::string notes;
     // A group of locations for bookkeeping only (D-102): archiving changes nothing about them.
     bool archived = false;
@@ -74,7 +77,7 @@ struct Client {
     std::string created_at;
     std::string updated_at;
 };
-BOOST_DESCRIBE_STRUCT(Client, (), (id, name, notes, archived, location_count, location_ids, created_at, updated_at))
+BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, notes, archived, location_count, location_ids, created_at, updated_at))
 
 using ClientList = Paged<Client>;
 

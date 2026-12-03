@@ -37,7 +37,7 @@ std::string trimmed(std::string_view s) {
 
 std::string client_select() {
     return std::format(R"sql(
-        SELECT c.id, c.name, c.notes, c.archived,
+        SELECT c.id, c.name, c.email, c.additional_emails, c.notes, c.archived,
                (SELECT count(*) FROM locations l WHERE l.client_id = c.id) AS location_count,
                (SELECT coalesce(jsonb_agg(l.id ORDER BY l.id), '[]') FROM locations l WHERE l.client_id = c.id) AS location_ids,
                {} AS created_at, {} AS updated_at
@@ -50,9 +50,21 @@ bool client_name_taken(pqxx::transaction_base& tx, const std::string& name, std:
 }
 
 constexpr std::string_view kClientLimits = "A client needs a name of 1 to 200 characters; notes may be up to 5000 characters.";
+constexpr std::string_view kClientEmails = "A client needs a valid \"email\"; \"additional_emails\" may hold up to 20 more valid addresses.";
 
-boost::json::object client_json(const std::string& name, const std::string& notes, bool archived) {
-    return {{"name", name}, {"notes", notes}, {"archived", archived}};
+struct ClientEmails {
+    std::string email;
+    std::vector<std::string> additional;
+};
+
+// The addresses as a client stores them, as a notification rule does: normalized, a repeat of any
+// of them, the primary one included, dropped. Nothing if one is not valid or there are more than 20 others.
+std::optional<ClientEmails> clean_client_emails(std::string_view email, const std::vector<std::string>& additional) {
+    auto primary = normal_address(email);
+    auto others = clean_recipients(additional, 0);
+    if (!valid_email(primary) || !others) return std::nullopt;
+    std::erase(*others, primary);
+    return ClientEmails{std::move(primary), std::move(*others)};
 }
 
 // ---- locations -------------------------------------------------------------
@@ -117,43 +129,55 @@ Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& a
     const auto clean = trimmed(client.name);
     const auto notes = client.notes.value_or("");
     if (clean.empty() || clean.size() > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
+    const auto emails = clean_client_emails(client.email, client.additional_emails.value_or(std::vector<std::string>{}));
+    if (!emails) return invalid(std::string(kClientEmails));
     if (client_name_taken(tx, clean, 0)) return conflict("name_taken", "Another client already has this name.");
 
     const auto id = tx.query_value<std::int64_t>(
-        "INSERT INTO clients (name, notes, created_at, updated_at) VALUES ($1, $2, $3::timestamptz, $3::timestamptz) RETURNING id",
-        pqxx::params{clean, notes, to_timestamptz(audit.now())});
-    audit.record("client.create", "client", id, {.after = client_json(clean, notes, false)});
-    return *get_client(tx, id);
+        std::format("INSERT INTO clients (name, email, additional_emails, notes, created_at, updated_at) "
+                    "VALUES ($1, $2, {}, $4, $5::timestamptz, $5::timestamptz) RETURNING id",
+                    db::text_array("$3")),
+        pqxx::params{clean, emails->email, db::json_list(emails->additional), notes, to_timestamptz(audit.now())});
+    auto created = *get_client(tx, id);
+    audit.record("client.create", "client", id, {.after = editable(created)});
+    return created;
 }
 
 Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const ClientPatch& patch) {
-    const auto rows = tx.exec("SELECT name, notes, archived FROM clients WHERE id = $1 FOR UPDATE", pqxx::params{id});
-    if (rows.empty()) return not_found("client");
-    const auto old_name = rows[0][0].as<std::string>();
-    const auto old_notes = rows[0][1].as<std::string>();
-    const auto old_archived = rows[0][2].as<bool>();
+    if (tx.exec("SELECT 1 FROM clients WHERE id = $1 FOR UPDATE", pqxx::params{id}).empty()) return not_found("client");
+    const auto old = *get_client(tx, id);
 
-    const auto name = patch.name ? trimmed(*patch.name) : old_name;
-    const auto notes = patch.notes.value_or(old_notes);
-    const auto archived = patch.archived.value_or(old_archived);
+    const auto name = patch.name ? trimmed(*patch.name) : old.name;
+    const auto notes = patch.notes.value_or(old.notes);
+    const auto archived = patch.archived.value_or(old.archived);
     if (name.empty() || name.size() > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
-    if (name != old_name && client_name_taken(tx, name, id)) return conflict("name_taken", "Another client already has this name.");
+    const auto emails = clean_client_emails(patch.email.value_or(old.email), patch.additional_emails.value_or(old.additional_emails));
+    if (!emails) return invalid(std::string(kClientEmails));
+    if (name != old.name && client_name_taken(tx, name, id)) return conflict("name_taken", "Another client already has this name.");
 
-    if (name == old_name && notes == old_notes && archived == old_archived) {
+    if (name == old.name && notes == old.notes && archived == old.archived && emails->email == old.email &&
+        emails->additional == old.additional_emails) {
         audit.nothing_changed();
-        return *get_client(tx, id);
+        return old;
     }
     // Archiving changes the grouping only: its locations keep everything (D-102).
-    tx.exec("UPDATE clients SET name = $2, notes = $3, archived = $4, updated_at = $5::timestamptz WHERE id = $1",
-            pqxx::params{id, name, notes, archived, to_timestamptz(audit.now())})
+    tx.exec(std::format("UPDATE clients SET name = $2, email = $3, additional_emails = {}, notes = $5, archived = $6, "
+                        "updated_at = $7::timestamptz WHERE id = $1",
+                        db::text_array("$4")),
+            pqxx::params{id, name, emails->email, db::json_list(emails->additional), notes, archived, to_timestamptz(audit.now())})
         .no_rows();
-    audit.record(archived != old_archived ? (archived ? "client.archive" : "client.restore") : "client.update", "client", id,
-                 {.before = client_json(old_name, old_notes, old_archived), .after = client_json(name, notes, archived)});
-    return *get_client(tx, id);
+    auto updated = *get_client(tx, id);
+    audit.record(archived != old.archived ? (archived ? "client.archive" : "client.restore") : "client.update", "client", id,
+                 {.before = editable(old), .after = editable(updated)});
+    return updated;
 }
 
 boost::json::object editable(const model::Client& client) {
-    return {{"name", client.name}, {"notes", client.notes}, {"archived", client.archived}};
+    return {{"name", client.name},
+            {"email", client.email},
+            {"additional_emails", boost::json::value_from(client.additional_emails)},
+            {"notes", client.notes},
+            {"archived", client.archived}};
 }
 
 Result<std::string> current_client_etag(pqxx::transaction_base& tx, std::int64_t id) {
@@ -169,11 +193,9 @@ Result<void> delete_client(pqxx::transaction_base& tx, audit::Writer& audit, std
         if (auto unlinked = update_location(tx, audit, location, {.client_id = std::nullopt}); !unlinked) return std::unexpected(unlinked.error());
     }
     tx.exec("DELETE FROM clients WHERE id = $1", pqxx::params{id}).no_rows();
-    audit.record("client.delete", "client", id,
-                 {.before = {{"name", client.name},
-                             {"notes", client.notes},
-                             {"archived", client.archived},
-                             {"location_ids", boost::json::value_from(client.location_ids)}}});
+    auto before = editable(client);
+    before["location_ids"] = boost::json::value_from(client.location_ids);
+    audit.record("client.delete", "client", id, {.before = std::move(before)});
     return {};
 }
 

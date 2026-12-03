@@ -289,7 +289,7 @@ TEST_F(AnalysisApi, EveryLocationStartsWithACopyOfTheDefaultsAndAClientHasNoSett
     }
 
     // A client has no settings of its own: a new one changes nothing.
-    const auto created = post("/api/clients", R"({"name": "Corner Cafe"})");
+    const auto created = post("/api/clients", R"({"email": "owner@example.com", "name": "Corner Cafe"})");
     ASSERT_EQ(created.status, 201u) << created.body;
     EXPECT_EQ(count("content_settings"), 2);
     EXPECT_EQ(count("reply_settings"), 2);

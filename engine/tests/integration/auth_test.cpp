@@ -164,7 +164,7 @@ TEST_F(Auth, EveryApiEndpointNeedsASession) {
 
 TEST_F(Auth, ChangingRequestsNeedTheCsrfTokenAndOurOrigin) {
     const auto browser = sign_in();
-    const std::string body = R"({"name": "Client A"})";
+    const std::string body = R"({"name": "Client A", "email": "owner@example.com"})";
 
     const auto no_token = call(verb::post, "/api/clients", {.cookie = browser.cookie}, body);
     EXPECT_EQ(no_token.status, 403u);
@@ -181,7 +181,7 @@ TEST_F(Auth, ChangingRequestsNeedTheCsrfTokenAndOurOrigin) {
 
     // One session's token doesn't work for another session.
     const auto second = sign_in(staff("other@heyponi.com"));
-    EXPECT_EQ(call(verb::post, "/api/clients", {.cookie = second.cookie, .csrf = browser.csrf}, R"({"name": "B"})").status, 403u);
+    EXPECT_EQ(call(verb::post, "/api/clients", {.cookie = second.cookie, .csrf = browser.csrf}, R"({"email": "owner@example.com", "name": "B"})").status, 403u);
 }
 
 TEST_F(Auth, SigningOutEndsTheSession) {
@@ -269,7 +269,7 @@ TEST_F(Auth, DevelopmentSignInExistsOnlyWhenSwitchedOn) {
     const test::Browser browser{.cookie = pair_of(set_cookie(on, "poni_session")),
                                 .csrf = std::string(json(on).at("csrf_token").as_string())};
     EXPECT_EQ(json(on).at("user").at("email").as_string(), "dev@localhost");
-    EXPECT_EQ(call(verb::post, "/api/clients", browser, R"({"name": "Made in development"})").status, 201u);
+    EXPECT_EQ(call(verb::post, "/api/clients", browser, R"({"email": "owner@example.com", "name": "Made in development"})").status, 201u);
 }
 
 TEST_F(Auth, WithoutAnOAuthClientGoogleSignInSaysSo) {

@@ -204,14 +204,17 @@ CREATE UNIQUE INDEX jobs_idempotency_key_idx ON jobs (kind, idempotency_key) WHE
 
 -- ---- clients and locations (D-102) ------------------------------------------------
 
--- A client only groups locations: a name, notes and an archived flag.
+-- A client only groups locations: a name, its email addresses, notes and an
+-- archived flag. The addresses are bookkeeping: nothing sends to them (D-122).
 CREATE TABLE clients (
-    id         bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name       text        NOT NULL CHECK (btrim(name) <> ''),
-    notes      text        NOT NULL DEFAULT '',
-    archived   boolean     NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL
+    id                bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name              text        NOT NULL CHECK (btrim(name) <> ''),
+    email             text        NOT NULL CHECK (email <> ''),
+    additional_emails text_list   NOT NULL DEFAULT '{}' CHECK (cardinality(additional_emails) <= 20),
+    notes             text        NOT NULL DEFAULT '',
+    archived          boolean     NOT NULL DEFAULT false,
+    created_at        timestamptz NOT NULL,
+    updated_at        timestamptz NOT NULL
 );
 CREATE UNIQUE INDEX clients_name_idx ON clients (lower(name));
 

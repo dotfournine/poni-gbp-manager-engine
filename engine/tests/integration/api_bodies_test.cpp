@@ -178,7 +178,7 @@ TEST_F(Bodies, NullClearsWhatCanBeEmptyAndAMemberLeftOutStays) {
     EXPECT_EQ(patch_current(spa_path(), R"({"analyze_from": "June"})").status, 400u);
     // A client has none of these any more (D-102).
     expect_refused(patch(client_path(), R"({"industry_key": "wellness"})"), "industry_key", "a client's industry");
-    expect_refused(post("/api/clients", R"({"name": "Another", "analyze_from": null})"), "analyze_from", "a client's start day");
+    expect_refused(post("/api/clients", R"({"email": "owner@example.com", "name": "Another", "analyze_from": null})"), "analyze_from", "a client's start day");
 
     // A location's client.
     EXPECT_EQ(json(patch_current(spa_path(), R"({"posting_enabled": true})")).at("client_id").as_int64(), spa_client_);

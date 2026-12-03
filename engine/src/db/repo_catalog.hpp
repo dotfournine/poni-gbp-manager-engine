@@ -34,16 +34,20 @@ struct ClientFilter {
 // The bodies of POST /api/clients and PATCH /api/clients/{id}, member for member.
 struct NewClient {
     std::string name;
+    std::string email;
+    std::optional<std::vector<std::string>> additional_emails;
     std::optional<std::string> notes;
 };
-BOOST_DESCRIBE_STRUCT(NewClient, (), (name, notes))
+BOOST_DESCRIBE_STRUCT(NewClient, (), (name, email, additional_emails, notes))
 
 struct ClientPatch {
     std::optional<std::string> name;
+    std::optional<std::string> email;
+    std::optional<std::vector<std::string>> additional_emails;
     std::optional<std::string> notes;
     std::optional<bool> archived;
 };
-BOOST_DESCRIBE_STRUCT(ClientPatch, (), (name, notes, archived))
+BOOST_DESCRIBE_STRUCT(ClientPatch, (), (name, email, additional_emails, notes, archived))
 
 model::ClientList list_clients(pqxx::transaction_base& tx, const ClientFilter& filter);
 std::optional<model::Client> get_client(pqxx::transaction_base& tx, std::int64_t id);

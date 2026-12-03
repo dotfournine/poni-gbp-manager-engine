@@ -4410,17 +4410,30 @@ components:
       type: object
       additionalProperties: false
       description: |
-        A group of locations, for bookkeeping only (D-102): a name, notes and
-        the locations linked to it. No setting, switch, test or report is a
-        client's; each is its location's. A client's figures are read
-        location by location, from `location_ids`.
-      required: [id, name, notes, archived, location_count, location_ids, created_at, updated_at]
+        A group of locations, for bookkeeping only (D-102): a name, email
+        addresses, notes and the locations linked to it. No setting, switch,
+        test or report is a client's; each is its location's. A client's
+        figures are read location by location, from `location_ids`.
+      required: [id, name, email, additional_emails, notes, archived, location_count, location_ids, created_at, updated_at]
       properties:
         id:
           type: integer
           format: int64
         name:
           type: string
+        email:
+          type: string
+          description: |
+            The client's main address, trimmed and lower-cased. Bookkeeping
+            only (D-122): the engine sends nothing to it. The one a list of
+            clients shows.
+        additional_emails:
+          type: array
+          description: |
+            More addresses of the client, in the order given, lower-cased,
+            without repeats and without `email`. Bookkeeping only (D-122).
+          items:
+            type: string
         notes:
           type: string
         archived:
@@ -4448,12 +4461,25 @@ components:
     ClientCreate:
       type: object
       additionalProperties: false
-      required: [name]
+      required: [name, email]
       properties:
         name:
           type: string
           minLength: 1
           maxLength: 200
+        email:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: A valid email address; stored trimmed and lower-cased.
+        additional_emails:
+          type: array
+          maxItems: 20
+          description: |
+            Valid email addresses; a repeat, and a repeat of `email`, is
+            dropped. In an update the list replaces the stored one whole.
+          items:
+            type: string
         notes:
           type: string
           maxLength: 5000
@@ -4465,6 +4491,19 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        email:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: A valid email address; stored trimmed and lower-cased.
+        additional_emails:
+          type: array
+          maxItems: 20
+          description: |
+            Valid email addresses; a repeat, and a repeat of `email`, is
+            dropped. In an update the list replaces the stored one whole.
+          items:
+            type: string
         notes:
           type: string
           maxLength: 5000
