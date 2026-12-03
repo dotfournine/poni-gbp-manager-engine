@@ -1688,7 +1688,10 @@ paths:
         a location's reply settings and never in their `ETag`, so a pause
         never makes a settings form stale. Auto reply's settings (its switch,
         minimum of stars, delay, window, daily cap and pause after failures)
-        are the location's reply settings (`/api/locations/{id}/reply-settings`).
+        are the location's reply settings (`/api/locations/{id}/reply-settings`),
+        where they are changed. Four of them are also served here, for each
+        location, as read-only copies (D-121), so that a list of locations
+        needs no read of each one's settings.
       tags: [auto-reply]
       responses:
         "200":
@@ -5878,7 +5881,10 @@ components:
         save, sent whole. Only settings are here: the engine's own state of
         auto reply (its pause, what it posted and scheduled, the go-live
         state) is served only by `GET /api/system/auto-reply` and is never in
-        these settings or in their `ETag`. Switching a location off sets
+        these settings or in their `ETag`. That route also serves read-only
+        copies of `auto_reply_enabled`, `auto_reply_min_stars`,
+        `auto_reply_daily_cap` and `auto_reply_pause_after_failures`
+        (D-121); they are changed only here. Switching a location off sets
         `auto_reply_enabled` to false, the engine's one write to them, which
         changes the `ETag`.
 
@@ -7182,11 +7188,13 @@ components:
       type: object
       description: |
         Auto reply at one location as the engine keeps it (D-110). All of it
-        is the engine's state and read-only: the pause the engine put on the
-        location (lifted by a person), what was posted and scheduled, whether
-        the reply settings' timing can be used, and the go-live state. The
-        settings are the location's reply settings. None of this is in them
-        or in their `ETag`.
+        is read-only: the pause the engine put on the location (lifted by a
+        person), what was posted and scheduled, whether the reply settings'
+        timing can be used, and the go-live state, none of which is in the
+        reply settings or in their `ETag`; and copies of four of the
+        location's reply settings (D-121), changed only by
+        `PUT /api/locations/{id}/reply-settings`, whose `ETag` they leave as
+        it is.
       additionalProperties: false
       required:
         - location_id
@@ -7201,6 +7209,10 @@ components:
         - scheduled
         - timing_problem
         - go_live_state
+        - auto_reply_enabled
+        - auto_reply_min_stars
+        - auto_reply_daily_cap
+        - auto_reply_pause_after_failures
       properties:
         location_id:
           type: integer
@@ -7241,6 +7253,24 @@ components:
             is posted by auto reply here.
         go_live_state:
           $ref: "#/components/schemas/GoLiveState"
+        auto_reply_enabled:
+          type: [boolean, "null"]
+          description: |
+            `ReplySettings.auto_reply_enabled`. This and the next three are
+            the location's reply settings as they are now, and all four are
+            null when those can't be read (`timing_problem` says so).
+        auto_reply_min_stars:
+          type: [integer, "null"]
+          enum: [4, 5, null]
+          description: "`ReplySettings.auto_reply_min_stars`."
+        auto_reply_daily_cap:
+          type: [integer, "null"]
+          format: int64
+          description: "`ReplySettings.auto_reply_daily_cap`."
+        auto_reply_pause_after_failures:
+          type: [integer, "null"]
+          format: int64
+          description: "`ReplySettings.auto_reply_pause_after_failures`."
     AutoReplyPauseReason:
       type: string
       enum: [checks_failing, post_unconfirmed, post_refused]

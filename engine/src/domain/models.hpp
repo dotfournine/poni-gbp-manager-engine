@@ -769,8 +769,8 @@ BOOST_DESCRIBE_STRUCT(SystemSettings, (), (posting_enabled, email_sending_enable
 
 // Auto reply at one location as the engine keeps it (D-072, D-110): its
 // pause, what it posted and has scheduled, and whether its settings can be
-// used. All of it is the engine's state, read-only; the settings themselves
-// are the location's reply settings.
+// used, with a read-only copy of auto reply's settings from the location's
+// reply settings (D-121), where they are changed.
 struct AutoReplyLocation {
     std::int64_t location_id = 0;
     std::string location_title;
@@ -793,10 +793,16 @@ struct AutoReplyLocation {
     // "passed", "not_tested", "running", "failed", "inconclusive" or
     // "cancelled". Nothing is posted by auto reply here unless it is "passed".
     std::string go_live_state;
+    // As in the location's reply settings; all null when they can't be read.
+    std::optional<bool> auto_reply_enabled;
+    std::optional<std::int64_t> auto_reply_min_stars;
+    std::optional<std::int64_t> auto_reply_daily_cap;
+    std::optional<std::int64_t> auto_reply_pause_after_failures;
 };
 BOOST_DESCRIBE_STRUCT(AutoReplyLocation, (),
                       (location_id, location_title, posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at,
-                       posted_last_24h, scheduled, timing_problem, go_live_state))
+                       posted_last_24h, scheduled, timing_problem, go_live_state, auto_reply_enabled, auto_reply_min_stars,
+                       auto_reply_daily_cap, auto_reply_pause_after_failures))
 
 struct AutoReplyStatus {
     // The global posting switch (D-063).

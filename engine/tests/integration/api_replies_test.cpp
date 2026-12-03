@@ -13,6 +13,7 @@
 
 #include <gmock/gmock.h>
 
+#include <array>
 #include <format>
 #include <optional>
 
@@ -769,6 +770,32 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     const auto off = save_reply_settings(spa_, R"({"auto_reply_enabled": false})");
     ASSERT_EQ(off.status, 200u);
     EXPECT_EQ(audited("location.auto_reply_disabled"), 1);
+}
+
+// The overview carries copies of four reply settings (D-121), so a list needs no read of each location's settings.
+TEST_F(RepliesApi, TheOverviewShowsAutoReplysSettingsAsTheReplySettingsHaveThem) {
+    constexpr std::array kCopied{"auto_reply_enabled", "auto_reply_min_stars", "auto_reply_daily_cap", "auto_reply_pause_after_failures"};
+    const auto same_as_settings = [&] {
+        const auto settings = read(reply_settings_path(spa_));
+        const auto shown = auto_reply_of(spa_);
+        for (const auto* member : kCopied) EXPECT_EQ(shown.at(member), settings.at(member)) << member;
+    };
+    same_as_settings();
+
+    const auto saved = save_reply_settings(
+        spa_, R"({"auto_reply_enabled": true, "auto_reply_min_stars": 4, "auto_reply_daily_cap": 7, "auto_reply_pause_after_failures": 2})");
+    ASSERT_EQ(saved.status, 200u) << saved.body;
+    same_as_settings();
+
+    // Read from the reply bundle alone: other bundles that can't be read don't hide them.
+    exec(std::format("DELETE FROM content_settings WHERE location_id = {}", spa_));
+    EXPECT_EQ(auto_reply_of(spa_).at("auto_reply_min_stars").as_int64(), 4);
+
+    // Reply settings that can't be read: the four are null, and timing_problem says why.
+    exec(std::format("UPDATE reply_settings SET length = length || '{{\"en\": 5}}'::jsonb WHERE location_id = {}", spa_));
+    const auto unread = auto_reply_of(spa_);
+    for (const auto* member : kCopied) EXPECT_TRUE(unread.at(member).is_null()) << member;
+    EXPECT_FALSE(unread.at("timing_problem").is_null());
 }
 
 TEST_F(RepliesApi, AGoLiveTestCanBeCancelledAndNeedsTheJudgesProvider) {
