@@ -183,6 +183,9 @@ boost::json::object editable(const model::ReportSchedule& schedule);
 
 // The location's schedules, oldest first; not_found("location") for an unknown one.
 Result<model::ReportScheduleList> list_schedules(pqxx::transaction_base& tx, std::int64_t location_id);
+// Every location's schedules, a page at a time, by the location's title (ignoring case) and then id (D-120).
+// `location_enabled`: only the schedules of locations that are on, or off; none: all of them.
+model::ReportScheduleList list_all_schedules(pqxx::transaction_base& tx, std::optional<bool> location_enabled, const db::Page& page);
 // One of the location's schedules; not_found("report schedule") for one of another location, too.
 Result<model::ReportSchedule> get_schedule(pqxx::transaction_base& tx, std::int64_t location_id, std::int64_t id);
 // Refuses a location that is unknown or switched off, and a schedule that is not one (400).

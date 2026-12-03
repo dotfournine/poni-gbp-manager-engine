@@ -476,6 +476,12 @@ Result<model::ReportScheduleList> list_schedules(pqxx::transaction_base& tx, std
     return out;
 }
 
+model::ReportScheduleList list_all_schedules(pqxx::transaction_base& tx, std::optional<bool> location_enabled, const db::Page& page) {
+    db::Conditions where;
+    if (location_enabled) where.add("l.enabled = " + where.bind(*location_enabled));
+    return db::page<model::ReportSchedule>(tx, schedule_select(), std::move(where), "lower(l.title), s.id", page);
+}
+
 Result<model::ReportSchedule> get_schedule(pqxx::transaction_base& tx, std::int64_t location_id, std::int64_t id) {
     auto found = db::row_as<model::ReportSchedule>(tx, schedule_select() + " WHERE s.id = $1 AND s.location_id = $2", pqxx::params{id, location_id});
     if (!found) return not_found("report schedule");

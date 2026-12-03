@@ -842,6 +842,8 @@ try {
       check(`PUT ${path}`, scheduleSpec, "PUT", replaced);
       check(`PUT ${path} (bad time)`, scheduleSpec, "PUT", await call("PUT", path, { body: { ...weekly, time: "noon" }, headers: ifMatch(await etagOf(path)) }));
       check(`GET ${schedulesPath}`, "/api/locations/{id}/report-settings/schedules", "GET", await call("GET", schedulesPath));
+      check("GET /api/report-schedules", "/api/report-schedules", "GET", await call("GET", "/api/report-schedules?location_enabled=true&per_page=100"));
+      check("GET /api/report-schedules (bad filter)", "/api/report-schedules", "GET", await call("GET", "/api/report-schedules?location_enabled=yes"));
       await expectGuarded(scheduleSpec, "DELETE", path);
       const tag = await etagOf(path);
       check(`DELETE ${path}`, scheduleSpec, "DELETE", await call("DELETE", path, { headers: ifMatch(tag) }));

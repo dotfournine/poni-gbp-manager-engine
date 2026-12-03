@@ -605,7 +605,7 @@ TEST_F(Reports, NothingOfAReportIsServedWithoutASession) {
     add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
     generate(chelsea_);
     // The routes of reports, from the router's table: the 8 there are (D-104) and every one added since.
-    EXPECT_GE(expect_session_and_csrf({"/reports", "/report-settings"}, R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})"), 8u);
+    EXPECT_GE(expect_session_and_csrf({"/reports", "/report-settings", "/report-schedules"}, R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})"), 8u);
     // There is no route for a token at all: the engine does not host reports' pages.
     EXPECT_EQ(get("/r/anything.html").status, 404u);
     // Nor for the page, its share links or rejecting it, even signed in.
@@ -2224,11 +2224,68 @@ TEST_F(ReportSchedules, AScheduleOfAnotherLocationIsNotFound) {
 }
 
 TEST_F(ReportSchedules, TheOldRoutesAreGone) {
-    for (const auto& response : {get("/api/report-schedules", browser_), post("/api/report-schedules", schedule_body("")),
-                                 patch("/api/report-schedules/1", R"({"enabled": false})"), del("/api/report-schedules/1")}) {
+    for (const auto& response : {patch("/api/report-schedules/1", R"({"enabled": false})"), del("/api/report-schedules/1")}) {
         EXPECT_EQ(response.status, 404u) << response.body;
         EXPECT_EQ(error_code(response), "not_found");
     }
+    // The list of every schedule is read-only (D-120): a schedule is made under its location.
+    EXPECT_EQ(post("/api/report-schedules", schedule_body("")).status, 405u);
+}
+
+// ---- every location's schedules in one list (D-120) --------------------------------------
+
+namespace {
+
+// The ids of one page of GET /api/report-schedules, and its total.
+std::pair<std::vector<std::int64_t>, std::int64_t> ids_of(const boost::json::value& list) {
+    std::vector<std::int64_t> ids;
+    for (const auto& item : list.at("items").as_array()) ids.push_back(item.at("id").as_int64());
+    return {ids, list.at("total").as_int64()};
+}
+
+}  // namespace
+
+TEST_F(ReportSchedules, TheListOfEveryScheduleIsEmptyWithoutAny) {
+    const auto list = read("/api/report-schedules");
+    EXPECT_EQ(list.at("total").as_int64(), 0);
+    EXPECT_TRUE(list.at("items").as_array().empty());
+}
+
+TEST_F(ReportSchedules, OneLocationsSchedulesAreListedAsItsOwnListShowsThem) {
+    schedule(chelsea_, R"("frequency": "weekly", "weekday": 1)");
+    schedule(chelsea_, R"("frequency": "monthly", "month_day": 5, "sections": ["summary"])");
+    EXPECT_EQ(read("/api/report-schedules"), read(schedules_path(chelsea_)));
+}
+
+TEST_F(ReportSchedules, EveryLocationsSchedulesArePagedByTitleIgnoringCaseThenId) {
+    // Lower case sorts first by lower(title); by bytes it would come last.
+    exec(std::format("UPDATE locations SET title = 'gangnam AYCE Buffet' WHERE id = {}", buffet_));
+    const auto uptown_1 = schedule(uptown_, "");
+    const auto chelsea_1 = schedule(chelsea_, "");
+    const auto buffet_1 = schedule(buffet_, "");
+    const auto chelsea_2 = schedule(chelsea_, "");
+    const auto uptown_2 = schedule(uptown_, "");
+
+    const auto first = read("/api/report-schedules?per_page=2");
+    EXPECT_EQ(ids_of(first), std::pair(std::vector{buffet_1, chelsea_1}, std::int64_t{5}));
+    EXPECT_EQ(first.at("items").as_array().at(0).at("location_title").as_string(), "gangnam AYCE Buffet");
+    EXPECT_EQ(ids_of(read("/api/report-schedules?per_page=2&page=2")), std::pair(std::vector{chelsea_2, uptown_1}, std::int64_t{5}));
+    EXPECT_EQ(ids_of(read("/api/report-schedules?per_page=2&page=3")), std::pair(std::vector{uptown_2}, std::int64_t{5}));
+    EXPECT_EQ(ids_of(read("/api/report-schedules?per_page=2&page=4")), std::pair(std::vector<std::int64_t>{}, std::int64_t{5}));
+    // The same limits as every list.
+    for (const auto* query : {"per_page=101", "per_page=0", "page=0", "page=x"}) {
+        EXPECT_EQ(get(std::format("/api/report-schedules?{}", query), browser_).status, 400u) << query;
+    }
+}
+
+TEST_F(ReportSchedules, TheListKeepsOnlyTheSchedulesOfLocationsThatAreOnWhenAsked) {
+    const auto chelsea = schedule(chelsea_, "");
+    const auto buffet = schedule(buffet_, "");
+    switch_location(buffet_, false);
+    EXPECT_EQ(ids_of(read("/api/report-schedules?location_enabled=true")), std::pair(std::vector{chelsea}, std::int64_t{1}));
+    EXPECT_EQ(ids_of(read("/api/report-schedules?location_enabled=false")), std::pair(std::vector{buffet}, std::int64_t{1}));
+    EXPECT_EQ(ids_of(read("/api/report-schedules")), std::pair(std::vector{buffet, chelsea}, std::int64_t{2}));
+    EXPECT_EQ(get("/api/report-schedules?location_enabled=yes", browser_).status, 400u);
 }
 
 TEST_F(ReportSchedules, ARunDoesNotMakeAFormStale) {

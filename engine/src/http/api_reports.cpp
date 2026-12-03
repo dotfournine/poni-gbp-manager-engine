@@ -135,6 +135,16 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
                    co_return respond(co_await api.query([id = *id](pqxx::work& tx) { return repo::list_schedules(tx, id); }));
                });
 
+    // Every location's schedules in one paged list, for the dashboard's page of them (D-120); read-only.
+    router.add(verb::get, "/api/report-schedules", {Access::user, "report_schedules.list"}, [api](const Request& request) -> asio::awaitable<Response> {
+        const QueryParams query(request.query);
+        bool bad = false;
+        const auto location_enabled = query.boolean("location_enabled", bad);
+        db::Page page;
+        if (!read_page(query, page, bad)) co_return bad_query();
+        co_return ok(co_await api.query([location_enabled, page](pqxx::work& tx) { return repo::list_all_schedules(tx, location_enabled, page); }));
+    });
+
     router.add(verb::post, "/api/locations/{id}/report-settings/schedules", {Access::user, "report_schedules.create"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    auto schedule = body_as<repo::ScheduleInput>(request);
