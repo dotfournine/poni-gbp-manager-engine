@@ -17,9 +17,10 @@ namespace {
 
 using OptString = std::optional<std::string>;
 
-// What a location's row does not hold: whether the reply settings' timing
-// can be used, and the state of the go-live test from its runs (complete).
-db::FilledLater from_settings_and_go_live() { return db::FilledLater{"timing_problem", "go_live_state"}; }
+// What a location's row does not hold: auto reply's settings and whether their
+// timing can be used, and the state of the go-live test from its runs (complete).
+db::FilledLater from_settings_and_go_live() { return db::FilledLater{"timing_problem", "go_live_state", "auto_reply_enabled", "auto_reply_min_stars",
+                                                                                     "auto_reply_daily_cap", "auto_reply_pause_after_failures"}; }
 
 // $1: the start of the daily cap's window.
 std::string location_select() {
@@ -42,13 +43,18 @@ model::AutoReplyLocation complete(pqxx::transaction_base& tx, model::AutoReplyLo
         a.go_live_state = go_live_state(tx, setup->fingerprint.hash, setup->scope).state;
     }
 
-    const auto settings = stored_settings(tx, a.location_id);
+    // The reply bundle alone: a location whose other bundles can't be read still shows these (D-121).
+    const auto settings = reply_settings(tx, a.location_id);
     if (!settings) {
         a.timing_problem = "The location's reply settings can't be read.";
         return a;
     }
+    a.auto_reply_enabled = settings->auto_reply_enabled;
+    a.auto_reply_min_stars = settings->auto_reply_min_stars;
+    a.auto_reply_daily_cap = settings->auto_reply_daily_cap;
+    a.auto_reply_pause_after_failures = settings->auto_reply_pause_after_failures;
     const auto zone = tx.query_value<std::string>("SELECT time_zone FROM locations WHERE id = $1", pqxx::params{a.location_id});
-    const auto timing = domain::posting_timing(settings->reply);
+    const auto timing = domain::posting_timing(*settings);
     if (!timing) {
         a.timing_problem = std::format("The reply policy's timing can't be used: {}.", timing.error());
     } else if (timing->window && !domain::known_time_zone(zone)) {
