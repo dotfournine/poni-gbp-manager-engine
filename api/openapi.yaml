@@ -2041,6 +2041,42 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
 
+  /api/report-schedules:
+    get:
+      operationId: listAllReportSchedules
+      summary: List every location's report schedules
+      description: |
+        Every report schedule of every location, one page at a time, so a
+        page that shows them all needs one request (D-120). Sorted by the
+        location's title, ignoring case, then by the schedule's id. Items are
+        the same as a location's list (`listReportSchedules`). Read-only:
+        a schedule is changed under its location, from its single `GET`.
+      tags: [reports]
+      parameters:
+        - name: location_enabled
+          in: query
+          description: |
+            Only the schedules of locations the engine works on (`true`) or
+            only those of locations it lists alone (`false`). Unset: every
+            schedule.
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: One page of schedules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportScheduleList"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /api/locations/{id}/report-settings/schedules:
     parameters:
       - $ref: "#/components/parameters/Id"
