@@ -3,8 +3,8 @@
 -- switched on, as a person would (D-102), and two reviews. Made-up
 -- data; safe to apply more than once. engine/scripts/linux.sh applies it to
 -- the throwaway database of each run, never to a database with real data.
-INSERT INTO clients (name, notes, created_at, updated_at)
-VALUES ('Contract Check Spa', 'Seeded for the contract check', now(), now())
+INSERT INTO clients (name, email, notes, created_at, updated_at)
+VALUES ('Contract Check Spa', 'owner@example.com', 'Seeded for the contract check', now(), now())
 ON CONFLICT DO NOTHING;
 
 INSERT INTO locations (google_location_id, google_account_id, client_id, enabled, title, primary_category, address, locality,
