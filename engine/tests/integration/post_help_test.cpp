@@ -63,8 +63,8 @@ protected:
     std::int64_t add_review(std::int64_t location, const std::string& gid, int stars, int days_ago, const std::string& text) {
         pqxx::work tx{conn()};
         const auto id = tx.query_value<std::int64_t>(
-            "INSERT INTO reviews (location_id, gbp_review_id, gbp_name, rating, comment, original_text, reviewer_name, reviewer_photo_url, "
-            "created_time, updated_time, raw, first_seen_at, last_seen_at, last_changed_at) "
+            "INSERT INTO reviews (location_id, google_review_id, google_resource_name, rating, comment, original_text, reviewer_name, reviewer_photo_url, "
+            "google_created_at, google_updated_at, raw, first_seen_at, last_seen_at, last_changed_at) "
             "VALUES ($1, $2, 'accounts/111/locations/x/reviews/' || $2, $3, nullif($4, ''), nullif($4, ''), 'SECRET-REVIEWER-NAME', "
             "'https://photos.test/SECRET-REVIEWER-PHOTO', $5::timestamptz, $5::timestamptz, '{}', now(), now(), now()) RETURNING id",
             pqxx::params{location, gid, stars, text, db::to_timestamptz(clock_.now() - days{days_ago} - hours{1})});
@@ -76,9 +76,9 @@ protected:
     void analyze(std::int64_t review, const std::string& topics = "[]", const std::string& items = "[]", const std::string& flags = "[]",
                  bool manipulation = false, const std::string& language = "en", const std::string& status = "ok") {
         pqxx::work tx{conn()};
-        tx.exec("INSERT INTO review_analyses (review_id, review_updated_time, status, language, script, sentiment, contains_complaint, "
+        tx.exec("INSERT INTO review_analyses (review_id, review_updated_at, status, language, script, sentiment, contains_complaint, "
                 "topics, items, severity_flags, manipulation_suspected, industry_key, prompt_version, created_at) "
-                "SELECT r.id, r.updated_time, $7, $6, 'Latn', 'positive', false, $2::jsonb, $3::jsonb, $4::jsonb, $5, 'food_beverage', "
+                "SELECT r.id, r.google_updated_at, $7, $6, 'Latn', 'positive', false, $2::jsonb, $3::jsonb, $4::jsonb, $5, 'food_beverage', "
                 "'test', now() FROM reviews r WHERE r.id = $1",
                 pqxx::params{review, topics, items, flags, manipulation, language, status});
         tx.commit();
@@ -161,7 +161,7 @@ TEST_F(PostHelp, AReviewTheHelpMayNotUseIsCountedAsWrittenAndNothingElse) {
     // Edited after its analysis: what was analysed is not what it says now.
     const auto edited = add_review(buffet_, "edited", 5, 6, "EDITED-WORDS");
     analyze(edited, R"([{"id": "food_quality", "polarity": "positive"}])");
-    exec(std::format("UPDATE reviews SET updated_time = updated_time + interval '1 hour' WHERE id = {}", edited));
+    exec(std::format("UPDATE reviews SET google_updated_at = google_updated_at + interval '1 hour' WHERE id = {}", edited));
     // Analysed again without a flag after a flagged analysis: the newest one counts.
     const auto cleared = add_review(buffet_, "cleared", 5, 7, "CLEARED-WORDS");
     analyze(cleared, "[]", "[]", R"([{"id": "food_safety", "evidence": "x"}])");
@@ -236,7 +236,7 @@ TEST_F(PostHelp, IdeasComeFromTheModelWithWhatIsKnownAboutTheLocation) {
     auto past = test::standard("PAST-POST-TEXT");
     past.topic_type = "event";
     past.event = domain::LocalPostEvent{.title = "PAST-POST-TITLE", .schedule = {"2026-11-01", "10:00", "2026-11-02", "10:00"}, .recurrence = std::nullopt};
-    insert_local_post(buffet_, "origin, status, content, google_name, google_state, google_created_at",
+    insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state, google_created_at",
                       "'google', 'sent', " + test::content_sql(past) +
                           ", 'accounts/111/locations/9002/localPosts/p1', 'live', '2026-11-01T10:00:00Z'");
     insert_local_post(buffet_, "origin, status, content", "'system', 'draft', " + test::content_sql(test::standard("DRAFT-TEXT")));
@@ -432,16 +432,20 @@ TEST_F(PostHelp, AgainstTheGoogleMockNoIdeaAndNoTextIsMade) {
 TEST_F(PostHelp, TheTaskHasItsOwnProviderAndModel) {
     praise(10);
     const auto settings = read("/api/ai/settings");
-    EXPECT_EQ(settings.at("posts_provider").as_string(), "dashscope");
-    EXPECT_EQ(settings.at("posts_model").as_string(), settings.at("generator_model").as_string());
-    const auto changed = patch_current("/api/ai/settings", R"({"posts_provider": "anthropic", "posts_model": "claude-sonnet-5-5"})");
+    const auto& models = settings.at("models");
+    EXPECT_EQ(models.at("posts").at("provider").as_string(), "dashscope");
+    EXPECT_EQ(models.at("posts"), models.at("generator"));
+    const auto changed =
+        patch_current("/api/ai/settings", R"({"models": {"posts": {"provider": "anthropic", "model": "claude-sonnet-5-5"}}})");
     ASSERT_EQ(changed.status, 200u) << changed.body;
-    EXPECT_EQ(json(changed).at("posts_model").as_string(), "claude-sonnet-5-5");
-    EXPECT_EQ(json(changed).at("generator_model").as_string(), settings.at("generator_model").as_string()) << "the writer of replies keeps its own";
-    EXPECT_EQ(patch_current("/api/ai/settings", R"({"posts_provider": "nobody"})").status, 400u);
-    EXPECT_EQ(patch_current("/api/ai/settings", R"({"posts_model": " "})").status, 400u);
+    EXPECT_EQ(json(changed).at("models").at("posts").at("model").as_string(), "claude-sonnet-5-5");
+    EXPECT_EQ(json(changed).at("models").at("generator"), models.at("generator")) << "the writer of replies keeps its own";
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"posts": {"provider": "nobody", "model": "x"}}})").status, 400u);
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"posts": {"provider": "anthropic", "model": " "}}})").status, 400u);
+    // A task is given whole: a model without its provider is no request.
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"posts": {"model": "claude-haiku-5-5"}}})").status, 400u);
     // The knowledge base has the default that is shown beside the setting.
-    EXPECT_EQ(read("/api/knowledge").at("defaults").at("analysis").at("posts_model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(read("/api/knowledge").at("defaults").at("analysis").at("models").at("posts").at("model").as_string(), "qwen3.7-plus");
 
     ASSERT_EQ(ideas(buffet_).status, 200u);
     EXPECT_EQ(llm_.requests.back().provider, "anthropic");

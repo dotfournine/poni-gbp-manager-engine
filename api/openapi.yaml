@@ -929,8 +929,8 @@ paths:
           description: "`draft_time`: when the newest draft was written."
           schema:
             type: string
-            enum: [created_time, updated_time, rating, draft_time]
-            default: created_time
+            enum: [google_created_at, google_updated_at, rating, draft_time]
+            default: google_created_at
         - name: order
           in: query
           schema:
@@ -2506,7 +2506,7 @@ paths:
         when they wrote `content`. Nothing goes to Google: the edit is kept
         beside the post as `LocalPost.edit`, a `draft`, until a person
         approves it (`POST /api/local-posts/{id}/edit/approve`). The post
-        keeps its id, its `google_name`, its history and, until Google has
+        keeps its id, its `google_resource_name`, its history and, until Google has
         accepted the edit, its content.
 
         `based_on` is the post's content the form was built from, not one
@@ -2532,7 +2532,7 @@ paths:
         edit that is `approved` or `sending` is refused with
         `local_post_edit_not_open`.
 
-        A post can have an edit when it is `sent`, has a `google_name`, has
+        A post can have an edit when it is `sent`, has a `google_resource_name`, has
         no removal requested and belongs to a location that is enabled and
         accessible; a post made in Google's own interface can have one
         too. Otherwise the answer is `local_post_not_editable` or
@@ -4456,8 +4456,8 @@ components:
       additionalProperties: false
       required:
         - id
-        - gbp_location_id
-        - gbp_account_id
+        - google_location_id
+        - google_account_id
         - client_id
         - client_name
         - enabled
@@ -4494,10 +4494,10 @@ components:
         id:
           type: integer
           format: int64
-        gbp_location_id:
+        google_location_id:
           type: string
           description: Google's id of the location.
-        gbp_account_id:
+        google_account_id:
           type: string
           description: The GBP account the location is reached through.
         client_id:
@@ -4692,8 +4692,8 @@ components:
         - reviewer_name
         - reviewer_photo_url
         - reviewer_anonymous
-        - created_time
-        - updated_time
+        - google_created_at
+        - google_updated_at
         - has_reply
         - reply
         - status
@@ -4743,11 +4743,11 @@ components:
           type: [string, "null"]
         reviewer_anonymous:
           type: boolean
-        created_time:
+        google_created_at:
           type: string
           format: date-time
           description: When the review was written (Google's time).
-        updated_time:
+        google_updated_at:
           type: string
           format: date-time
           description: When the reviewer last changed it (Google's time).
@@ -4820,11 +4820,11 @@ components:
     ReviewReply:
       type: object
       additionalProperties: false
-      required: [text, updated_time, state, origin]
+      required: [text, google_updated_at, state, origin]
       properties:
         text:
           type: string
-        updated_time:
+        google_updated_at:
           type: [string, "null"]
           format: date-time
         state:
@@ -5552,10 +5552,7 @@ components:
         - llm_configured
         - providers
         - enabled
-        - analyzer_provider
-        - analyzer_model
-        - generator_provider
-        - generator_model
+        - models
         - last_ok_at
         - last_error
         - last_error_at
@@ -5572,14 +5569,16 @@ components:
             type: string
         enabled:
           type: boolean
-        analyzer_provider:
-          type: string
-        analyzer_model:
-          type: string
-        generator_provider:
-          type: string
-        generator_model:
-          type: string
+        models:
+          type: object
+          description: The two tasks of the pipeline, as `AiSettings.models` has them.
+          additionalProperties: false
+          required: [analyzer, generator]
+          properties:
+            analyzer:
+              $ref: "#/components/schemas/AiTaskModel"
+            generator:
+              $ref: "#/components/schemas/AiTaskModel"
         last_ok_at:
           type: [string, "null"]
           format: date-time
@@ -6182,7 +6181,10 @@ components:
           $ref: "#/components/schemas/ReportSettings"
         analysis:
           type: object
-          description: By the names of `AiSettings`' fields.
+          description: |
+            In the shape of `AiSettings`' members that a person sets, `models`
+            among them (D-119). `poni-tools seed` writes them as the AI
+            settings of a new installation, once.
           additionalProperties: true
     KnowledgeCorpus:
       type: object
@@ -6232,16 +6234,7 @@ components:
       additionalProperties: false
       required:
         - enabled
-        - analyzer_provider
-        - analyzer_model
-        - generator_provider
-        - generator_model
-        - judge_provider
-        - judge_model
-        - summary_provider
-        - summary_model
-        - posts_provider
-        - posts_model
+        - models
         - providers
         - analyzer_temperature
         - analyzer_send_temperature
@@ -6255,46 +6248,8 @@ components:
         enabled:
           type: boolean
           description: Off, no review is analyzed or drafted.
-        analyzer_provider:
-          type: string
-          description: |
-            The model provider that reads each review: one of `providers`
-            (D-059). A provider is configured on the engine as
-            `PONI_LLM_<NAME>_BASE_URL` and `PONI_LLM_<NAME>_API_KEY`; its
-            name here is `<NAME>` in lower case.
-        analyzer_model:
-          type: string
-          description: The model's name at `analyzer_provider`.
-        generator_provider:
-          type: string
-          description: The model provider that writes the draft replies.
-        generator_model:
-          type: string
-          description: The model's name at `generator_provider`.
-        judge_provider:
-          type: string
-          description: |
-            The model provider that rates the replies of a go-live test
-            (D-031, D-074). A provider that speaks Anthropic's own API is
-            configured with `PONI_LLM_<NAME>_PROTOCOL=anthropic`.
-        judge_model:
-          type: string
-          description: The model's name at `judge_provider`.
-        summary_provider:
-          type: string
-          description: The model provider that writes the summary of a report (D-085), a fourth task.
-        summary_model:
-          type: string
-          description: The model's name at `summary_provider`.
-        posts_provider:
-          type: string
-          description: |
-            The model provider that writes ideas and texts for local posts
-            (D-088), a fifth task. It is asked only when a person presses a
-            button; no job calls it.
-        posts_model:
-          type: string
-          description: The model's name at `posts_provider`.
+        models:
+          $ref: "#/components/schemas/AiTaskModels"
         analyzer_temperature:
           type: number
           minimum: 0
@@ -6345,51 +6300,8 @@ components:
       properties:
         enabled:
           type: boolean
-        analyzer_provider:
-          type: string
-          pattern: "^[a-z][a-z0-9_]*$"
-          maxLength: 60
-          description: Must be one of `AiSettings.providers`.
-        generator_provider:
-          type: string
-          pattern: "^[a-z][a-z0-9_]*$"
-          maxLength: 60
-          description: Must be one of `AiSettings.providers`.
-        analyzer_model:
-          type: string
-          minLength: 1
-          maxLength: 100
-        generator_model:
-          type: string
-          minLength: 1
-          maxLength: 100
-        judge_provider:
-          type: string
-          pattern: "^[a-z][a-z0-9_]*$"
-          maxLength: 60
-          description: Must be one of `AiSettings.providers`.
-        judge_model:
-          type: string
-          minLength: 1
-          maxLength: 100
-        summary_provider:
-          type: string
-          pattern: "^[a-z][a-z0-9_]*$"
-          maxLength: 60
-          description: Must be one of `AiSettings.providers`.
-        summary_model:
-          type: string
-          minLength: 1
-          maxLength: 100
-        posts_provider:
-          type: string
-          pattern: "^[a-z][a-z0-9_]*$"
-          maxLength: 60
-          description: Must be one of `AiSettings.providers`.
-        posts_model:
-          type: string
-          minLength: 1
-          maxLength: 100
+        models:
+          $ref: "#/components/schemas/AiTaskModelsUpdate"
         analyzer_temperature:
           type: number
           minimum: 0
@@ -6414,6 +6326,79 @@ components:
           type: integer
           minimum: 0
           maximum: 100
+    AiTaskModels:
+      type: object
+      description: |
+        The provider and the model of each task that asks a model (D-030,
+        D-059, D-119). The same five tasks name the rows of the LLM usage
+        (`by_task`).
+      additionalProperties: false
+      required: [analyzer, generator, judge, summary, posts]
+      properties:
+        analyzer:
+          description: "Reads each review: its language, topics, severity flags and suspected manipulation."
+          $ref: "#/components/schemas/AiTaskModel"
+        generator:
+          description: Writes the draft replies.
+          $ref: "#/components/schemas/AiTaskModel"
+        judge:
+          description: "Rates the replies of a go-live test (D-031, D-074). A provider that speaks Anthropic's own API is configured with `PONI_LLM_<NAME>_PROTOCOL=anthropic`."
+          $ref: "#/components/schemas/AiTaskModel"
+        summary:
+          description: Writes the summary of a report (D-085).
+          $ref: "#/components/schemas/AiTaskModel"
+        posts:
+          description: "Writes ideas and texts for local posts (D-088). It is asked only when a person presses a button; no job calls it."
+          $ref: "#/components/schemas/AiTaskModel"
+    AiTaskModel:
+      type: object
+      additionalProperties: false
+      required: [provider, model]
+      properties:
+        provider:
+          type: string
+          description: |
+            One of `AiSettings.providers`. A provider is configured on the
+            engine as `PONI_LLM_<NAME>_BASE_URL`, `PONI_LLM_<NAME>_API_KEY`
+            and `PONI_LLM_<NAME>_PROTOCOL`; its name here is `<NAME>` in lower
+            case.
+        model:
+          type: string
+          description: The model's name at that provider, as the provider names it.
+    AiTaskModelsUpdate:
+      type: object
+      description: |
+        Any of the tasks. A task that is given is given whole, its provider
+        with its model; a task that is left out keeps what it has.
+      additionalProperties: false
+      properties:
+        analyzer:
+          $ref: "#/components/schemas/AiTaskModelUpdate"
+        generator:
+          $ref: "#/components/schemas/AiTaskModelUpdate"
+        judge:
+          $ref: "#/components/schemas/AiTaskModelUpdate"
+        summary:
+          $ref: "#/components/schemas/AiTaskModelUpdate"
+        posts:
+          $ref: "#/components/schemas/AiTaskModelUpdate"
+    AiTaskModelUpdate:
+      type: object
+      additionalProperties: false
+      required: [provider, model]
+      properties:
+        provider:
+          type: string
+          pattern: "^[a-z][a-z0-9_]*$"
+          maxLength: 60
+          description: |
+            One of `AiSettings.providers`, or the provider the task has now
+            (one that was chosen earlier may stay after its address or key
+            was removed).
+        model:
+          type: string
+          minLength: 1
+          maxLength: 100
     LlmUsageRow:
       type: object
       additionalProperties: false
@@ -8406,7 +8391,7 @@ components:
         - status
         - status_reason
         - google_state
-        - google_name
+        - google_resource_name
         - search_url
         - topic_type
         - summary
@@ -8461,9 +8446,9 @@ components:
           oneOf:
             - $ref: "#/components/schemas/LocalPostGoogleState"
             - type: "null"
-        google_name:
+        google_resource_name:
           type: [string, "null"]
-          description: Google's name of the post, `accounts/{a}/locations/{l}/localPosts/{p}`. Null until Google has it.
+          description: Google's resource name of the post, `accounts/{a}/locations/{l}/localPosts/{p}`. Null until Google has it.
         search_url:
           type: [string, "null"]
           description: Google's link to the post in Search.

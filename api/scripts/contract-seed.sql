@@ -7,7 +7,7 @@ INSERT INTO clients (name, notes, created_at, updated_at)
 VALUES ('Contract Check Spa', 'Seeded for the contract check', now(), now())
 ON CONFLICT DO NOTHING;
 
-INSERT INTO locations (gbp_location_id, gbp_account_id, client_id, enabled, title, primary_category, address, locality,
+INSERT INTO locations (google_location_id, google_account_id, client_id, enabled, title, primary_category, address, locality,
                        administrative_area, postal_code, region_code, phone, website_uri, maps_uri, time_zone, raw,
                        first_seen_at, last_seen_at, updated_at, reviews_polled_at, reviews_full_synced_at,
                        last_sync_error, last_sync_error_at)
@@ -17,7 +17,7 @@ SELECT 'contract-location-1', 'contract-account-1', c.id, true, 'Contract Check 
        now(), now(), now(), now(), now(), 'HTTP 503 (seeded example)', now()
   FROM clients c
  WHERE c.name = 'Contract Check Spa'
-ON CONFLICT (gbp_location_id) DO NOTHING;
+ON CONFLICT (google_location_id) DO NOTHING;
 
 -- The location's content, reply and report settings (D-107, D-111): what
 -- discovery gives every location, copies of the knowledge base's defaults
@@ -27,7 +27,7 @@ INSERT INTO content_settings (location_id, business_facts, base_style, emoji_all
 SELECT l.id, d.business_facts, d.base_style, d.emoji_allowed, d.emoji_max, d.emoji_preferred, d.words_to_avoid,
        d.style_notes, d.chinese_variant, d.english_variant, d.audience, now(), now()
   FROM locations l, kb_content_defaults d
- WHERE l.gbp_location_id = 'contract-location-1'
+ WHERE l.google_location_id = 'contract-location-1'
 ON CONFLICT (location_id) DO NOTHING;
 
 INSERT INTO reply_settings (location_id, reply_languages, fallback_language, signature, sign_off_name, length, example_replies, promos_allowed, contact_allowed,
@@ -39,18 +39,18 @@ SELECT l.id, d.reply_languages, d.fallback_language, d.signature, d.sign_off_nam
        d.auto_reply_delay_max_minutes, d.auto_reply_window_start, d.auto_reply_window_end, d.auto_reply_enabled,
        d.auto_reply_daily_cap, d.auto_reply_pause_after_failures, now(), now()
   FROM locations l, kb_reply_defaults d
- WHERE l.gbp_location_id = 'contract-location-1'
+ WHERE l.google_location_id = 'contract-location-1'
 ON CONFLICT (location_id) DO NOTHING;
 
 INSERT INTO report_settings (location_id, format, sections, created_at, updated_at)
 SELECT l.id, d.format, d.sections, now(), now()
   FROM locations l, kb_report_defaults d
- WHERE l.gbp_location_id = 'contract-location-1'
+ WHERE l.google_location_id = 'contract-location-1'
 ON CONFLICT (location_id) DO NOTHING;
 
-INSERT INTO reviews (location_id, gbp_review_id, gbp_name, rating, comment, original_text, translated_text, language,
-                     reviewer_name, reviewer_photo_url, reviewer_anonymous, created_time, updated_time, reply_text,
-                     reply_updated_time, reply_state, reply_origin, removed_at, raw, first_seen_at, last_seen_at,
+INSERT INTO reviews (location_id, google_review_id, google_resource_name, rating, comment, original_text, translated_text, language,
+                     reviewer_name, reviewer_photo_url, reviewer_anonymous, google_created_at, google_updated_at, reply_text,
+                     google_reply_updated_at, reply_state, reply_origin, removed_at, raw, first_seen_at, last_seen_at,
                      last_changed_at)
 SELECT l.id, v.review_id, 'accounts/contract-account-1/locations/contract-location-1/reviews/' || v.review_id,
        v.rating, v.comment, v.original_text, v.translated_text, v.language, v.reviewer, NULL, false,
@@ -63,23 +63,23 @@ SELECT l.id, v.review_id, 'accounts/contract-account-1/locations/contract-locati
                 'Reviewer One', 'Thank you!', false),
                ('contract-review-2', 2, NULL, NULL, NULL, NULL, 'Reviewer Two', NULL, true))
            AS v(review_id, rating, comment, original_text, translated_text, language, reviewer, reply, removed)
- WHERE l.gbp_location_id = 'contract-location-1'
-ON CONFLICT (location_id, gbp_review_id) DO NOTHING;
+ WHERE l.google_location_id = 'contract-location-1'
+ON CONFLICT (location_id, google_review_id) DO NOTHING;
 
 INSERT INTO review_events (review_id, kind, source, occurred_at, detail)
 SELECT r.id, 'discovered', 'full_sync', now(), '{"rating": 5, "has_text": true, "has_reply": true}'::jsonb
   FROM reviews r
- WHERE r.gbp_review_id = 'contract-review-1'
+ WHERE r.google_review_id = 'contract-review-1'
    AND NOT EXISTS (SELECT 1 FROM review_events e WHERE e.review_id = r.id);
 
 -- Phase 2: the location's industry, an analysis of both reviews, a draft for
 -- the one without a reply, and one model call, so the check has every shape
 -- to validate without an LLM.
-UPDATE locations SET industry_key = 'wellness' WHERE gbp_location_id = 'contract-location-1' AND industry_key IS NULL;
+UPDATE locations SET industry_key = 'wellness' WHERE google_location_id = 'contract-location-1' AND industry_key IS NULL;
 
-INSERT INTO review_analyses (review_id, review_updated_time, status, language, script, sentiment, contains_complaint,
+INSERT INTO review_analyses (review_id, review_updated_at, status, language, script, sentiment, contains_complaint,
                              topics, items, severity_flags, manipulation_suspected, manipulation_evidence, summary_en, industry_key, model, prompt_version, raw, created_at)
-SELECT r.id, r.updated_time, 'ok', v.language, v.script, v.sentiment, v.complaint, v.topics::jsonb, v.items::jsonb,
+SELECT r.id, r.google_updated_at, 'ok', v.language, v.script, v.sentiment, v.complaint, v.topics::jsonb, v.items::jsonb,
        v.flags::jsonb, false, '', v.summary, 'wellness', v.model, 'seeded', NULL, now()
   FROM reviews r
   JOIN (VALUES ('contract-review-1', 'zh', 'Hans', 'positive', false,
@@ -90,28 +90,28 @@ SELECT r.id, r.updated_time, 'ok', v.language, v.script, v.sentiment, v.complain
                 '[{"id": "injury", "label": "Injury", "sources": ["llm"], "evidence": "seeded example"}]',
                 '', NULL))
            AS v(review_id, language, script, sentiment, complaint, topics, items, flags, summary, model)
-    ON v.review_id = r.gbp_review_id
+    ON v.review_id = r.google_review_id
  WHERE NOT EXISTS (SELECT 1 FROM review_analyses a WHERE a.review_id = r.id);
 
-INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, status, status_reason, route, route_reasons, mode,
+INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, status, status_reason, route, route_reasons, mode,
                           text, language, script, generation_ok,
                           generator_manipulation_suspected, checks, model, prompt_version, inputs,
                           generated_text, created_at, updated_at)
-SELECT r.id, a.id, r.updated_time, 'cancelled', 'the review was removed', 'escalate', ARRAY['severity: injury'],
+SELECT r.id, a.id, r.google_updated_at, 'cancelled', 'the review was removed', 'escalate', ARRAY['severity: injury'],
        'severity', 'Thank you for letting us know. Please reach out to us directly.', 'en', NULL, true, false,
        '[{"name": "not_empty", "passed": true, "detail": ""},
         {"name": "length", "passed": false, "detail": "63 characters, expected 120 to 650"}]'::jsonb,
        'seeded-model', 'seeded', '{"mode": "severity", "target_language": "en"}'::jsonb,
        'Thank you for letting us know. Please reach out to us directly.', now(), now()
   FROM reviews r JOIN review_analyses a ON a.review_id = r.id
- WHERE r.gbp_review_id = 'contract-review-2'
+ WHERE r.google_review_id = 'contract-review-2'
    AND NOT EXISTS (SELECT 1 FROM reply_drafts d WHERE d.review_id = r.id);
 
 -- Phase 3: an escalation for the flagged review, so its endpoints have something to answer with.
-INSERT INTO cases (review_id, analysis_id, opened_at, updated_at)
+INSERT INTO escalations (review_id, analysis_id, opened_at, updated_at)
 SELECT r.id, a.id, now(), now()
   FROM reviews r JOIN review_analyses a ON a.review_id = r.id
- WHERE r.gbp_review_id = 'contract-review-2'
+ WHERE r.google_review_id = 'contract-review-2'
     ON CONFLICT (review_id) DO NOTHING;
 
 INSERT INTO llm_calls (occurred_at, task, model, location_id, review_id, attempt, status, error, http_status,
@@ -122,7 +122,7 @@ SELECT now(), v.task, 'seeded-model', l.id, r.id, v.attempt, v.status, v.error, 
        (VALUES ('analyzer', 1, 'error', 'unavailable: HTTP 503', 503, 0, 0, NULL::numeric, NULL),
                ('analyzer', 2, 'ok', NULL, 200, 1400, 90, 0.000704, 'stop'))
            AS v(task, attempt, status, error, http_status, prompt_tokens, completion_tokens, cost, finish)
- WHERE r.gbp_review_id = 'contract-review-1'
+ WHERE r.google_review_id = 'contract-review-1'
    AND NOT EXISTS (SELECT 1 FROM llm_calls k WHERE k.model = 'seeded-model');
 
 -- Phase 4.1: a finished go-live test with two cases, so its endpoints have
@@ -136,7 +136,7 @@ SELECT 900000001, l.id, 'contract-seeded', '{}'::jsonb,
        'failed', '1 of 2 cases failed: 1 reply that would have been posted the judge rated unacceptable.', 4,
        'seeded', 'seeded', 3, 1, now() - interval '20 minutes', now() - interval '10 minutes'
   FROM locations l
- WHERE l.gbp_location_id = 'contract-location-1'
+ WHERE l.google_location_id = 'contract-location-1'
    AND NOT EXISTS (SELECT 1 FROM go_live_runs g WHERE g.id = 900000001);  -- also where an older seed left one under another id
 
 INSERT INTO go_live_cases (run_id, case_key, category, review_id, stars, queued, verdict, detail, attempts, finished_at)
@@ -147,7 +147,7 @@ SELECT g.id, v.case_key, v.category, CASE WHEN v.category = 'real' THEN r.id END
                ('review:seeded', 'real', 5, 'unacceptable', 'The reply promises a discount.',
                 '[{"route": "auto_reply", "reasons": [], "reply": "Thank you! Enjoy 10% off next time.", "failed_checks": [], "rating": "unacceptable", "rating_reason": "The reply promises a discount.", "rated_by": null}]'))
            AS v(case_key, category, stars, verdict, detail, attempts)
- WHERE g.id = 900000001 AND r.gbp_review_id = 'contract-review-1'
+ WHERE g.id = 900000001 AND r.google_review_id = 'contract-review-1'
 ON CONFLICT (run_id, case_key) DO NOTHING;
 
 -- Phase 6: two local posts, so the list and the post's page answer with every
@@ -170,11 +170,11 @@ SELECT l.id, 'system', 'draft',
            'scheduled_time', to_char((now() + interval '29 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
        '[{"name": "summary_length", "passed": true, "detail": ""}]'::jsonb, now(), now()
   FROM locations l
- WHERE l.gbp_location_id = 'contract-location-1'
+ WHERE l.google_location_id = 'contract-location-1'
    AND NOT EXISTS (SELECT 1 FROM local_posts p WHERE p.location_id = l.id AND p.origin = 'system');
 
 INSERT INTO local_posts (location_id, origin, status, content,
-                         google_name, google_state, search_url, google_media, google_created_at, google_updated_at,
+                         google_resource_name, google_state, search_url, google_media, google_created_at, google_updated_at,
                          raw, synced_at, created_at, updated_at)
 SELECT l.id, 'google', 'sent',
        '{"topic_type": "standard", "summary": "Seeded for the contract check: a post made at Google.", "language_code": "en",
@@ -186,5 +186,5 @@ SELECT l.id, 'google', 'sent',
          {"format": "photo", "url": "https://media.example.invalid/2.jpg"}]'::jsonb,
        now() - interval '3 days', now() - interval '3 days', '{}'::jsonb, now(), now(), now()
   FROM locations l
- WHERE l.gbp_location_id = 'contract-location-1'
-ON CONFLICT (google_name) DO NOTHING;
+ WHERE l.google_location_id = 'contract-location-1'
+ON CONFLICT (google_resource_name) DO NOTHING;

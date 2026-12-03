@@ -77,7 +77,7 @@ std::string local_post_select(std::string_view base) {
         iso("e.written_at"), iso("e.decided_at"), post_media, uploads("e.content->'media_ids'"));
     return std::format(R"sql(
         SELECT p.id, p.location_id, l.title AS location_title, l.client_id, c.name AS client_name, p.origin, p.status,
-               p.status_reason, p.google_state, p.google_name, p.search_url,
+               p.status_reason, p.google_state, p.google_resource_name, p.search_url,
                p.content->>'topic_type' AS topic_type, p.content->>'summary' AS summary,
                p.content->>'language_code' AS language_code, p.content->'call_to_action' AS call_to_action,
                p.content->'event' AS event, p.content->'offer' AS offer, p.content->'media_ids' AS media_ids,
@@ -230,7 +230,7 @@ struct PostState {
     // Both as the row holds them; null where nothing was approved.
     boost::json::value content;
     boost::json::value approved_content;
-    OptString google_name;
+    OptString google_resource_name;
     std::string origin;
     // The decision is no older than the caller allows (true when it does not ask).
     bool approval_fresh = true;
@@ -238,11 +238,11 @@ struct PostState {
     bool removal_requested = false;
 };
 BOOST_DESCRIBE_STRUCT(PostState, (),
-                      (status, location_id, decided_by, content, approved_content, google_name, origin, approval_fresh, removal_requested))
+                      (status, location_id, decided_by, content, approved_content, google_resource_name, origin, approval_fresh, removal_requested))
 
 std::optional<PostState> lock_post(pqxx::transaction_base& tx, std::int64_t id, std::optional<core::TimePoint> decided_since = std::nullopt) {
     return db::row_as<PostState>(tx,
-                                 "SELECT status, location_id, decided_by, content, approved_content, google_name, origin, "
+                                 "SELECT status, location_id, decided_by, content, approved_content, google_resource_name, origin, "
                                  "$2::timestamptz IS NULL OR (decided_at IS NOT NULL AND decided_at >= $2::timestamptz) AS approval_fresh, "
                                  "removal_requested_at IS NOT NULL AS removal_requested "
                                  "FROM local_posts WHERE id = $1 FOR UPDATE",
@@ -276,13 +276,13 @@ std::optional<EditState> lock_edit(pqxx::transaction_base& tx, std::int64_t post
 // A post and the request to remove it, with its row locked.
 struct RemovalRequest {
     std::string status;
-    OptString google_name;
+    OptString google_resource_name;
     std::optional<std::int64_t> removal_requested_by;
     std::int64_t location_id = 0;
     // There is a request, and it is no older than removal_valid_for.
     bool fresh = false;
 };
-BOOST_DESCRIBE_STRUCT(RemovalRequest, (), (status, google_name, removal_requested_by, location_id, fresh))
+BOOST_DESCRIBE_STRUCT(RemovalRequest, (), (status, google_resource_name, removal_requested_by, location_id, fresh))
 
 // The switches and the location a send depends on, as they are now.
 struct SendingState {
@@ -292,17 +292,17 @@ struct SendingState {
     bool accessible = false;
     // ... and it is switched on: what a send, an edit and a read need.
     bool synced = false;
-    std::string gbp_account_id;
-    std::string gbp_location_id;
+    std::string google_account_id;
+    std::string google_location_id;
 };
-BOOST_DESCRIBE_STRUCT(SendingState, (), (global_posting, location_posting, accessible, synced, gbp_account_id, gbp_location_id))
+BOOST_DESCRIBE_STRUCT(SendingState, (), (global_posting, location_posting, accessible, synced, google_account_id, google_location_id))
 
 std::optional<SendingState> sending_state(pqxx::transaction_base& tx, std::int64_t location_id) {
     return db::row_as<SendingState>(
         tx,
         "SELECT (SELECT posting_enabled FROM system_settings) AS global_posting, l.posting_enabled AS location_posting, "
-        "l.access_status = 'active' AS accessible, l.enabled AND l.access_status = 'active' AS synced, l.gbp_account_id, "
-        "l.gbp_location_id FROM locations l WHERE l.id = $1",
+        "l.access_status = 'active' AS accessible, l.enabled AND l.access_status = 'active' AS synced, l.google_account_id, "
+        "l.google_location_id FROM locations l WHERE l.id = $1",
         pqxx::params{location_id});
 }
 
@@ -608,7 +608,7 @@ LocalPostSendClaim claim_local_post_send(pqxx::transaction_base& tx, std::int64_
     if (state->status != "approved") return {.outcome = Outcome::not_approved, .detail = "the post is " + state->status};
     // Only a post written here that Google has never had is sent. The states and the approval
     // rules already say so; this is the same rule where the create starts.
-    if (state->google_name || state->origin != "system") {
+    if (state->google_resource_name || state->origin != "system") {
         return {.outcome = Outcome::not_approved, .detail = "the post has a name at Google or was not written here"};
     }
     // An approval is carried out promptly or not at all: a job that ran late (the engine was down, the
@@ -655,8 +655,8 @@ LocalPostSendClaim claim_local_post_send(pqxx::transaction_base& tx, std::int64_
         .no_rows();
     system_audit(tx, "local_post.send_started", id, {{"location_id", state->location_id}, {"approved_by_user_id", *state->decided_by}}, now);
     return {.outcome = Outcome::claimed,
-            .gbp_account_id = location->gbp_account_id,
-            .gbp_location_id = location->gbp_location_id,
+            .google_account_id = location->google_account_id,
+            .google_location_id = location->google_location_id,
             .body = gbp::create_body(content, media),
             .detail = {}};
 }
@@ -666,17 +666,17 @@ void local_post_send_accepted(pqxx::transaction_base& tx, std::int64_t id, const
     if (!state) return;
     // The answer came late: a read had already taken the send for one of unknown outcome, or given it
     // up. Google's own answer settles it, and names the post.
-    const bool late = (state->status == "unknown" || state->status == "failed") && !state->google_name;
+    const bool late = (state->status == "unknown" || state->status == "failed") && !state->google_resource_name;
     // Anything else was settled meanwhile: a read already found the post and adopted it.
     if (state->status != "sending" && !late) return;
     // A read that ran between Google's answer and this moment may have stored
     // the post as one made at Google. It is this post: the other row goes.
     // If a person has already asked for it to be removed there, the request moves to this row; its job
     // names the other row and finds nothing, and the request is given back for the person to make again.
-    const auto twin = tx.exec("DELETE FROM local_posts WHERE google_name = $1 AND id <> $2 AND origin = 'google' "
+    const auto twin = tx.exec("DELETE FROM local_posts WHERE google_resource_name = $1 AND id <> $2 AND origin = 'google' "
                               "RETURNING removal_requested_by, removal_requested_at",
                               pqxx::params{created.name, id});
-    tx.exec("UPDATE local_posts SET status = 'sent', status_reason = NULL, google_name = $2, sent_at = $3::timestamptz, "
+    tx.exec("UPDATE local_posts SET status = 'sent', status_reason = NULL, google_resource_name = $2, sent_at = $3::timestamptz, "
             "updated_at = $3::timestamptz WHERE id = $1",
             pqxx::params{id, created.name, to_timestamptz(now)})
         .no_rows();
@@ -686,7 +686,7 @@ void local_post_send_accepted(pqxx::transaction_base& tx, std::int64_t id, const
             .no_rows();
     }
     apply_local_post(tx, state->location_id, created, now);
-    system_audit(tx, "local_post.sent", id, {{"location_id", state->location_id}, {"google_name", created.name}}, now);
+    system_audit(tx, "local_post.sent", id, {{"location_id", state->location_id}, {"google_resource_name", created.name}}, now);
     enqueue_follow_up_reads(tx, id, state->location_id, now);
 }
 
@@ -749,7 +749,7 @@ namespace {
 // a draft can hold, are asked separately.)
 OptString edit_refusal(const PostState& post) {
     if (post.status == "removed") return "The post is no longer at Google.";
-    if (post.status != "sent" || !post.google_name) return "Only a post that is at Google has an edit. A draft is edited itself.";
+    if (post.status != "sent" || !post.google_resource_name) return "Only a post that is at Google has an edit. A draft is edited itself.";
     if (post.removal_requested) return "A person asked for this post to be removed at Google.";
     return std::nullopt;
 }
@@ -1070,8 +1070,8 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
         return refused(std::string(kNotSynced));
     }
     // The post is edited as a post of its own location, under that location's ids as they are now, or not at all.
-    const auto name = gbp::parse_local_post_name(*post->google_name);
-    if (!name || name->location_id != location->gbp_location_id) {
+    const auto name = gbp::parse_local_post_name(*post->google_resource_name);
+    if (!name || name->location_id != location->google_location_id) {
         cancel_edit(tx, id, "The post's name at Google is not one of its location's, so the edit was not sent.", now);
         return refused("the post's name at Google is not one of its location's");
     }
@@ -1091,7 +1091,7 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
     system_audit(tx, "local_post.edit_started", id, {{"location_id", post->location_id}, {"approved_by_user_id", *edit->decided_by}}, now);
     return {.outcome = Outcome::claimed,
             .claimed_at = now,
-            .name = {.account_id = location->gbp_account_id, .location_id = location->gbp_location_id, .post_id = name->post_id},
+            .name = {.account_id = location->google_account_id, .location_id = location->google_location_id, .post_id = name->post_id},
             .detail = {}};
 }
 
@@ -1119,7 +1119,7 @@ LocalPostEditRequest prepare_local_post_edit(pqxx::transaction_base& tx, std::in
         return settled(*why);
     }
     // What was read is this post: the one of its location with its id (the account in a stored name may be an old one).
-    const auto held = gbp::parse_local_post_name(*post.google_name);
+    const auto held = gbp::parse_local_post_name(*post.google_resource_name);
     const auto got = gbp::parse_local_post_name(read.name);
     if (!held || !got || got->location_id != held->location_id || got->post_id != held->post_id) {
         cancel_edit(tx, id, "Google answered with another post than the one asked for, so the edit was not sent.", now);
@@ -1368,7 +1368,7 @@ Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, 
         audit.nothing_changed();
         return *get_local_post(tx, id, media_base);
     }
-    if (!state->google_name) return not_at_google(state->status, "delete");
+    if (!state->google_resource_name) return not_at_google(state->status, "delete");
     // Also while the location is switched off: deleting is the only way to stop a scheduled post.
     const auto location = sending_state(tx, state->location_id);
     if (!location || !location->accessible) return conflict("location_not_synced", std::string(kNotAccessible));
@@ -1406,7 +1406,7 @@ Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, 
     auto post = *get_local_post(tx, id, media_base);
     audit.record("local_post.remove_requested", "local_post", id,
                  {.after = {{"location_id", state->location_id},
-                            {"google_name", *state->google_name},
+                            {"google_resource_name", *state->google_resource_name},
                             {"origin", post.origin},
                             {"google_state", post.google_state ? boost::json::value(*post.google_state) : boost::json::value(nullptr)},
                             {"content", boost::json::value_from(post.content())},
@@ -1417,7 +1417,7 @@ Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, 
 
 std::expected<gbp::LocalPostName, std::string> local_post_removal_target(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now) {
     const auto post = db::row_as<RemovalRequest>(tx,
-                                                 "SELECT status, google_name, removal_requested_by, location_id, "
+                                                 "SELECT status, google_resource_name, removal_requested_by, location_id, "
                                                  "coalesce(removal_requested_at >= $2::timestamptz, false) AS fresh FROM local_posts WHERE id = $1 FOR UPDATE",
                                                  pqxx::params{id, to_timestamptz(now - removal_valid_for)});
     if (!post) return std::unexpected("no such post");
@@ -1433,14 +1433,14 @@ std::expected<gbp::LocalPostName, std::string> local_post_removal_target(pqxx::t
     if (!post->fresh) {
         return cancel(std::format("the request was not carried out within {} minutes; ask again", removal_valid_for.count() / 60));
     }
-    const auto name = post->google_name ? gbp::parse_local_post_name(*post->google_name) : std::nullopt;
+    const auto name = post->google_resource_name ? gbp::parse_local_post_name(*post->google_resource_name) : std::nullopt;
     if (!name) return cancel("the post has no name at Google that the engine can use");
     const auto location = sending_state(tx, post->location_id);
     if (!location || !location->accessible) return cancel(std::string(kNotAccessible));
     // The post is deleted as a post of its own location, or not at all.
-    if (name->location_id != location->gbp_location_id) return cancel("the post's name at Google is not one of its location's");
+    if (name->location_id != location->google_location_id) return cancel("the post's name at Google is not one of its location's");
     // The location's ids as they are now: an account may have changed since the post was read.
-    return gbp::LocalPostName{.account_id = location->gbp_account_id, .location_id = location->gbp_location_id, .post_id = name->post_id};
+    return gbp::LocalPostName{.account_id = location->google_account_id, .location_id = location->google_location_id, .post_id = name->post_id};
 }
 
 void apply_local_post_before_removal(pqxx::transaction_base& tx, std::int64_t id, const gbp::LocalPost& post, core::TimePoint now) {
@@ -1452,14 +1452,14 @@ void apply_local_post_before_removal(pqxx::transaction_base& tx, std::int64_t id
 void local_post_removed(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now) {
     // Whatever an earlier attempt said about not being able to delete it no longer holds.
     const auto rows = tx.exec("UPDATE local_posts SET status = 'removed', status_reason = NULL, removed_at = $2::timestamptz, "
-                              "updated_at = $2::timestamptz WHERE id = $1 AND status <> 'removed' RETURNING google_name, removal_requested_by",
+                              "updated_at = $2::timestamptz WHERE id = $1 AND status <> 'removed' RETURNING google_resource_name, removal_requested_by",
                               pqxx::params{id, to_timestamptz(now)});
     if (rows.empty()) return;
     // The request may have been given back by another run of the job a moment ago; the post is gone all the same.
     const auto requested_by = rows[0][1].as<std::optional<std::int64_t>>();
     const auto post = *get_local_post(tx, id, {});
     system_audit(tx, "local_post.removed", id,
-                 {{"google_name", rows[0][0].as<std::string>()},
+                 {{"google_resource_name", rows[0][0].as<std::string>()},
                   {"requested_by_user_id", requested_by ? boost::json::value(*requested_by) : boost::json::value(nullptr)},
                   {"content", boost::json::value_from(post.content())},
                   {"media", boost::json::value_from(post.media)}},
@@ -1499,23 +1499,23 @@ std::vector<std::int64_t> release_orphaned_local_post_removals(pqxx::transaction
 
 Result<std::variant<model::LocalPost, gbp::LocalPostName>> local_post_refresh_target(pqxx::transaction_base& tx, std::int64_t id,
                                                                                      std::string_view media_base) {
-    const auto rows = tx.exec("SELECT status, google_name, location_id FROM local_posts WHERE id = $1", pqxx::params{id});
+    const auto rows = tx.exec("SELECT status, google_resource_name, location_id FROM local_posts WHERE id = $1", pqxx::params{id});
     if (rows.empty()) return not_found("local post");
     const auto status = rows[0]["status"].as<std::string>();
-    const auto google_name = rows[0]["google_name"].as<OptString>();
+    const auto google_resource_name = rows[0]["google_resource_name"].as<OptString>();
     const auto location_id = rows[0]["location_id"].as<std::int64_t>();
     // Google's NOT_FOUND was proven once; nothing makes a removed post come back.
     if (status == "removed") return *get_local_post(tx, id, media_base);
-    if (!google_name) return not_at_google(status, "read");
+    if (!google_resource_name) return not_at_google(status, "read");
     const auto location = sending_state(tx, location_id);
     if (!location || !location->synced) return conflict("location_not_synced", std::string(kNotSynced));
     // Read under the location's ids, an answer about a post of another location could only prove something about another post.
-    const auto name = gbp::parse_local_post_name(*google_name);
-    if (!name || name->location_id != location->gbp_location_id) {
+    const auto name = gbp::parse_local_post_name(*google_resource_name);
+    if (!name || name->location_id != location->google_location_id) {
         return conflict("local_post_not_at_google", "The post's name at Google is not one of its location's, so the engine does not read it.");
     }
     // The location's ids as they are now: an account may have changed since the post was read.
-    return gbp::LocalPostName{.account_id = location->gbp_account_id, .location_id = location->gbp_location_id, .post_id = name->post_id};
+    return gbp::LocalPostName{.account_id = location->google_account_id, .location_id = location->google_location_id, .post_id = name->post_id};
 }
 
 Result<model::LocalPost> store_local_post_refresh(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
@@ -1561,7 +1561,7 @@ Result<void> request_local_posts_sync(pqxx::transaction_base& tx, audit::Writer&
 std::vector<SyncLocation> locations_due_for_local_posts_sync(pqxx::transaction_base& tx, core::TimePoint read_before) {
     return db::rows_as<SyncLocation>(
         tx,
-        "SELECT l.id, l.gbp_location_id, l.gbp_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' "
+        "SELECT l.id, l.google_location_id, l.google_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' "
         "AND (l.local_posts_synced_at IS NULL OR l.local_posts_synced_at <= $1::timestamptz "
         "     OR EXISTS (SELECT 1 FROM local_posts p WHERE p.location_id = l.id AND p.status IN ('sending', 'unknown'))) "
         "ORDER BY l.id",
@@ -1594,12 +1594,12 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
     // By its name, or as the post of this location with that id: a location that moved to another
     // account keeps its posts, and Google then names them under the new account.
     const auto parsed = gbp::parse_local_post_name(post.name);
-    const auto existing = tx.exec("SELECT id, status, google_state FROM local_posts WHERE google_name = $1 "
-                                  "OR (location_id = $2 AND google_name IS NOT NULL AND split_part(google_name, '/', 6) = $3) "
-                                  "ORDER BY (google_name = $1) DESC, id LIMIT 1 FOR UPDATE",
+    const auto existing = tx.exec("SELECT id, status, google_state FROM local_posts WHERE google_resource_name = $1 "
+                                  "OR (location_id = $2 AND google_resource_name IS NOT NULL AND split_part(google_resource_name, '/', 6) = $3) "
+                                  "ORDER BY (google_resource_name = $1) DESC, id LIMIT 1 FOR UPDATE",
                                   pqxx::params{post.name, location_id, parsed ? parsed->post_id : std::string{}});
     if (existing.empty()) {
-        tx.exec(std::format("INSERT INTO local_posts (location_id, origin, status, google_name, google_state, search_url, google_media, "
+        tx.exec(std::format("INSERT INTO local_posts (location_id, origin, status, google_resource_name, google_state, search_url, google_media, "
                             "google_media_names, google_created_at, google_updated_at, raw, synced_at, created_at, updated_at, content) "
                             "VALUES ($1, 'google', 'sent', $2, $3, $4, $5::jsonb, {}, $6::timestamptz, $7::timestamptz, $8::jsonb, "
                             "$9::timestamptz, $9::timestamptz, $9::timestamptz, $10::jsonb)",
@@ -1616,7 +1616,7 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
     // The content is Google's from now on, so a change made at Google shows.
     // What was approved stays in approved_content and in the audit log. Which
     // uploads the post carries stay too (the UPDATE keeps the row's own): that is ours to know, Google's post does not say.
-    tx.exec(std::format("UPDATE local_posts SET google_name = $9, google_state = $2, search_url = $3, google_media = $4::jsonb, "
+    tx.exec(std::format("UPDATE local_posts SET google_resource_name = $9, google_state = $2, search_url = $3, google_media = $4::jsonb, "
                         "google_media_names = {}, google_created_at = $5::timestamptz, google_updated_at = $6::timestamptz, "
                         "updated_at = CASE WHEN raw IS DISTINCT FROM $7::jsonb THEN $8::timestamptz ELSE updated_at END, "
                         "raw = $7::jsonb, synced_at = $8::timestamptz, "
@@ -1626,7 +1626,7 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
                          json_text(content), names})
         .no_rows();
     if (rejected_now) {
-        system_audit(tx, "local_post.rejected_by_google", id, {{"google_name", post.name}}, now);
+        system_audit(tx, "local_post.rejected_by_google", id, {{"google_resource_name", post.name}}, now);
         // Each time it happens: a post that an edit brought back can be rejected again (D-099).
         notify(tx, id, std::format("local_post:{}:rejected:{}", id, now_text), "Google rejected a post",
                "Google rejected a post for its content and does not show it. Google does not say why. Edit the post, or remove it and write "
@@ -1646,7 +1646,7 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
 
     // ---- 1. sends whose outcome is not settled --------------------------------------------
     std::set<std::string> taken;  // names that a row already has
-    for (const auto& row : tx.exec("SELECT google_name FROM local_posts WHERE location_id = $1 AND google_name IS NOT NULL", pqxx::params{location_id})) {
+    for (const auto& row : tx.exec("SELECT google_resource_name FROM local_posts WHERE location_id = $1 AND google_resource_name IS NOT NULL", pqxx::params{location_id})) {
         taken.insert(row[0].as<std::string>());
     }
     // A send, and the span in which Google can have created its post: from a
@@ -1667,7 +1667,7 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
     // A `failed` send is still looked for: the post may show at Google after all.
     const auto unsettled = tx.exec(
         std::format("SELECT p.id, p.status, p.send_started_at <= $2::timestamptz, p.send_started_at <= $3::timestamptz, {}, {}, {}, p.content "
-                    "FROM local_posts p WHERE p.location_id = $1 AND p.google_name IS NULL AND p.send_started_at IS NOT NULL "
+                    "FROM local_posts p WHERE p.location_id = $1 AND p.google_resource_name IS NULL AND p.send_started_at IS NOT NULL "
                     "AND p.status IN ('sending', 'unknown', 'failed') ORDER BY p.send_started_at, p.id FOR UPDATE",
                     iso("p.send_started_at"), iso("(p.send_started_at - make_interval(secs => $4))"),
                     iso("(p.send_started_at + make_interval(secs => $5))")),
@@ -1715,14 +1715,14 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
             if (!owner || send.started > owner->started) owner = &send;
         }
         if (!owner) continue;
-        tx.exec("UPDATE local_posts SET google_name = $2, status = 'sent', sent_at = $3::timestamptz, status_reason = $4, "
+        tx.exec("UPDATE local_posts SET google_resource_name = $2, status = 'sent', sent_at = $3::timestamptz, status_reason = $4, "
                 "updated_at = $5::timestamptz WHERE id = $1",
                 pqxx::params{owner->id, post->name, created,
                              owner->status == "failed" ? OptString("The post was found at Google after its send had been reported as failed.")
                                                        : OptString{},
                              now_text})
             .no_rows();
-        system_audit(tx, "local_post.adopted", owner->id, {{"google_name", post->name}, {"was", owner->status}}, now);
+        system_audit(tx, "local_post.adopted", owner->id, {{"google_resource_name", post->name}, {"was", owner->status}}, now);
         owner->settled = true;
         taken.insert(post->name);
         ++out.adopted;
@@ -1774,9 +1774,9 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
     // ---- 3. posts the engine holds that the list lacks: asked for one by one by the caller ---
     // Each is asked for under the location's own ids as they are now, the ones the list was just read
     // with: then NOT_FOUND is about the post, not about an account the location has left.
-    const auto ids = tx.exec("SELECT gbp_account_id, gbp_location_id FROM locations WHERE id = $1", pqxx::params{location_id}).one_row();
-    for (const auto& row : tx.exec("SELECT id, google_name FROM local_posts WHERE location_id = $1 AND google_name IS NOT NULL "
-                                   "AND status <> 'removed' AND google_name NOT IN (SELECT jsonb_array_elements_text($2::jsonb)) "
+    const auto ids = tx.exec("SELECT google_account_id, google_location_id FROM locations WHERE id = $1", pqxx::params{location_id}).one_row();
+    for (const auto& row : tx.exec("SELECT id, google_resource_name FROM local_posts WHERE location_id = $1 AND google_resource_name IS NOT NULL "
+                                   "AND status <> 'removed' AND google_resource_name NOT IN (SELECT jsonb_array_elements_text($2::jsonb)) "
                                    "ORDER BY synced_at NULLS FIRST, id LIMIT $3",
                                    pqxx::params{location_id, db::json_list(listed), kLocalPostsMaxMissing})) {
         const auto name = gbp::parse_local_post_name(row[1].as<std::string>());
@@ -1794,11 +1794,11 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
 
 bool mark_local_post_removed(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now) {
     const auto rows = tx.exec("UPDATE local_posts SET status = 'removed', removed_at = $2::timestamptz, synced_at = $2::timestamptz, "
-                              "updated_at = $2::timestamptz WHERE id = $1 AND status <> 'removed' AND google_name IS NOT NULL "
-                              "RETURNING google_name",
+                              "updated_at = $2::timestamptz WHERE id = $1 AND status <> 'removed' AND google_resource_name IS NOT NULL "
+                              "RETURNING google_resource_name",
                               pqxx::params{id, to_timestamptz(now)});
     if (rows.empty()) return false;
-    system_audit(tx, "local_post.gone_at_google", id, {{"google_name", rows[0][0].as<std::string>()}}, now);
+    system_audit(tx, "local_post.gone_at_google", id, {{"google_resource_name", rows[0][0].as<std::string>()}}, now);
     return true;
 }
 

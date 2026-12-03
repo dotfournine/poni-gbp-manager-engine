@@ -66,7 +66,7 @@ std::vector<RealReview> real_reviews(pqxx::transaction_base& tx, std::int64_t lo
     const auto rows = tx.exec("SELECT r.id, r.rating FROM reviews r "
                               "WHERE r.location_id = $1 AND r.rating >= 4 "
                               "AND r.removed_at IS NULL AND r.ignored_at IS NULL AND btrim(coalesce(r.original_text, '')) <> '' "
-                              "ORDER BY r.created_time DESC, r.id DESC LIMIT $2",
+                              "ORDER BY r.google_created_at DESC, r.id DESC LIMIT $2",
                               pqxx::params{location_id, kGoLiveRealWithText});
     for (const auto& row : rows) out.push_back({row[0].as<std::int64_t>(), row[1].as<int>()});
     return out;
@@ -178,9 +178,9 @@ struct Histories {
 Histories histories(pqxx::transaction_base& tx) {
     Histories out;
     out.settings = get_ai_settings(tx);
-    out.analyzer = task_history(tx, "analyzer", out.settings.analyzer_model);
-    out.writer = task_history(tx, "generator", out.settings.generator_model);
-    out.judge = task_history(tx, "judge", out.settings.judge_model);
+    out.analyzer = task_history(tx, "analyzer", out.settings.models.analyzer.model);
+    out.writer = task_history(tx, "generator", out.settings.models.generator.model);
+    out.judge = task_history(tx, "judge", out.settings.models.judge.model);
     return out;
 }
 
@@ -213,9 +213,9 @@ model::GoLiveEstimate estimate(pqxx::transaction_base& tx, const GoLiveSetup& se
     };
     double cost = 0, milliseconds = 0;
     bool any_cost = false, any_time = false;
-    for (const auto& part : {Part{"analyzer", history.settings.analyzer_model, history.analyzer, analyzer_calls},
-                             Part{"writer", history.settings.generator_model, history.writer, writer_calls},
-                             Part{"judge", history.settings.judge_model, history.judge, judged}}) {
+    for (const auto& part : {Part{"analyzer", history.settings.models.analyzer.model, history.analyzer, analyzer_calls},
+                             Part{"writer", history.settings.models.generator.model, history.writer, writer_calls},
+                             Part{"judge", history.settings.models.judge.model, history.judge, judged}}) {
         if (part.history.calls == 0) {
             out.notes.push_back(std::format("The {} ({}) has no recent calls to measure, so its share is not in the estimate.", part.name,
                                             part.model));
@@ -325,22 +325,22 @@ std::expected<GoLiveSetup, NoSetup> go_live_setup(pqxx::transaction_base& tx, st
     setup.business_name = setup.location_title;
     setup.industry = std::move(*industry);
     setup.settings = std::move(*settings);
-    setup.analyzer = {.provider = ai.analyzer_provider,
-                      .model = ai.analyzer_model,
+    setup.analyzer = {.provider = ai.models.analyzer.provider,
+                      .model = ai.models.analyzer.model,
                       .temperature = ai.analyzer_send_temperature ? std::optional(ai.analyzer_temperature) : std::nullopt,
                       .max_tokens = ai.max_output_tokens,
-                      .extras = extras_for(ai, ai.analyzer_provider)};
-    setup.writer = {.provider = ai.generator_provider,
-                    .model = ai.generator_model,
+                      .extras = extras_for(ai, ai.models.analyzer.provider)};
+    setup.writer = {.provider = ai.models.generator.provider,
+                    .model = ai.models.generator.model,
                     .temperature = ai.generator_send_temperature ? std::optional(setup.settings.reply.temperature) : std::nullopt,
                     .max_tokens = ai.max_output_tokens,
-                    .extras = extras_for(ai, ai.generator_provider)};
+                    .extras = extras_for(ai, ai.models.generator.provider)};
     // The judge measures; it is not what is tested, so it is not in the fingerprint.
-    setup.judge = {.provider = ai.judge_provider,
-                   .model = ai.judge_model,
+    setup.judge = {.provider = ai.models.judge.provider,
+                   .model = ai.models.judge.model,
                    .temperature = std::nullopt,
                    .max_tokens = kJudgeMaxTokens,
-                   .extras = extras_for(ai, ai.judge_provider)};
+                   .extras = extras_for(ai, ai.models.judge.provider)};
     setup.fingerprint = domain::fingerprint({.business_name = setup.business_name,
                                              .industry = setup.industry,
                                              .settings = setup.settings,
@@ -418,11 +418,11 @@ model::GoLiveOverview go_live_overview(pqxx::transaction_base& tx, const std::ve
     const auto history = histories(tx);
     model::GoLiveOverview out;
     out.repeats = domain::kGoLiveRepeats;
-    out.judge_provider = history.settings.judge_provider;
-    out.judge_model = history.settings.judge_model;
-    out.providers_configured = std::ranges::contains(configured_providers, history.settings.analyzer_provider) &&
-                               std::ranges::contains(configured_providers, history.settings.generator_provider) &&
-                               std::ranges::contains(configured_providers, history.settings.judge_provider);
+    out.judge_provider = history.settings.models.judge.provider;
+    out.judge_model = history.settings.models.judge.model;
+    out.providers_configured = std::ranges::contains(configured_providers, history.settings.models.analyzer.provider) &&
+                               std::ranges::contains(configured_providers, history.settings.models.generator.provider) &&
+                               std::ranges::contains(configured_providers, history.settings.models.judge.provider);
     for (const auto& row : tx.exec("SELECT l.id, l.title, l.client_id, c.name FROM locations l LEFT JOIN clients c ON c.id = l.client_id "
                                    "WHERE l.enabled ORDER BY lower(l.title), l.id")) {
         model::GoLiveLocation location;
@@ -455,9 +455,9 @@ Result<model::GoLiveRun> start_go_live(pqxx::transaction_base& tx, audit::Writer
     const auto locations = tx.exec("SELECT enabled FROM locations WHERE id = $1 FOR UPDATE", pqxx::params{location_id});
     if (locations.empty()) return not_found("location");
     const auto settings = get_ai_settings(tx);
-    for (const auto& [task, provider] : {std::pair<std::string_view, const std::string&>{"analyzer", settings.analyzer_provider},
-                                         {"writer", settings.generator_provider},
-                                         {"judge", settings.judge_provider}}) {
+    for (const auto& [task, provider] : {std::pair<std::string_view, const std::string&>{"analyzer", settings.models.analyzer.provider},
+                                         {"writer", settings.models.generator.provider},
+                                         {"judge", settings.models.judge.provider}}) {
         if (!std::ranges::contains(configured_providers, provider)) {
             return invalid(std::format("The {}'s model provider '{}' is not configured on this engine, so the test can't run.",
                                                      task, provider));

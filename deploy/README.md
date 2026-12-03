@@ -231,7 +231,7 @@ docker compose -f deploy/docker-compose.prod.yml --env-file /etc/poni-gbp/poni.e
 ```
 
 ```bash
-docker compose -f deploy/docker-compose.prod.yml --env-file /etc/poni-gbp/poni.env exec -T backup pg_restore --clean --if-exists --no-owner -d poni /backups/poni-<time>.dump
+docker compose -f deploy/docker-compose.prod.yml --env-file /etc/poni-gbp/poni.env exec -T backup pg_restore --clean --if-exists --no-owner -d poni_gbp /backups/poni-<time>.dump
 ```
 
 ```bash

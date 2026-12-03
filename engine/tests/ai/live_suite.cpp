@@ -187,7 +187,7 @@ int main() {
     const auto& settings = seed.defaults().at("analysis");
     Run run{.seed = seed,
             .llm = client,
-            .model = env("PONI_AI_LIVE_MODEL").empty() ? std::string(settings.at("analyzer_model").as_string()) : env("PONI_AI_LIVE_MODEL"),
+            .model = env("PONI_AI_LIVE_MODEL").empty() ? std::string(settings.at("models").at("analyzer").at("model").as_string()) : env("PONI_AI_LIVE_MODEL"),
             .extras = extras_of(settings.at("request_extras"), provider),
             .provider = provider,
             .cases = {},

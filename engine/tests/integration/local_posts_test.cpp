@@ -56,7 +56,7 @@ protected:
             return insert_local_post(spa_, "origin, status, content, created_by, decided_by, approved_content, send_started_at",
                                      std::format("'system', '{}', {}, {}, {}, {}, '2026-11-01T00:00:00Z'", status, content, who, who, content));
         }
-        return insert_local_post(spa_, "origin, status, content, created_by, decided_by, approved_content, google_name, google_state, sent_at",
+        return insert_local_post(spa_, "origin, status, content, created_by, decided_by, approved_content, google_resource_name, google_state, sent_at",
                                  std::format("'system', '{}', {}, {}, {}, {}, 'accounts/111/locations/9001/localPosts/{}', 'live', "
                                              "'2026-11-01T00:00:00Z'",
                                              status, content, who, who, content, ++google_ids_));
@@ -89,7 +89,7 @@ TEST_F(LocalPosts, ADraftIsShownWithItsContentAndItsAuthor) {
     EXPECT_EQ(post.at("summary").as_string(), "Fall specials start Monday.");
     EXPECT_EQ(post.at("language_code").as_string(), "en");
     EXPECT_EQ(post.at("created_by").as_string(), "staff@heyponi.com");
-    for (const auto* nothing : {"status_reason", "google_state", "google_name", "search_url", "call_to_action", "event", "offer",
+    for (const auto* nothing : {"status_reason", "google_state", "google_resource_name", "search_url", "call_to_action", "event", "offer",
                                 "scheduled_time", "edit", "edited_by", "decided_by", "decided_at", "sent_at",
                                 "removal_requested_by", "removal_requested_at", "removed_at", "google_created_at", "synced_at"}) {
         EXPECT_TRUE(post.at(nothing).is_null()) << nothing;
@@ -137,7 +137,7 @@ TEST_F(LocalPosts, APostMadeAtGoogleShowsWhatGoogleHasIncludingSeveralPhotos) {
     content.call_to_action = domain::LocalPostCallToAction{.action_type = "call", .url = std::nullopt};
     const auto id = insert_local_post(
         buffet_,
-        "origin, status, content, google_name, google_state, search_url, google_media, "
+        "origin, status, content, google_resource_name, google_state, search_url, google_media, "
         "google_created_at, google_updated_at, synced_at, raw",
         "'google', 'sent', " + test::content_sql(content) +
             R"(, 'accounts/111/locations/9002/localPosts/777', 'live', 'https://local.google.com/place?id=1&use=posts',
@@ -149,7 +149,7 @@ TEST_F(LocalPosts, APostMadeAtGoogleShowsWhatGoogleHasIncludingSeveralPhotos) {
     EXPECT_EQ(post.at("origin").as_string(), "google");
     EXPECT_EQ(post.at("status").as_string(), "sent");
     EXPECT_EQ(post.at("google_state").as_string(), "live");
-    EXPECT_EQ(post.at("google_name").as_string(), "accounts/111/locations/9002/localPosts/777");
+    EXPECT_EQ(post.at("google_resource_name").as_string(), "accounts/111/locations/9002/localPosts/777");
     EXPECT_TRUE(post.at("created_by").is_null());
     EXPECT_EQ(post.at("call_to_action").at("action_type").as_string(), "call");
     EXPECT_TRUE(post.at("call_to_action").at("url").is_null());
@@ -172,7 +172,7 @@ TEST_F(LocalPosts, ADraftsUploadedPhotoIsShownFromThePublicBucket) {
 }
 
 TEST_F(LocalPosts, TheListIsNewestFirstAndFiltersByLocationAndState) {
-    const auto old_google = insert_local_post(buffet_, "origin, status, content, google_name, google_state, google_created_at",
+    const auto old_google = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state, google_created_at",
                                               "'google', 'sent', " + test::content_sql(test::standard("Summer night.")) +
                                                   ", 'accounts/111/locations/9002/localPosts/1', 'live', '2026-08-28T22:40:31Z'");
     const auto spa_draft = draft(spa_, "First.");
@@ -578,7 +578,7 @@ TEST_F(LocalPosts, WithoutAPublicBucketAPostCanHaveNoPhoto) {
 // ---- removing a post at Google --------------------------------------------------------------
 
 TEST_F(LocalPosts, APostThatGoogleHasIsRemovedOnRequestAndADraftIsNot) {
-    const auto at_google = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto at_google = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                              "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
                                                  ", 'accounts/111/locations/9002/localPosts/777', 'live'");
     const auto target = std::format("/api/local-posts/{}/remove", at_google);
@@ -708,7 +708,7 @@ TEST_F(LocalPosts, TheTableKeepsAPostsPartsTogether) {
     EXPECT_FALSE(accepted(base, "'system', 'draft', " + test::content_sql(respelled))) << "and a time that exists";
     EXPECT_FALSE(accepted("origin, status, content", "'google', 'sent', " + test::content_sql(test::standard("Hi."))))
         << "a post made at Google has Google's name";
-    EXPECT_FALSE(accepted("origin, status, content, google_name",
+    EXPECT_FALSE(accepted("origin, status, content, google_resource_name",
                           "'google', 'draft', " + test::content_sql(test::standard("Hi.")) + ", 'accounts/1/locations/2/localPosts/3'"))
         << "and is never a draft";
     EXPECT_FALSE(accepted(base + ", removal_requested_at", draft_values + ", '2026-11-19T10:00:00Z'"))
@@ -716,7 +716,7 @@ TEST_F(LocalPosts, TheTableKeepsAPostsPartsTogether) {
 }
 
 TEST_F(LocalPosts, OnePostAtGoogleIsOneRow) {
-    const std::string columns = "origin, status, content, google_name";
+    const std::string columns = "origin, status, content, google_resource_name";
     const std::string values = "'google', 'sent', " + test::content_sql(test::standard("Hi.")) + ", 'accounts/111/locations/9001/localPosts/5'";
     insert_local_post(spa_, columns, values);
     EXPECT_THROW(insert_local_post(spa_, columns, values), pqxx::unique_violation);
@@ -760,7 +760,7 @@ TEST_F(LocalPosts, ACopyOfAPostWrittenHereIsANewDraftOfTheCallerWithItsUpload) {
     content.media_ids = {media};
     content.scheduled_time = "2026-12-19T17:00:00.000000Z";
     // Sent long ago by someone else: the copy is the caller's.
-    const auto source = insert_local_post(spa_, "origin, status, content, google_name, google_state, sent_at, google_media",
+    const auto source = insert_local_post(spa_, "origin, status, content, google_resource_name, google_state, sent_at, google_media",
                                           "'system', 'sent', " + test::content_sql(content) +
                                               R"(, 'accounts/111/locations/9001/localPosts/41', 'scheduled', '2026-11-01T00:00:00Z',
                                                  '[{"format": "photo", "url": "https://lh3.googleusercontent.com/p/a"}]')");
@@ -773,7 +773,7 @@ TEST_F(LocalPosts, ACopyOfAPostWrittenHereIsANewDraftOfTheCallerWithItsUpload) {
     EXPECT_EQ(copy.at("location_id").as_int64(), spa_);
     EXPECT_EQ(copy.at("created_by").as_string(), "staff@heyponi.com");
     EXPECT_TRUE(copy.at("status_reason").is_null()) << "nothing was left out";
-    EXPECT_TRUE(copy.at("google_name").is_null());
+    EXPECT_TRUE(copy.at("google_resource_name").is_null());
     EXPECT_EQ(copy.at("summary").as_string(), "Fall specials start Monday.");
     EXPECT_EQ(copy.at("call_to_action").at("url").as_string(), "https://example.com/book");
     EXPECT_EQ(copy.at("scheduled_time").as_string(), "2026-12-19T17:00:00.000000Z");
@@ -798,7 +798,7 @@ TEST_F(LocalPosts, WhatADraftCannotHoldIsLeftOutOfACopyAndNamed) {
     content.topic_type = "alert";
     content.call_to_action = domain::LocalPostCallToAction{.action_type = "get_offer", .url = "https://example.com"};
     content.scheduled_time = "2026-01-05T09:00:00.000000Z";
-    const auto source = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto source = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                           "'google', 'sent', " + test::content_sql(content) + ", 'accounts/111/locations/9002/localPosts/63', 'live'");
     const auto copied = post(std::format("/api/local-posts/{}/copy", source), "");
     ASSERT_EQ(copied.status, 201u) << copied.body;
@@ -824,7 +824,7 @@ TEST_F(LocalPosts, AnOfferWhoseDatesGoogleLacksIsCopiedAsAnUpdateAndOneNoDraftCa
     offer.topic_type = "offer";
     offer.offer = domain::LocalPostOffer{.coupon_code = "TWO", .redeem_online_url = std::nullopt, .terms_conditions = std::nullopt};
     offer.call_to_action = domain::LocalPostCallToAction{.action_type = "shop", .url = "https://example.com"};
-    const auto source = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto source = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                           "'google', 'sent', " + test::content_sql(offer) + ", 'accounts/111/locations/9002/localPosts/65', 'live'");
     const auto copied = post(std::format("/api/local-posts/{}/copy", source), "");
     ASSERT_EQ(copied.status, 201u) << copied.body;
@@ -840,7 +840,7 @@ TEST_F(LocalPosts, AnOfferWhoseDatesGoogleLacksIsCopiedAsAnUpdateAndOneNoDraftCa
                                          .recurrence = std::nullopt};
     offer.call_to_action.reset();
     offer.offer->coupon_code = std::string(59, 'A');
-    const auto long_code = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto long_code = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                              "'google', 'sent', " + test::content_sql(offer) + ", 'accounts/111/locations/9002/localPosts/66', 'live'");
     const auto drafts = count("local_posts WHERE status = 'draft'");
     const auto refused = post(std::format("/api/local-posts/{}/copy", long_code), "");
@@ -889,7 +889,7 @@ protected:
     std::int64_t made_at_google(const std::vector<std::pair<std::string, std::string>>& files) {
         boost::json::array media;
         for (const auto& [format, url] : files) media.push_back(boost::json::object{{"format", format}, {"url", url}});
-        return insert_local_post(buffet_, "origin, status, content, google_name, google_state, google_media",
+        return insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state, google_media",
                                  std::format("'google', 'sent', {}, 'accounts/111/locations/9002/localPosts/{}', 'live', '{}'",
                                              test::content_sql(test::standard("Made at Google.")), ++google_posts_, boost::json::serialize(media)));
     }
@@ -1067,7 +1067,7 @@ TEST_F(GoogleCopies, ASourceWithUploadsSharesThemAndDownloadsNothing) {
     auto content = test::standard("Sent from here.");
     content.media_ids = {upload};
     // Google shows its own copy of the upload, and maybe other photos set in its interface since.
-    const auto source = insert_local_post(buffet_, "origin, status, content, google_name, google_state, sent_at, google_media",
+    const auto source = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state, sent_at, google_media",
                                           std::format("'system', 'sent', {}, 'accounts/111/locations/9002/localPosts/90', 'live', "
                                                       "'2026-11-01T00:00:00Z', '[{{\"format\": \"photo\", \"url\": \"{}\"}}]'",
                                                       test::content_sql(content), at_google("changed")));
@@ -1111,7 +1111,7 @@ TEST_F(GoogleCopies, ACopyNoDraftCanHoldDownloadsNothing) {
     media_.serve(at_google("one"), png(1200, 900));
     media_.serve(at_google("two"), png(1200, 900));
     const auto source = insert_local_post(
-        buffet_, "origin, status, content, google_name, google_state, google_media",
+        buffet_, "origin, status, content, google_resource_name, google_state, google_media",
         std::format("'google', 'sent', {}, 'accounts/111/locations/9002/localPosts/{}', 'live', "
                     "'[{{\"format\": \"photo\", \"url\": \"{}\"}}, {{\"format\": \"photo\", \"url\": \"{}\"}}]'",
                     test::content_sql(offer), ++google_posts_, at_google("one"), at_google("two")));
@@ -1170,7 +1170,7 @@ TEST_F(LocalPosts, NothingGoogleHasOrMayHaveIsDeleted) {
         EXPECT_EQ(status_of(id), status) << "the row stays";
     }
     // A post made in Google's own interface.
-    const auto at_google = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto at_google = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                              "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
                                                  ", 'accounts/111/locations/9002/localPosts/64', 'live'");
     EXPECT_EQ(error_code(del_current(std::format("/api/local-posts/{}", at_google))), "local_post_not_open");
@@ -1218,7 +1218,7 @@ TEST_F(LocalPosts, TheListFiltersBySeveralStatusesAndGoogleStates) {
 // ---- the phone app's second round (D-098) ---------------------------------------------------------
 
 TEST_F(LocalPosts, TheListIsOldestFirstWithOrderAscAndPagesTheSameWayBack) {
-    const auto old_google = insert_local_post(buffet_, "origin, status, content, google_name, google_state, google_created_at",
+    const auto old_google = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state, google_created_at",
                                               "'google', 'sent', " + test::content_sql(test::standard("Summer night.")) +
                                                   ", 'accounts/111/locations/9002/localPosts/1', 'live', '2026-08-28T22:40:31Z'");
     // Two drafts written at the same moment: the id decides between them, in both directions.
@@ -1341,7 +1341,7 @@ TEST_F(LocalPosts, ACopyNamesItsSourceAndTheSourceListsItsCopiesNewestFirst) {
 }
 
 TEST_F(LocalPosts, ACopyOfACopyNamesTheCopyAndAPostAtGoogleListsItsCopies) {
-    const auto at_google = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto at_google = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                              "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
                                                  ", 'accounts/111/locations/9002/localPosts/71', 'live'");
     const auto copy = json(post(std::format("/api/local-posts/{}/copy", at_google), "")).at("id").as_int64();
@@ -1357,7 +1357,7 @@ TEST_F(LocalPosts, ACopyOfACopyNamesTheCopyAndAPostAtGoogleListsItsCopies) {
 TEST_F(LocalPosts, APostTheSyncFoundAndADraftWrittenNewHaveNoLinks) {
     const auto made = test::make_local_post("111", "9002", "777", "Now open late on Fridays.");
     await(db().tx([&](pqxx::work& tx) { repo::store_local_posts(tx, buffet_, {made}, clock_.now()); }));
-    const auto found = value<std::int64_t>("SELECT id FROM local_posts WHERE google_name = 'accounts/111/locations/9002/localPosts/777'");
+    const auto found = value<std::int64_t>("SELECT id FROM local_posts WHERE google_resource_name = 'accounts/111/locations/9002/localPosts/777'");
     const auto written = post(std::format("/api/locations/{}/local-posts", spa_), kStandard);
     ASSERT_EQ(written.status, 201u) << written.body;
     EXPECT_TRUE(json(written).at("copied_from_id").is_null());
@@ -1380,7 +1380,7 @@ protected:
     std::int64_t at_google(const std::string& summary = "Open late on Fridays.") {
         auto content = test::standard(summary);
         content.call_to_action = domain::LocalPostCallToAction{.action_type = "learn_more", .url = "https://example.com/hours"};
-        return insert_local_post(spa_, "origin, status, content, google_name, google_state",
+        return insert_local_post(spa_, "origin, status, content, google_resource_name, google_state",
                                  std::format("'google', 'sent', {}, 'accounts/111/locations/9001/localPosts/{}', 'live'", test::content_sql(content),
                                              ++google_ids_));
     }
@@ -1553,7 +1553,7 @@ TEST_F(LocalPostEdits, WhatAnEditMayNotBeIsRefusedWithAnAnswerThatSaysWhy) {
     ASSERT_EQ(post(std::format("/api/local-posts/{}/remove", removal), "").status, 202u);
     EXPECT_EQ(error_code(put(target(removal), edit_request(removal, R"({"summary": "Too late."})"))), "local_post_not_editable");
     switch_location(buffet_, false);
-    const auto off = insert_local_post(buffet_, "origin, status, content, google_name, google_state",
+    const auto off = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state",
                                        "'google', 'sent', " + test::content_sql(test::standard("Switched off.")) +
                                            ", 'accounts/111/locations/9002/localPosts/900', 'live'");
     EXPECT_EQ(error_code(put(target(off), edit_request(off, R"({"summary": "Changed."})"))), "location_not_synced");
@@ -1669,7 +1669,7 @@ protected:
         made.raw = boost::json::value_from(made);
         google_local_posts_.add("9001", made);
         store(made);
-        return value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_name = '{}'", made.name));
+        return value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_resource_name = '{}'", made.name));
     }
     std::int64_t made_at_google(const std::string& summary = "Open late on Fridays.") {
         return made_at_google(test::make_local_post("111", "9001", std::to_string(++google_ids_), summary));
@@ -1683,14 +1683,14 @@ protected:
 
     // The post as "Google" holds it now; something changes there with `change`.
     void change_at_google(std::int64_t id, const std::function<void(gbp::LocalPost&)>& change) {
-        auto* held = google_local_posts_.find(value<std::string>(std::format("SELECT google_name FROM local_posts WHERE id = {}", id)));
+        auto* held = google_local_posts_.find(value<std::string>(std::format("SELECT google_resource_name FROM local_posts WHERE id = {}", id)));
         ASSERT_NE(held, nullptr);
         change(*held);
         held->updateTime = "2026-11-09T09:00:00Z";
         held->raw = boost::json::value_from(*held);
     }
     void gone_at_google(std::int64_t id) {
-        EXPECT_TRUE(google_local_posts_.remove(value<std::string>(std::format("SELECT google_name FROM local_posts WHERE id = {}", id))));
+        EXPECT_TRUE(google_local_posts_.remove(value<std::string>(std::format("SELECT google_resource_name FROM local_posts WHERE id = {}", id))));
     }
 
     http::Response refresh(std::int64_t id) { return post(std::format("/api/local-posts/{}/refresh", id), ""); }
@@ -1876,7 +1876,7 @@ TEST_F(LocalPostRefresh, APostWithoutANameAtGoogleIsRefused) {
 }
 
 TEST_F(LocalPostRefresh, ANameOfAnotherLocationIsRefused) {
-    const auto id = insert_local_post(spa_, "origin, status, content, google_name, google_state",
+    const auto id = insert_local_post(spa_, "origin, status, content, google_resource_name, google_state",
                                       "'google', 'sent', " + test::content_sql(test::standard("Made at Google.")) +
                                           ", 'accounts/111/locations/9002/localPosts/888', 'live'");
     const auto answer = refresh(id);
@@ -1932,12 +1932,12 @@ TEST_F(LocalPostRefresh, ReadUnderTheLocationsCurrentIds) {
     old.name = std::format("accounts/110/locations/9001/localPosts/{}", google_ids_);
     old.raw = boost::json::value_from(old);
     store(old);
-    const auto id = value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_name = '{}'", old.name));
+    const auto id = value<std::int64_t>(std::format("SELECT id FROM local_posts WHERE google_resource_name = '{}'", old.name));
 
     const auto answer = refresh(id);
     ASSERT_EQ(answer.status, 200u) << answer.body;
     EXPECT_EQ(google_local_posts_.get_calls, 1) << "asked once, under account 111: under 110 the fake knows no post";
-    EXPECT_EQ(json(answer).at("google_name").as_string(), current.name);
+    EXPECT_EQ(json(answer).at("google_resource_name").as_string(), current.name);
     EXPECT_EQ(count("local_posts"), 1);
 }
 

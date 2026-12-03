@@ -15,9 +15,9 @@ namespace poni::domain {
 struct ReviewSnapshot {
     std::optional<int> rating;
     std::optional<std::string> comment;
-    std::string updated_time;
+    std::string google_updated_at;
     std::optional<std::string> reply_text;
-    std::optional<std::string> reply_updated_time;
+    std::optional<std::string> google_reply_updated_at;
     bool removed = false;
 };
 

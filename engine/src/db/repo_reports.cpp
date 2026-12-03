@@ -179,7 +179,7 @@ Result<model::Report> create_report(pqxx::transaction_base& tx, audit::Writer& a
 
 std::optional<ReportWork> load_report_work(pqxx::transaction_base& tx, std::int64_t report_id, core::TimePoint now) {
     const auto rows = tx.exec("SELECT p.location_id, l.title, l.industry_key, p.period_start::text, p.period_end::text, p.time_zone, "
-                              "l.enabled, l.gbp_location_id, l.access_status = 'active', array_to_json(p.sections)::text "
+                              "l.enabled, l.google_location_id, l.access_status = 'active', array_to_json(p.sections)::text "
                               "FROM reports p JOIN locations l ON l.id = p.location_id WHERE p.id = $1 AND p.status = 'building'",
                               pqxx::params{report_id});
     if (rows.empty()) return std::nullopt;
@@ -190,7 +190,7 @@ std::optional<ReportWork> load_report_work(pqxx::transaction_base& tx, std::int6
     }
     ReportWork work;
     work.report_id = report_id;
-    work.location = {.id = row[0].as<std::int64_t>(), .gbp_location_id = row[7].as<std::string>(), .accessible = row[8].as<bool>()};
+    work.location = {.id = row[0].as<std::int64_t>(), .google_location_id = row[7].as<std::string>(), .accessible = row[8].as<bool>()};
     auto& input = work.input;
     input.location_id = work.location.id;
     input.location_title = row[1].as<std::string>();
@@ -216,24 +216,24 @@ std::optional<ReportWork> load_report_work(pqxx::transaction_base& tx, std::int6
 
     // Every review up to the end of the period counts for the overall rating; removed ones for nothing.
     const auto running = tx.exec("SELECT count(*), coalesce(sum(rating), 0) FROM reviews WHERE location_id = $1 AND removed_at IS NULL "
-                                 "AND rating IS NOT NULL AND created_time < $2::timestamptz",
+                                 "AND rating IS NOT NULL AND google_created_at < $2::timestamptz",
                                  pqxx::params{input.location_id, to})
                              .one_row();
     input.running_count = running[0].as<std::int64_t>();
     input.running_rating_sum = running[1].as<std::int64_t>();
 
     const auto reviews = tx.exec(std::format(R"sql(
-        SELECT coalesce(r.rating, 0), ((r.created_time AT TIME ZONE $4)::date)::text, {},
+        SELECT coalesce(r.rating, 0), ((r.google_created_at AT TIME ZONE $4)::date)::text, {},
                coalesce(r.original_text, r.comment, ''), coalesce(r.reviewer_name, ''), r.reviewer_photo_url,
                CASE WHEN r.reply_text IS NOT NULL THEN {} END, coalesce(a.sentiment, ''), coalesce(a.topics::text, '[]'),
-               coalesce(a.items::text, '[]'), r.created_time >= $3::timestamptz
+               coalesce(a.items::text, '[]'), r.google_created_at >= $3::timestamptz
           FROM reviews r
           LEFT JOIN LATERAL (SELECT x.sentiment, x.topics, x.items FROM review_analyses x
                               WHERE x.review_id = r.id AND x.status = 'ok' ORDER BY x.id DESC LIMIT 1) a ON true
          WHERE r.location_id = $1 AND r.removed_at IS NULL
-           AND r.created_time >= $2::timestamptz AND r.created_time < $5::timestamptz
-         ORDER BY r.created_time, r.id)sql",
-                                             micros("r.created_time"), micros("r.reply_updated_time")),
+           AND r.google_created_at >= $2::timestamptz AND r.google_created_at < $5::timestamptz
+         ORDER BY r.google_created_at, r.id)sql",
+                                             micros("r.google_created_at"), micros("r.google_reply_updated_at")),
                                  pqxx::params{input.location_id, earlier, from, input.time_zone, to});
     for (const auto& r : reviews) {
         domain::ReportReview review;
@@ -252,13 +252,13 @@ std::optional<ReportWork> load_report_work(pqxx::transaction_base& tx, std::int6
 
     // The serious issues are a line of the reviews section: without it they are not counted, and both stay 0.
     if (domain::has_section(input.sections, "reviews")) {
-        const auto cases = tx.exec(
-            "SELECT count(*) FILTER (WHERE k.opened_at >= $2::timestamptz AND k.opened_at < $3::timestamptz), "
-            "count(*) FILTER (WHERE k.closed_at >= $2::timestamptz AND k.closed_at < $3::timestamptz) "
-            "FROM cases k JOIN reviews r ON r.id = k.review_id WHERE r.location_id = $1",
+        const auto escalations = tx.exec(
+            "SELECT count(*) FILTER (WHERE e.opened_at >= $2::timestamptz AND e.opened_at < $3::timestamptz), "
+            "count(*) FILTER (WHERE e.closed_at >= $2::timestamptz AND e.closed_at < $3::timestamptz) "
+            "FROM escalations e JOIN reviews r ON r.id = e.review_id WHERE r.location_id = $1",
             pqxx::params{input.location_id, from, to}).one_row();
-        input.escalations_opened = cases[0].as<std::int64_t>();
-        input.escalations_closed = cases[1].as<std::int64_t>();
+        input.escalations_opened = escalations[0].as<std::int64_t>();
+        input.escalations_closed = escalations[1].as<std::int64_t>();
     }
     return work;
 }

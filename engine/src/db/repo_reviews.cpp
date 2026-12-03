@@ -23,7 +23,7 @@ using OptString = std::optional<std::string>;
 
 // The locations whose reviews are synced, as SyncLocation; `more` narrows them and may order them.
 std::string sync_select(std::string_view more) {
-    return std::format("SELECT l.id, l.gbp_location_id, l.gbp_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' {}",
+    return std::format("SELECT l.id, l.google_location_id, l.google_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' {}",
                        more);
 }
 
@@ -41,9 +41,9 @@ std::string review_select() {
     return std::format(R"sql(
         SELECT r.id, r.location_id, l.title AS location_title, l.client_id, c.name AS client_name, r.rating,
                r.comment, r.original_text, r.translated_text, r.language, r.reviewer_name, r.reviewer_photo_url,
-               r.reviewer_anonymous, {} AS created_time, {} AS updated_time, r.reply_text IS NOT NULL AS has_reply,
+               r.reviewer_anonymous, {} AS google_created_at, {} AS google_updated_at, r.reply_text IS NOT NULL AS has_reply,
                CASE WHEN r.reply_text IS NOT NULL
-                    THEN jsonb_build_object('text', r.reply_text, 'updated_time', {}, 'state', r.reply_state,
+                    THEN jsonb_build_object('text', r.reply_text, 'google_updated_at', {}, 'state', r.reply_state,
                                             'origin', r.reply_origin) END AS reply,
                CASE WHEN r.removed_at IS NULL THEN 'active' ELSE 'removed' END AS status, {} AS removed_at,
                {} AS first_seen_at, {} AS last_seen_at,
@@ -56,7 +56,7 @@ std::string review_select() {
                               WHERE x.review_id = r.id ORDER BY x.id DESC LIMIT 1) a ON true
           LEFT JOIN LATERAL (SELECT x.id, x.route, x.status, x.created_at FROM reply_drafts x
                               WHERE x.review_id = r.id ORDER BY x.id DESC LIMIT 1) d ON true)sql",
-                       iso("r.created_time"), iso("r.updated_time"), iso("r.reply_updated_time"), iso("r.removed_at"),
+                       iso("r.google_created_at"), iso("r.google_updated_at"), iso("r.google_reply_updated_at"), iso("r.removed_at"),
                        iso("r.first_seen_at"), iso("r.last_seen_at"), iso("r.ignored_at"), analysis_json("a.id"),
                        draft_json("d.id"));
 }
@@ -85,15 +85,15 @@ std::optional<SyncLocation> syncable_location(pqxx::transaction_base& tx, std::i
     return db::row_as<SyncLocation>(tx, sync_select("AND l.id = $1"), pqxx::params{id});
 }
 
-std::optional<SyncLocation> syncable_location_by_gbp_id(pqxx::transaction_base& tx, std::string_view gbp_location_id) {
-    return db::row_as<SyncLocation>(tx, sync_select("AND l.gbp_location_id = $1"), pqxx::params{std::string(gbp_location_id)});
+std::optional<SyncLocation> syncable_location_by_google_id(pqxx::transaction_base& tx, std::string_view google_location_id) {
+    return db::row_as<SyncLocation>(tx, sync_select("AND l.google_location_id = $1"), pqxx::params{std::string(google_location_id)});
 }
 
 std::optional<ApplyResult> apply_review(pqxx::transaction_base& tx, std::int64_t location_id, const gbp::Review& review,
                                         std::string_view source, core::TimePoint now) {
-    const auto created_time = domain::canonical_timestamp(review.createTime);
-    const auto updated_time = domain::canonical_timestamp(review.updateTime);
-    if (!created_time || !updated_time || review.reviewId.empty()) return std::nullopt;
+    const auto google_created_at = domain::canonical_timestamp(review.createTime);
+    const auto google_updated_at = domain::canonical_timestamp(review.updateTime);
+    if (!google_created_at || !google_updated_at || review.reviewId.empty()) return std::nullopt;
 
     const auto reply = review.reviewReply.value_or(gbp::ReviewReply{});
     // A reply object without text is no reply.
@@ -128,8 +128,8 @@ std::optional<ApplyResult> apply_review(pqxx::transaction_base& tx, std::int64_t
         reviewer.displayName,                // $9
         reviewer.profilePhotoUrl,            // $10
         reviewer.isAnonymous.value_or(false),  // $11
-        *created_time,                       // $12
-        *updated_time,                       // $13
+        *google_created_at,                       // $12
+        *google_updated_at,                       // $13
         reply_text,                          // $14
         reply_time,                          // $15
         reply_state,                         // $16
@@ -139,21 +139,21 @@ std::optional<ApplyResult> apply_review(pqxx::transaction_base& tx, std::int64_t
 
     const auto existing = tx.exec(
         std::format("SELECT id, rating, comment, {}, reply_text, {}, removed_at IS NOT NULL, raw = $3::jsonb "
-                    "FROM reviews WHERE location_id = $1 AND gbp_review_id = $2 FOR UPDATE",
-                    iso("updated_time"), iso("reply_updated_time")),
+                    "FROM reviews WHERE location_id = $1 AND google_review_id = $2 FOR UPDATE",
+                    iso("google_updated_at"), iso("google_reply_updated_at")),
         pqxx::params{location_id, review.reviewId, raw});
 
     if (existing.empty()) {
         const auto inserted = tx.exec(
             R"sql(
-            INSERT INTO reviews (location_id, gbp_review_id, gbp_name, rating, comment, original_text, translated_text,
-                                 language, reviewer_name, reviewer_photo_url, reviewer_anonymous, created_time,
-                                 updated_time, reply_text, reply_updated_time, reply_state, reply_origin, raw,
+            INSERT INTO reviews (location_id, google_review_id, google_resource_name, rating, comment, original_text, translated_text,
+                                 language, reviewer_name, reviewer_photo_url, reviewer_anonymous, google_created_at,
+                                 google_updated_at, reply_text, google_reply_updated_at, reply_state, reply_origin, raw,
                                  first_seen_at, last_seen_at, last_changed_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz, $14,
                     $15::timestamptz, $16, CASE WHEN $14::text IS NULL THEN NULL ELSE 'external' END, $17::jsonb,
                     $18::timestamptz, $18::timestamptz, $18::timestamptz)
-            ON CONFLICT (location_id, gbp_review_id) DO NOTHING
+            ON CONFLICT (location_id, google_review_id) DO NOTHING
             RETURNING id)sql",
             fields);
         // No row: another worker stored the same review a moment ago.
@@ -170,15 +170,15 @@ std::optional<ApplyResult> apply_review(pqxx::transaction_base& tx, std::int64_t
     const auto id = row[0].as<std::int64_t>();
     const domain::ReviewSnapshot stored{.rating = row[1].as<std::optional<int>>(),
                                         .comment = row[2].as<OptString>(),
-                                        .updated_time = row[3].as<std::string>(),
+                                        .google_updated_at = row[3].as<std::string>(),
                                         .reply_text = row[4].as<OptString>(),
-                                        .reply_updated_time = row[5].as<OptString>(),
+                                        .google_reply_updated_at = row[5].as<OptString>(),
                                         .removed = row[6].as<bool>()};
     const domain::ReviewSnapshot incoming{.rating = rating,
                                           .comment = comment,
-                                          .updated_time = *updated_time,
+                                          .google_updated_at = *google_updated_at,
                                           .reply_text = reply_text,
-                                          .reply_updated_time = reply_time,
+                                          .google_reply_updated_at = reply_time,
                                           .removed = false};
     auto events = domain::diff_review(stored, incoming);
     const bool same_payload = row[7].as<bool>();
@@ -200,19 +200,19 @@ std::optional<ApplyResult> apply_review(pqxx::transaction_base& tx, std::int64_t
     tx.exec(
           R"sql(
         UPDATE reviews
-           SET gbp_name = $3, rating = $4, comment = $5, translated_text = $7,
+           SET google_resource_name = $3, rating = $4, comment = $5, translated_text = $7,
                -- The analyzer's language stands until the text changes; then the guess returns.
                language = CASE WHEN original_text IS NOT DISTINCT FROM $6 THEN language ELSE $8 END,
                original_text = $6,
                reviewer_name = $9, reviewer_photo_url = $10, reviewer_anonymous = $11,
-               created_time = $12::timestamptz, updated_time = $13::timestamptz,
+               google_created_at = $12::timestamptz, google_updated_at = $13::timestamptz,
                reply_origin = CASE WHEN $14::text IS NULL THEN NULL
                                    WHEN reply_text IS NOT DISTINCT FROM $14 THEN COALESCE(reply_origin, 'external')
                                    ELSE $20 END,
-               reply_text = $14, reply_updated_time = $15::timestamptz, reply_state = $16,
+               reply_text = $14, google_reply_updated_at = $15::timestamptz, reply_state = $16,
                raw = $17::jsonb, removed_at = NULL, last_seen_at = $18::timestamptz,
                last_changed_at = CASE WHEN $19 THEN $18::timestamptz ELSE last_changed_at END
-         WHERE location_id = $1 AND gbp_review_id = $2)sql",
+         WHERE location_id = $1 AND google_review_id = $2)sql",
           [&] {
               auto all = fields;
               all.append(!events.empty());  // $19
@@ -244,7 +244,7 @@ PageResult apply_reviews(pqxx::transaction_base& tx, const std::vector<SyncLocat
     PageResult page;
     for (const auto& review : reviews) {
         const auto name = gbp::parse_review_name(review.name);
-        const auto location = name ? std::ranges::find(locations, name->location_id, &SyncLocation::gbp_location_id)
+        const auto location = name ? std::ranges::find(locations, name->location_id, &SyncLocation::google_location_id)
                                    : locations.end();
         if (location == locations.end()) {
             ++page.skipped;
@@ -264,13 +264,13 @@ PageResult apply_reviews(pqxx::transaction_base& tx, const std::vector<SyncLocat
     return page;
 }
 
-bool mark_review_removed(pqxx::transaction_base& tx, std::int64_t location_id, std::string_view gbp_review_id,
+bool mark_review_removed(pqxx::transaction_base& tx, std::int64_t location_id, std::string_view google_review_id,
                          std::string_view source, core::TimePoint now) {
     const auto now_text = to_timestamptz(now);
     const auto rows = tx.exec(
         "UPDATE reviews SET removed_at = $3::timestamptz, last_changed_at = $3::timestamptz "
-        "WHERE location_id = $1 AND gbp_review_id = $2 AND removed_at IS NULL RETURNING id",
-        pqxx::params{location_id, std::string(gbp_review_id), now_text});
+        "WHERE location_id = $1 AND google_review_id = $2 AND removed_at IS NULL RETURNING id",
+        pqxx::params{location_id, std::string(google_review_id), now_text});
     if (rows.empty()) return false;
     add_event(tx, rows[0][0].as<std::int64_t>(), "removed", source, {}, now_text);
     close_posts_of_removed_review(tx, rows[0][0].as<std::int64_t>(), now);
@@ -279,19 +279,19 @@ bool mark_review_removed(pqxx::transaction_base& tx, std::int64_t location_id, s
 
 std::vector<std::string> active_review_ids(pqxx::transaction_base& tx, std::int64_t location_id) {
     std::vector<std::string> ids;
-    for (const auto& row : tx.exec("SELECT gbp_review_id FROM reviews WHERE location_id = $1 AND removed_at IS NULL",
+    for (const auto& row : tx.exec("SELECT google_review_id FROM reviews WHERE location_id = $1 AND removed_at IS NULL",
                                    pqxx::params{location_id})) {
         ids.push_back(row[0].as<std::string>());
     }
     return ids;
 }
 
-void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, const std::vector<std::string>& gbp_review_ids,
+void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, const std::vector<std::string>& google_review_ids,
                        core::TimePoint now) {
-    if (gbp_review_ids.empty()) return;
+    if (google_review_ids.empty()) return;
     tx.exec("UPDATE reviews SET last_seen_at = $3::timestamptz WHERE location_id = $1 "
-            "AND gbp_review_id IN (SELECT jsonb_array_elements_text($2::jsonb))",
-            pqxx::params{location_id, db::json_list(gbp_review_ids), to_timestamptz(now)})
+            "AND google_review_id IN (SELECT jsonb_array_elements_text($2::jsonb))",
+            pqxx::params{location_id, db::json_list(google_review_ids), to_timestamptz(now)})
         .no_rows();
 }
 
@@ -372,9 +372,9 @@ model::ReviewList list_reviews(pqxx::transaction_base& tx, const ReviewFilter& f
 
     // The sort column comes from a fixed list, never from the request text.
     const std::string_view column = filter.sort == "rating"         ? "r.rating"
-                                    : filter.sort == "updated_time" ? "r.updated_time"
+                                    : filter.sort == "google_updated_at" ? "r.google_updated_at"
                                     : filter.sort == "draft_time"   ? "d.created_at"
-                                                                    : "r.created_time";
+                                                                    : "r.google_created_at";
     const std::string_view direction = filter.descending ? "DESC" : "ASC";
 
     return db::page<model::Review>(tx, review_select(), where, std::format("{} {} NULLS LAST, r.id {}", column, direction, direction),

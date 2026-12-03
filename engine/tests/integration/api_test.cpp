@@ -40,7 +40,7 @@ protected:
     std::vector<std::string> review_ids(const std::string& query) {
         std::vector<std::string> ids;
         for (const auto& item : read("/api/reviews" + query).at("items").as_array()) {
-            ids.push_back(gbp_review_id(item.at("id").as_int64()));
+            ids.push_back(google_review_id(item.at("id").as_int64()));
         }
         return ids;
     }
@@ -553,7 +553,7 @@ TEST_F(Api, TheReviewInboxFiltersSortsAndPages) {
     EXPECT_EQ(review_ids("?q=reviewer+s1"), (Ids{"s1"}));
     EXPECT_EQ(review_ids("?q=100%25"), Ids{}) << "wildcard characters are plain text";
     EXPECT_EQ(review_ids("?sort=rating&order=asc"), (Ids{"b1", "s3", "s1", "s2"}));
-    EXPECT_EQ(review_ids("?sort=updated_time"), (Ids{"b1", "s3", "s2", "s1"}));
+    EXPECT_EQ(review_ids("?sort=google_updated_at"), (Ids{"b1", "s3", "s2", "s1"}));
     EXPECT_EQ(review_ids("?per_page=2&page=2"), (Ids{"s2", "s1"}));
     EXPECT_EQ(read("/api/reviews?per_page=2&page=2").at("total").as_int64(), 4);
     EXPECT_EQ(review_ids("?has_reply=false&rating=5&location_id=" + std::to_string(location_id("9001"))), (Ids{"s2"}));
@@ -569,7 +569,7 @@ TEST_F(Api, TheReviewInboxFiltersSortsAndPages) {
     EXPECT_EQ(review.at("translated_text").as_string(), "Very comfortable");
     EXPECT_EQ(review.at("location_title").as_string(), "LU DREAM SPA - Chelsea");
     EXPECT_EQ(review.at("client_name").as_string(), "LU DREAM SPA");
-    EXPECT_EQ(review.at("created_time").as_string(), "2026-11-02T10:00:00.000000Z");
+    EXPECT_EQ(review.at("google_created_at").as_string(), "2026-11-02T10:00:00.000000Z");
     EXPECT_FALSE(review.at("has_reply").as_bool());
     EXPECT_TRUE(review.at("reply").is_null());
     EXPECT_EQ(review.at("status").as_string(), "active");

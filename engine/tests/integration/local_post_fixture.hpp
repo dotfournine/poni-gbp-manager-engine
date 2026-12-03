@@ -40,8 +40,8 @@ protected:
     std::string post(std::int64_t id, const std::string& column) {
         return value<std::string>("SELECT coalesce(" + column + "::text, '') FROM local_posts WHERE id = " + std::to_string(id));
     }
-    std::int64_t post_named(const std::string& google_name) {
-        return value<std::int64_t>("SELECT id FROM local_posts WHERE google_name = '" + google_name + "'");
+    std::int64_t post_named(const std::string& google_resource_name) {
+        return value<std::int64_t>("SELECT id FROM local_posts WHERE google_resource_name = '" + google_resource_name + "'");
     }
     static std::string name_of(const char* location, int post) { return std::format("accounts/111/locations/{}/localPosts/{}", location, post); }
 

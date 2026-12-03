@@ -34,22 +34,22 @@ constexpr std::string_view kPendingFrom = R"sql(
       FROM reviews r
       JOIN locations l ON l.id = r.location_id
       LEFT JOIN LATERAL (SELECT x.id, x.severity_flags FROM review_analyses x
-                          WHERE x.review_id = r.id AND x.review_updated_time = r.updated_time
+                          WHERE x.review_id = r.id AND x.review_updated_at = r.google_updated_at
                           ORDER BY x.id DESC LIMIT 1) a ON true
      WHERE r.removed_at IS NULL AND l.enabled AND l.access_status = 'active'
        -- A location without an industry, or with one the knowledge base doesn't have, is not analyzed (D-078 point 5).
        AND l.industry_key IN (SELECT k.key FROM kb_industries k)
-       AND (l.analyze_from IS NULL OR r.created_time >= (l.analyze_from::timestamp AT TIME ZONE 'UTC'))
+       AND (l.analyze_from IS NULL OR r.google_created_at >= (l.analyze_from::timestamp AT TIME ZONE 'UTC'))
        AND (a.id IS NULL
             -- No reply, nobody said "no reply needed", and no draft that settles this version.
             OR (r.reply_text IS NULL AND r.ignored_at IS NULL
                 AND NOT EXISTS (SELECT 1 FROM reply_drafts d
-                                 WHERE d.review_id = r.id AND d.review_updated_time = r.updated_time
+                                 WHERE d.review_id = r.id AND d.review_updated_at = r.google_updated_at
                                    AND d.status IN ('draft', 'scheduled', 'approved', 'posting', 'posted', 'published', 'rejected')))
             -- Flagged, unanswered, and no escalation yet: analyzed before
             -- escalations existed, or the job died before opening one.
             OR (r.reply_text IS NULL AND jsonb_array_length(a.severity_flags) > 0
-                AND NOT EXISTS (SELECT 1 FROM cases k WHERE k.review_id = r.id))))sql";
+                AND NOT EXISTS (SELECT 1 FROM escalations e WHERE e.review_id = r.id))))sql";
 
 // A draft on its way: scheduled, approved or sent. It stands, and nothing replaces it.
 constexpr std::string_view kDraftsInFlight = "('scheduled', 'approved', 'posting', 'posted')";
@@ -59,7 +59,7 @@ std::string analysis_select() {
     return std::format(R"sql(
         SELECT a.id, a.status, a.error, a.language, a.script, a.sentiment, a.contains_complaint, a.topics, a.items,
                a.severity_flags, a.manipulation_suspected, a.manipulation_evidence, a.summary_en,
-               a.industry_key, a.model, a.prompt_version, a.review_updated_time = r.updated_time AS is_current,
+               a.industry_key, a.model, a.prompt_version, a.review_updated_at = r.google_updated_at AS is_current,
                {} AS created_at
           FROM review_analyses a JOIN reviews r ON r.id = a.review_id)sql",
                        iso("a.created_at"));
@@ -109,11 +109,11 @@ std::vector<PendingReview> pending_reviews(pqxx::transaction_base& tx, std::int6
     if (limit <= 0) return {};
     return db::rows_as<PendingReview>(
         tx,
-        std::format("SELECT r.id, {} AS updated_time, a.id IS NULL AS needs_analysis {} "
+        std::format("SELECT r.id, {} AS google_updated_at, a.id IS NULL AS needs_analysis {} "
                     "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = $2 AND j.status IN ('queued', 'running') "
                     "                 AND (j.payload->>'review_id')::bigint = r.id) "
-                    "ORDER BY (r.reply_text IS NULL) DESC, r.created_time DESC, r.id DESC LIMIT $1",
-                    iso("r.updated_time"), kPendingFrom),
+                    "ORDER BY (r.reply_text IS NULL) DESC, r.google_created_at DESC, r.id DESC LIMIT $1",
+                    iso("r.google_updated_at"), kPendingFrom),
         pqxx::params{limit, std::string(kAnalyzeReviewKind)});
 }
 
@@ -129,7 +129,7 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
                r.removed_at IS NOT NULL, l.enabled AND l.access_status = 'active', r.ignored_at IS NOT NULL
           FROM reviews r JOIN locations l ON l.id = r.location_id
          WHERE r.id = $1)sql",
-                    iso("r.updated_time")),
+                    iso("r.google_updated_at")),
         pqxx::params{review_id});
     if (rows.empty()) return std::nullopt;
     const auto row = rows[0];
@@ -139,7 +139,7 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
     const auto location_id = row[0].as<std::int64_t>();
     context.stars = row[1].as<int>();
     context.text = row[2].as<std::string>();
-    context.updated_time = row[3].as<std::string>();
+    context.google_updated_at = row[3].as<std::string>();
     context.has_reply = row[4].as<bool>();
     context.removed = row[5].as<bool>();
     context.synced = row[6].as<bool>();
@@ -149,14 +149,14 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
     context.setup = go_live_setup(tx, location_id, ai);
 
     context.analysis = db::row_as<model::ReviewAnalysis>(
-        tx, analysis_select() + " WHERE a.review_id = $1 AND a.review_updated_time = r.updated_time ORDER BY a.id DESC LIMIT 1",
+        tx, analysis_select() + " WHERE a.review_id = $1 AND a.review_updated_at = r.google_updated_at ORDER BY a.id DESC LIMIT 1",
         pqxx::params{review_id});
     // By review version, not by analysis: a draft a person rejected, or one
     // that is published, settles this version as much as a waiting one does
     // (the statuses of kPendingFrom).
     const auto drafts = tx.exec(std::format("SELECT count(*) > 0, count(*) FILTER (WHERE d.status IN {}) > 0 "
                                             "FROM reply_drafts d JOIN reviews r ON r.id = d.review_id "
-                                            "WHERE d.review_id = $1 AND d.review_updated_time = r.updated_time "
+                                            "WHERE d.review_id = $1 AND d.review_updated_at = r.google_updated_at "
                                             "AND d.status IN ('draft', 'scheduled', 'approved', 'posting', 'posted', 'published', 'rejected')",
                                             kDraftsInFlight),
                                 pqxx::params{review_id})
@@ -173,10 +173,10 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
     return context;
 }
 
-bool review_is_current(pqxx::transaction_base& tx, std::int64_t review_id, const std::string& updated_time) {
-    const auto rows = tx.exec(std::format("SELECT {} FROM reviews WHERE id = $1 AND removed_at IS NULL FOR UPDATE", iso("updated_time")),
+bool review_is_current(pqxx::transaction_base& tx, std::int64_t review_id, const std::string& google_updated_at) {
+    const auto rows = tx.exec(std::format("SELECT {} FROM reviews WHERE id = $1 AND removed_at IS NULL FOR UPDATE", iso("google_updated_at")),
                               pqxx::params{review_id});
-    return !rows.empty() && rows[0][0].as<std::string>() == updated_time;
+    return !rows.empty() && rows[0][0].as<std::string>() == google_updated_at;
 }
 
 Result<void> request_analysis(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t review_id) {
@@ -198,14 +198,14 @@ model::ReviewAnalysis store_analysis(pqxx::transaction_base& tx, const NewAnalys
     const auto& a = entry.analysis;
     const auto id = tx.query_value<std::int64_t>(
         R"sql(
-        INSERT INTO review_analyses (review_id, review_updated_time, status, error, language, script, sentiment,
+        INSERT INTO review_analyses (review_id, review_updated_at, status, error, language, script, sentiment,
                                      contains_complaint, topics, items, severity_flags, manipulation_suspected,
                                      manipulation_evidence, summary_en, industry_key, model, prompt_version, raw, created_at)
         VALUES ($1, $2::timestamptz, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12, $13, $14,
                 $15, $16, $17, $18::jsonb, $19::timestamptz)
         RETURNING id)sql",
         pqxx::params{entry.review_id,
-                     entry.review_updated_time,
+                     entry.review_updated_at,
                      a.ok ? "ok" : "failed",
                      a.ok ? OptString{} : OptString{a.error},
                      a.language,
@@ -226,8 +226,8 @@ model::ReviewAnalysis store_analysis(pqxx::transaction_base& tx, const NewAnalys
     // The analyzer's language replaces the guess made from the script. A
     // failed analysis only has the mechanical guess, which is no better.
     if (a.ok && a.language != "none") {
-        tx.exec("UPDATE reviews SET language = $2 WHERE id = $1 AND updated_time = $3::timestamptz AND language IS DISTINCT FROM $2",
-                pqxx::params{entry.review_id, a.language, entry.review_updated_time})
+        tx.exec("UPDATE reviews SET language = $2 WHERE id = $1 AND google_updated_at = $3::timestamptz AND language IS DISTINCT FROM $2",
+                pqxx::params{entry.review_id, a.language, entry.review_updated_at})
             .no_rows();
     }
     return db::one_as<model::ReviewAnalysis>(tx, analysis_select() + " WHERE a.id = $1", pqxx::params{id});
@@ -244,7 +244,7 @@ bool close_live_draft(pqxx::transaction_base& tx, std::int64_t review_id, std::s
 
 std::optional<std::int64_t> store_draft_if_wanted(pqxx::transaction_base& tx, const NewDraft& draft, std::optional<std::int64_t> replaces,
                                                   core::TimePoint now) {
-    if (!review_is_current(tx, draft.review_id, draft.review_updated_time)) return std::nullopt;
+    if (!review_is_current(tx, draft.review_id, draft.review_updated_at)) return std::nullopt;
     if (replaces &&
         tx.exec("SELECT 1 FROM reply_drafts WHERE id = $1 AND status = 'draft' FOR UPDATE", pqxx::params{*replaces}).empty()) {
         return std::nullopt;
@@ -263,7 +263,7 @@ std::optional<std::int64_t> store_draft_if_wanted(pqxx::transaction_base& tx, co
     const auto& o = draft.outcome;
     return tx.query_value<std::int64_t>(
         R"sql(
-        INSERT INTO reply_drafts (review_id, analysis_id, review_updated_time, route, route_reasons, mode, text,
+        INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, route, route_reasons, mode, text,
                                   language, script, generation_ok, generator_manipulation_suspected,
                                   checks, model, prompt_version, inputs, created_at, updated_at,
                                   generated_text, instructions, created_by)
@@ -273,7 +273,7 @@ std::optional<std::int64_t> store_draft_if_wanted(pqxx::transaction_base& tx, co
         RETURNING id)sql",
         pqxx::params{draft.review_id,
                      draft.analysis_id,
-                     draft.review_updated_time,
+                     draft.review_updated_at,
                      o.route,
                      to_json_text(o.route_reasons),
                      draft.mode,
@@ -379,10 +379,12 @@ model::AiStatus ai_status(pqxx::transaction_base& tx) {
     auto status = db::one_as<model::AiStatus>(
         tx,
         std::format(R"sql(
-        SELECT s.enabled, s.analyzer_provider, s.analyzer_model, s.generator_provider, s.generator_model,
+        SELECT s.enabled,
+               (SELECT jsonb_object_agg(m.task, jsonb_build_object('provider', m.provider, 'model', m.model))
+                  FROM ai_task_models m WHERE m.task IN ('analyzer', 'generator')) AS models,
                (SELECT count(*) {}) AS waiting_reviews,
                (SELECT count(*) FROM reviews r WHERE r.removed_at IS NULL AND EXISTS
-                 (SELECT 1 FROM review_analyses a WHERE a.review_id = r.id AND a.review_updated_time = r.updated_time)) AS analyzed_reviews
+                 (SELECT 1 FROM review_analyses a WHERE a.review_id = r.id AND a.review_updated_at = r.google_updated_at)) AS analyzed_reviews
           FROM ai_settings s)sql",
                     kPendingFrom),
         pqxx::params{}, db::FilledLater{"llm_configured", "providers", "last_ok_at", "last_error", "last_error_at"});

@@ -1,9 +1,8 @@
 // Escalations (FR-6), stored as the simplest form of a case (D-054): opened
 // when the analyzer raises a severity flag on a review that has no reply,
-// assigned to one person, closed with a reason. The table is `cases`; the
-// statuses, the ways of opening and the kinds it knows are the first values
-// of the lists FR-12 will extend. Blocking calls on a transaction the caller
-// owns.
+// assigned to one person, closed with a reason. The table is `escalations`;
+// its statuses are the first values of the lists FR-12 will extend. Blocking
+// calls on a transaction the caller owns.
 #pragma once
 
 #include "core/clock.hpp"

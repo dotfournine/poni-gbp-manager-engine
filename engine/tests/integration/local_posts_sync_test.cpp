@@ -169,7 +169,7 @@ TEST_F(LocalPostsSync, ALocationThatMovedToAnotherAccountKeepsItsPostsAsTheSameR
 
     // The location now belongs to account 222, and Google names its posts under it.
     google_.account_id = "222";
-    exec(std::format("UPDATE locations SET gbp_account_id = '222' WHERE id = {}", spa_));
+    exec(std::format("UPDATE locations SET google_account_id = '222' WHERE id = {}", spa_));
     google_.posts[kSpaPosts].clear();
     google_.add(kSpaPosts, make_local_post("222", kSpaPosts, "1", "Before the move."));
     google_.add(kSpaPosts, make_local_post("222", kSpaPosts, "2", "Also before."));
@@ -178,7 +178,7 @@ TEST_F(LocalPostsSync, ALocationThatMovedToAnotherAccountKeepsItsPostsAsTheSameR
     const auto outcome = sync(spa_);
     EXPECT_EQ(outcome.added, 0) << "the same posts, not new ones made at Google";
     EXPECT_EQ(count("local_posts"), 2);
-    EXPECT_EQ(post(first, "google_name"), "accounts/222/locations/9001/localPosts/1");
+    EXPECT_EQ(post(first, "google_resource_name"), "accounts/222/locations/9001/localPosts/1");
     EXPECT_EQ(count("local_posts WHERE status = 'removed'"), 0) << "a post asked for under an account the location has left is not gone";
     EXPECT_EQ(google_.get_calls, 1);
 }
@@ -236,7 +236,7 @@ TEST_F(LocalPostsSync, AnUnknownSendIsAdoptedWhenGoogleHasThePost) {
     EXPECT_EQ(count("local_posts"), 1);
     EXPECT_EQ(post(id, "status"), "sent");
     EXPECT_EQ(post(id, "origin"), "system");
-    EXPECT_EQ(post(id, "google_name"), name_of(kSpaPosts, 41));
+    EXPECT_EQ(post(id, "google_resource_name"), name_of(kSpaPosts, 41));
     EXPECT_EQ(post(id, "google_state"), "live");
     EXPECT_NE(post(id, "sent_at"), "");
     EXPECT_EQ(post(id, "status_reason"), "");
@@ -267,7 +267,7 @@ TEST_F(LocalPostsSync, OnlyAPostWithTheSameContentCreatedSinceTheSendIsAdopted) 
     google_.add(kSpaPosts, own);
     outcome = sync(spa_);
     EXPECT_EQ(outcome.adopted, 1);
-    EXPECT_EQ(post(scheduled, "google_name"), name_of(kSpaPosts, 4));
+    EXPECT_EQ(post(scheduled, "google_resource_name"), name_of(kSpaPosts, 4));
     EXPECT_EQ(post(scheduled, "google_state"), "scheduled");
     EXPECT_EQ(count("local_posts"), 4);
 }
@@ -283,7 +283,7 @@ TEST_F(LocalPostsSync, TwoUnknownSendsOfTheSameContentTakeTwoDifferentPosts) {
 
     google_.add(kSpaPosts, at_google(kSpaPosts, 2, "Same words.", at(clock_.now())));
     EXPECT_EQ(sync(spa_).adopted, 1);
-    EXPECT_EQ(post(second, "google_name"), name_of(kSpaPosts, 2));
+    EXPECT_EQ(post(second, "google_resource_name"), name_of(kSpaPosts, 2));
     EXPECT_EQ(count("local_posts"), 2);
 }
 
@@ -300,7 +300,7 @@ TEST_F(LocalPostsSync, APostGoesToTheSendThatStartedLastBeforeItWasCreated) {
     clock_.advance(1min);
     EXPECT_EQ(sync(spa_).adopted, 1);
     EXPECT_EQ(post(copy, "status"), "sent");
-    EXPECT_EQ(post(copy, "google_name"), name_of(kSpaPosts, 1));
+    EXPECT_EQ(post(copy, "google_resource_name"), name_of(kSpaPosts, 1));
     EXPECT_EQ(post(first, "status"), "failed") << "the send that was given up stays given up";
     EXPECT_EQ(count("local_posts"), 2);
 }
@@ -315,8 +315,8 @@ TEST_F(LocalPostsSync, TwoSendsOfTheSameTextMinutesApartEachGetTheirOwnPostWhate
     google_.add(kSpaPosts, at_google(kSpaPosts, 2, "Same words.", at(clock_.now() + 1s)));
     clock_.advance(1min);
     EXPECT_EQ(sync(spa_).adopted, 2);
-    EXPECT_EQ(post(earlier, "google_name"), name_of(kSpaPosts, 1));
-    EXPECT_EQ(post(later, "google_name"), name_of(kSpaPosts, 2));
+    EXPECT_EQ(post(earlier, "google_resource_name"), name_of(kSpaPosts, 1));
+    EXPECT_EQ(post(later, "google_resource_name"), name_of(kSpaPosts, 2));
     EXPECT_EQ(count("local_posts"), 2);
 }
 

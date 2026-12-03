@@ -2,7 +2,7 @@
 
 Layout of the folder:
 
-    manifest.json                       {"format": 3}
+    manifest.json                       {"format": 4}
     common/profile.json                 the severity flags of every industry
     industries/<key>/profile.json       topics, item types, severity flags
     industries/<key>/corpus.json        the test corpus
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 # The shape of the files this code, and the engine built with it, can read.
-FORMAT = 3
+FORMAT = 4
 
 PACK_FILES = ("profile.json", "corpus.json", "test_client.json")
 

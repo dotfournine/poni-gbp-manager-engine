@@ -36,11 +36,11 @@ inline constexpr int kAnalyzeReviewAttempts = 4;
 
 struct PendingReview {
     std::int64_t id = 0;
-    std::string updated_time;
+    std::string google_updated_at;
     // False: the current version is analyzed and only the draft is missing.
     bool needs_analysis = true;
 };
-BOOST_DESCRIBE_STRUCT(PendingReview, (), (id, updated_time, needs_analysis))
+BOOST_DESCRIBE_STRUCT(PendingReview, (), (id, google_updated_at, needs_analysis))
 
 // Reviews that lack an analysis of their current version, or a live draft
 // while they have no reply, or an escalation although they are flagged and
@@ -56,7 +56,7 @@ struct ReviewContext {
     std::int64_t review_id = 0;
     int stars = 0;                // 0: Google sent no rating
     std::string text;             // the reviewer's own words; empty for a rating-only review
-    std::string updated_time;     // the version being processed
+    std::string google_updated_at;     // the version being processed
     bool has_reply = false;
     // A person decided that it needs no reply (D-068): analyzed, never drafted for.
     bool ignored = false;
@@ -85,9 +85,9 @@ struct ReviewContext {
 
 std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int64_t review_id);
 
-// The review is still at the version the job read (`updated_time`) and was
+// The review is still at the version the job read (`google_updated_at`) and was
 // not removed. Locks its row, so two jobs for one review take turns.
-bool review_is_current(pqxx::transaction_base& tx, std::int64_t review_id, const std::string& updated_time);
+bool review_is_current(pqxx::transaction_base& tx, std::int64_t review_id, const std::string& google_updated_at);
 
 // "Analyze again": queues the analysis of one review, whatever was analyzed
 // before, for the person who asked. Refused for a review the pipeline cannot work on.
@@ -95,7 +95,7 @@ Result<void> request_analysis(pqxx::transaction_base& tx, audit::Writer& audit, 
 
 struct NewAnalysis {
     std::int64_t review_id = 0;
-    std::string review_updated_time;
+    std::string review_updated_at;
     domain::Analysis analysis;
     std::string industry_key;
     std::optional<std::string> model;
@@ -111,7 +111,7 @@ model::ReviewAnalysis store_analysis(pqxx::transaction_base& tx, const NewAnalys
 struct NewDraft {
     std::int64_t review_id = 0;
     std::int64_t analysis_id = 0;
-    std::string review_updated_time;
+    std::string review_updated_at;
     std::string mode;
     std::string language;
     std::optional<std::string> script;

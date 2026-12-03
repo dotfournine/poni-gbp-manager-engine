@@ -7,7 +7,7 @@
 #include "core/text.hpp"
 #include "db/repo_analysis.hpp"
 #include "db/repo_auth.hpp"
-#include "db/repo_cases.hpp"
+#include "db/repo_escalations.hpp"
 #include "db/repo_notifications.hpp"
 #include "db/repo_settings.hpp"
 
@@ -112,8 +112,8 @@ asio::awaitable<std::size_t> ReviewPipeline::enqueue_pending() {
         const auto settings = repo::get_ai_settings(tx);
         out.enabled = settings.enabled;
         if (!settings.enabled) return out;
-        out.ready = std::ranges::contains(providers, settings.analyzer_provider) &&
-                    std::ranges::contains(providers, settings.generator_provider);
+        out.ready = std::ranges::contains(providers, settings.models.analyzer.provider) &&
+                    std::ranges::contains(providers, settings.models.generator.provider);
         if (!out.ready) return out;
         auto room = settings.batch_size - repo::active_analysis_jobs(tx);
         // While the model is failing, one review at a time finds out when it is back.
@@ -135,7 +135,7 @@ asio::awaitable<std::size_t> ReviewPipeline::enqueue_pending() {
             {.kind = std::string(repo::kAnalyzeReviewKind),
              .payload = boost::json::object{{"review_id", review.id}},
              .run_at = std::nullopt,
-             .idempotency_key = std::format("{}@{}@{}@{}", review.id, review.updated_time, review.needs_analysis ? "a" : "d", hour),
+             .idempotency_key = std::format("{}@{}@{}@{}", review.id, review.google_updated_at, review.needs_analysis ? "a" : "d", hour),
              .max_attempts = repo::kAnalyzeReviewAttempts});
         if (id) ++enqueued;
     }
@@ -215,14 +215,14 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
             throw std::runtime_error(std::format("review {}: analyzer: {}", review_id, analysis.error));
         }
         const repo::NewAnalysis entry{.review_id = review_id,
-                                      .review_updated_time = context.updated_time,
+                                      .review_updated_at = context.google_updated_at,
                                       .analysis = analysis,
                                       .industry_key = setup.industry.key,
                                       .model = has_text ? std::optional(setup.analyzer.model) : std::nullopt,
                                       .prompt_version = std::string(domain::prompt_version()),
                                       .raw = model_answer ? boost::json::value(model_answer->json) : boost::json::value(nullptr)};
         const auto stored = co_await db_.tx([&entry, now = clock_.now()](pqxx::work& tx) -> std::optional<std::int64_t> {
-            if (!repo::review_is_current(tx, entry.review_id, entry.review_updated_time)) return std::nullopt;
+            if (!repo::review_is_current(tx, entry.review_id, entry.review_updated_at)) return std::nullopt;
             return repo::store_analysis(tx, entry, now).id;
         });
         if (!stored) {
@@ -279,7 +279,7 @@ asio::awaitable<void> ReviewPipeline::escalate(const repo::ReviewContext& contex
     auto subject = std::format("Escalation: {} - {}", setup.location_title, labels);
 
     const auto opened = co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
-        if (!repo::review_is_current(tx, context.review_id, context.updated_time)) return repo::OpenedCase{};
+        if (!repo::review_is_current(tx, context.review_id, context.google_updated_at)) return repo::OpenedCase{};
         const auto opened_case = repo::open_case_for_flags(tx, context.review_id, analysis_id, analysis.severity_flags, now);
         if (opened_case.alert) {
             repo::emit(tx,
@@ -352,7 +352,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
     if (regeneration) inputs["staff_instructions"] = regeneration->instructions;
     repo::NewDraft draft{.review_id = review_id,
                          .analysis_id = analysis_id,
-                         .review_updated_time = context.updated_time,
+                         .review_updated_at = context.google_updated_at,
                          .mode = plan.mode,
                          .language = plan.target.language,
                          .script = plan.target.script,

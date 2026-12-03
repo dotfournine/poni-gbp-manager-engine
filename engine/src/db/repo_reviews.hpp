@@ -37,17 +37,17 @@ inline constexpr std::string_view kSourcePosting = "posting";
 // A location whose reviews are synced: switched on (D-102) and still accessible.
 struct SyncLocation {
     std::int64_t id = 0;
-    std::string gbp_location_id;
-    std::string gbp_account_id;
+    std::string google_location_id;
+    std::string google_account_id;
 };
-BOOST_DESCRIBE_STRUCT(SyncLocation, (), (id, gbp_location_id, gbp_account_id))
+BOOST_DESCRIBE_STRUCT(SyncLocation, (), (id, google_location_id, google_account_id))
 
 // Locations whose incremental poll is due. A location joins only after its
 // first full sync, so the poll never has to page through a whole history.
 std::vector<SyncLocation> locations_due_for_poll(pqxx::transaction_base& tx, core::TimePoint now);
 std::vector<SyncLocation> locations_due_for_full_sync(pqxx::transaction_base& tx, core::TimePoint now);
 std::optional<SyncLocation> syncable_location(pqxx::transaction_base& tx, std::int64_t id);
-std::optional<SyncLocation> syncable_location_by_gbp_id(pqxx::transaction_base& tx, std::string_view gbp_location_id);
+std::optional<SyncLocation> syncable_location_by_google_id(pqxx::transaction_base& tx, std::string_view google_location_id);
 
 struct ApplyResult {
     bool created = false;
@@ -82,14 +82,14 @@ PageResult apply_reviews(pqxx::transaction_base& tx, const std::vector<SyncLocat
 
 // Marks a review removed because Google answered NOT_FOUND for it. False if
 // we don't hold the review or it is already marked.
-bool mark_review_removed(pqxx::transaction_base& tx, std::int64_t location_id, std::string_view gbp_review_id,
+bool mark_review_removed(pqxx::transaction_base& tx, std::int64_t location_id, std::string_view google_review_id,
                          std::string_view source, core::TimePoint now);
 
 // Ids of the location's reviews that aren't marked removed.
 std::vector<std::string> active_review_ids(pqxx::transaction_base& tx, std::int64_t location_id);
 
 // Notes that Google just listed these reviews.
-void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, const std::vector<std::string>& gbp_review_ids,
+void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, const std::vector<std::string>& google_review_ids,
                        core::TimePoint now);
 
 // A poll of these locations succeeded: schedules the next one and clears the error.
@@ -113,7 +113,7 @@ inline constexpr std::array<std::string_view, 3> kReviewStatuses{"active", "remo
 inline constexpr std::array<std::string_view, 3> kDraftRoutes{domain::kRouteAutoReply, domain::kRouteApproval, domain::kRouteEscalate};
 inline constexpr std::array<std::string_view, 9> kDraftStatuses{"draft",  "scheduled", "approved",  "posting",   "posted",
                                                                 "published", "rejected",  "cancelled", "superseded"};
-inline constexpr std::array<std::string_view, 4> kReviewSorts{"created_time", "updated_time", "rating", "draft_time"};
+inline constexpr std::array<std::string_view, 4> kReviewSorts{"google_created_at", "google_updated_at", "rating", "draft_time"};
 
 struct ReviewFilter {
     std::optional<std::int64_t> location_id;
@@ -131,7 +131,7 @@ struct ReviewFilter {
     std::optional<bool> has_draft;
     std::string route;              // one of kDraftRoutes; empty: any
     std::string draft_status;       // one of kDraftStatuses; empty: any
-    std::string sort = "created_time";  // one of kReviewSorts
+    std::string sort = "google_created_at";  // one of kReviewSorts
     bool descending = true;
     db::Page page;
 };

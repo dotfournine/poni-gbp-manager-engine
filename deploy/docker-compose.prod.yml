@@ -44,7 +44,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      PONI_DATABASE_URL: postgresql://poni:${PONI_DB_PASSWORD:?set PONI_DB_PASSWORD}@db:5432/poni
+      PONI_DATABASE_URL: postgresql://poni:${PONI_DB_PASSWORD:?set PONI_DB_PASSWORD}@db:5432/poni_gbp
 
   # Seeds the knowledge base (FR-13), then exits: downloads the archive that
   # poni.env names from the bucket as the VM's service account, compares its
@@ -60,7 +60,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
-      PONI_DATABASE_URL: postgresql://poni:${PONI_DB_PASSWORD}@db:5432/poni
+      PONI_DATABASE_URL: postgresql://poni:${PONI_DB_PASSWORD}@db:5432/poni_gbp
       PONI_KNOWLEDGE_BUCKET: ${PONI_KNOWLEDGE_BUCKET:?set PONI_KNOWLEDGE_BUCKET, the bucket knowledge archives are published to}
       PONI_KNOWLEDGE_ARCHIVE: ${PONI_KNOWLEDGE_ARCHIVE:?set PONI_KNOWLEDGE_ARCHIVE, e.g. knowledge-20261115.tar.gz}
 
@@ -77,7 +77,7 @@ services:
       seed:
         condition: service_completed_successfully
     environment:
-      PONI_DATABASE_URL: postgresql://poni:${PONI_DB_PASSWORD:?set PONI_DB_PASSWORD}@db:5432/poni
+      PONI_DATABASE_URL: postgresql://poni:${PONI_DB_PASSWORD:?set PONI_DB_PASSWORD}@db:5432/poni_gbp
       PONI_HTTP_HOST: 0.0.0.0
       PONI_LOG_LEVEL: ${PONI_LOG_LEVEL:-info}
       # The address staff type. Decides the cookie flags (Secure, __Host-) and
@@ -141,11 +141,11 @@ services:
     environment:
       POSTGRES_USER: poni
       POSTGRES_PASSWORD: ${PONI_DB_PASSWORD}
-      POSTGRES_DB: poni
+      POSTGRES_DB: poni_gbp
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "poni", "-d", "poni"]
+      test: ["CMD", "pg_isready", "-U", "poni", "-d", "poni_gbp"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -164,7 +164,7 @@ services:
       PGHOST: db
       PGUSER: poni
       PGPASSWORD: ${PONI_DB_PASSWORD}
-      PGDATABASE: poni
+      PGDATABASE: poni_gbp
       PONI_BACKUP_TIME_UTC: ${PONI_BACKUP_TIME_UTC:-08:30}
       PONI_BACKUP_KEEP_DAYS: ${PONI_BACKUP_KEEP_DAYS:-14}
       PONI_BACKUP_BUCKET: ${PONI_BACKUP_BUCKET:-}

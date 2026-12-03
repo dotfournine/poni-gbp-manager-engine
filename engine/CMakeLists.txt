@@ -66,7 +66,7 @@ add_library(poni_engine STATIC
   src/db/migrations.cpp
   src/db/repo_analysis.cpp
   src/db/repo_auth.cpp
-  src/db/repo_cases.cpp
+  src/db/repo_escalations.cpp
   src/db/repo_go_live.cpp
   src/db/repo_google_target.cpp
   src/db/repo_knowledge.cpp

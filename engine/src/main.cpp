@@ -35,6 +35,7 @@
 #include "db/repo_analysis.hpp"
 #include "db/repo_google_target.hpp"
 #include "db/repo_knowledge.hpp"
+#include "db/repo_settings.hpp"
 #include "db/repo_notifications.hpp"
 #include "http/api.hpp"
 #include "http/auth.hpp"
@@ -117,6 +118,7 @@ bool database_ready(const core::Config& config) {
         }
         pqxx::work tx{*conn};
         auto problem = repo::knowledge_problem(tx);
+        if (!problem) problem = repo::ai_settings_problem(tx);
         if (!problem) problem = repo::claim_google_target(tx, config.google_mock(), core::SystemClock{}.now());
         if (!problem) {
             tx.commit();

@@ -138,8 +138,8 @@ TEST_F(Push, AFlaggedReviewPushesTheEscalationItOpened) {
 
     ASSERT_EQ(push_.sent.size(), 1u);
     const auto payload = boost::json::parse(push_.sent[0].payload).as_object();
-    EXPECT_EQ(payload.at("escalation_id").as_int64(), value<std::int64_t>("SELECT id FROM cases"));
-    EXPECT_EQ(payload.at("review_id").as_int64(), value<std::int64_t>("SELECT review_id FROM cases"));
+    EXPECT_EQ(payload.at("escalation_id").as_int64(), value<std::int64_t>("SELECT id FROM escalations"));
+    EXPECT_EQ(payload.at("review_id").as_int64(), value<std::int64_t>("SELECT review_id FROM escalations"));
     EXPECT_EQ(payload.at("aps").at("category").as_string(), "ESCALATION");
     EXPECT_THAT(push_.sent[0].payload, Not(HasSubstr("crab")));
 }

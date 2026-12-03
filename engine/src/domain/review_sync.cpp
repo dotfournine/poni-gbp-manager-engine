@@ -15,27 +15,27 @@ std::vector<ReviewEvent> diff_review(const ReviewSnapshot& stored, const ReviewS
     if (stored.removed) events.push_back({"restored", {}});
 
     if (stored.rating != incoming.rating || stored.comment != incoming.comment ||
-        stored.updated_time != incoming.updated_time) {
+        stored.google_updated_at != incoming.google_updated_at) {
         events.push_back({"review_edited",
                           {{"before", {{"rating", json(stored.rating)},
                                        {"comment", json(stored.comment)},
-                                       {"updated_time", stored.updated_time}}},
+                                       {"google_updated_at", stored.google_updated_at}}},
                            {"after", {{"rating", json(incoming.rating)},
                                       {"comment", json(incoming.comment)},
-                                      {"updated_time", incoming.updated_time}}}}});
+                                      {"google_updated_at", incoming.google_updated_at}}}}});
     }
 
     if (!stored.reply_text && incoming.reply_text) {
         // A reply we didn't have: someone answered outside this system (FR-2).
-        events.push_back({"reply_added", {{"text", *incoming.reply_text}, {"updated_time", json(incoming.reply_updated_time)}}});
+        events.push_back({"reply_added", {{"text", *incoming.reply_text}, {"google_updated_at", json(incoming.google_reply_updated_at)}}});
     } else if (stored.reply_text && !incoming.reply_text) {
         events.push_back({"reply_removed", {{"before", *stored.reply_text}}});
     } else if (stored.reply_text && incoming.reply_text &&
-               (stored.reply_text != incoming.reply_text || stored.reply_updated_time != incoming.reply_updated_time)) {
+               (stored.reply_text != incoming.reply_text || stored.google_reply_updated_at != incoming.google_reply_updated_at)) {
         events.push_back({"reply_changed",
                           {{"before", *stored.reply_text},
                            {"after", *incoming.reply_text},
-                           {"updated_time", json(incoming.reply_updated_time)}}});
+                           {"google_updated_at", json(incoming.google_reply_updated_at)}}});
     }
     return events;
 }

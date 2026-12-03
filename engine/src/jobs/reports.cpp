@@ -83,7 +83,7 @@ asio::awaitable<domain::LocationPerformance> Reporter::read_performance(const re
         out.error = "access to the location is lost";
         co_return out;
     }
-    auto days = co_await performance_.daily_metrics(location.gbp_location_id, from, period.end);
+    auto days = co_await performance_.daily_metrics(location.google_location_id, from, period.end);
     if (!days) {
         log::warn("report: daily metrics not read", {{"location_id", location.id}, {"error", days.error().message}});
         // An outage may pass: let the job try again, except on its last attempt.
@@ -96,7 +96,7 @@ asio::awaitable<domain::LocationPerformance> Reporter::read_performance(const re
     out.days = std::move(*days);
 
     // Keywords are monthly. The month the period ends in, or the one before while Google has nothing for it yet.
-    auto keywords = co_await newest_search_keywords(performance_, location.gbp_location_id, month, 2);
+    auto keywords = co_await newest_search_keywords(performance_, location.google_location_id, month, 2);
     if (keywords) {
         out.keywords_month = std::move(keywords->month);
         out.keywords = std::move(keywords->keywords);
@@ -122,18 +122,18 @@ asio::awaitable<void> Reporter::summarize(domain::ReportData& data) {
         data.summary_note = "No summary: the models are switched off.";
         co_return;
     }
-    if (!llm_.configured(settings.summary_provider)) {
-        data.summary_note = std::format("No summary: the model provider '{}' is not configured.", settings.summary_provider);
+    if (!llm_.configured(settings.models.summary.provider)) {
+        data.summary_note = std::format("No summary: the model provider '{}' is not configured.", settings.models.summary.provider);
         co_return;
     }
     llm::ChatRequest request;
     request.task = "summary";
     request.location_id = data.location_id;
-    request.provider = settings.summary_provider;
-    request.model = settings.summary_model;
+    request.provider = settings.models.summary.provider;
+    request.model = settings.models.summary.model;
     request.messages = domain::summary_messages(data, domain::make_nonce());
     request.max_tokens = settings.max_output_tokens;
-    request.extras = repo::extras_for(settings, settings.summary_provider);
+    request.extras = repo::extras_for(settings, settings.models.summary.provider);
     const auto answer = co_await llm_.chat_json(std::move(request));
     if (!answer) {
         // llm::Client retried what is worth retrying. A report without a summary is still a report.

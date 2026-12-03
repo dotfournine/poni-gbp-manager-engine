@@ -528,7 +528,7 @@ TEST_F(Analysis, ReviewsOutsideThePipelineAreLeftAlone) {
 TEST_F(Analysis, TheSweepQueuesReviewsThatNeedWorkUnrepliedAndNewestFirst) {
     store(kSpa, "replied", "FIVE", "Nice!", "Thanks!");
     const auto older = store(kSpa, "older", "FIVE", "Good.");
-    exec("UPDATE reviews SET created_time = created_time - interval '3 days' WHERE gbp_review_id = 'older'");
+    exec("UPDATE reviews SET google_created_at = google_created_at - interval '3 days' WHERE google_review_id = 'older'");
     const auto newer = store(kBuffet, "newer", "FOUR", "Tasty.");
     exec("UPDATE ai_settings SET batch_size = 2");
 
@@ -544,11 +544,11 @@ TEST_F(Analysis, TheSweepQueuesReviewsThatNeedWorkUnrepliedAndNewestFirst) {
 // A location taken on today usually doesn't want its old reviews touched (D-102 point 3).
 TEST_F(Analysis, TheSweepLeavesReviewsFromBeforeTheLocationsStartDateAlone) {
     const auto before = store(kSpa, "before", "FIVE", "Good.");
-    exec("UPDATE reviews SET created_time = '2026-11-08T23:59:59Z' WHERE gbp_review_id = 'before'");
+    exec("UPDATE reviews SET google_created_at = '2026-11-08T23:59:59Z' WHERE google_review_id = 'before'");
     const auto on_the_day = store(kSpa, "on-the-day", "FIVE", "Nice.");
-    exec("UPDATE reviews SET created_time = '2026-11-09T00:00:00Z' WHERE gbp_review_id = 'on-the-day'");
+    exec("UPDATE reviews SET google_created_at = '2026-11-09T00:00:00Z' WHERE google_review_id = 'on-the-day'");
     const auto other_location = store(kBuffet, "other-location", "FOUR", "Tasty.");
-    exec("UPDATE reviews SET created_time = '2020-01-01T00:00:00Z' WHERE gbp_review_id = 'other-location'");
+    exec("UPDATE reviews SET google_created_at = '2020-01-01T00:00:00Z' WHERE google_review_id = 'other-location'");
     exec("UPDATE locations SET analyze_from = '2026-11-09' WHERE id = " + std::to_string(spa_));
 
     EXPECT_EQ(await(pipeline_->enqueue_pending()), 2u);
@@ -658,7 +658,7 @@ TEST_F(Analysis, ANewReviewIsAnalyzedAndDraftedByTheJobsAlone) {
     await(sync.poll_reviews());
     run_jobs(registry);
 
-    const auto id = value<std::int64_t>("SELECT id FROM reviews WHERE gbp_review_id = 'fresh'");
+    const auto id = value<std::int64_t>("SELECT id FROM reviews WHERE google_review_id = 'fresh'");
     const auto stored = review(id);
     ASSERT_TRUE(stored.analysis);
     ASSERT_TRUE(stored.draft);

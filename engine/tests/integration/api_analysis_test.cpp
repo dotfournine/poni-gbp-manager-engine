@@ -55,10 +55,10 @@ protected:
     }
 
     // One more location of the fake Google, discovered and nothing else.
-    std::int64_t another_location(const std::string& gbp_id, const std::string& title) {
-        gbp_.add_location(gbp_id, title);
+    std::int64_t another_location(const std::string& google_location_id, const std::string& title) {
+        gbp_.add_location(google_location_id, title);
         discover();
-        return location_id(gbp_id);
+        return location_id(google_location_id);
     }
     // What the newest audit entry of an action holds as `what` ("before" or "after").
     boost::json::value audit_json(const std::string& action, const std::string& what) {
@@ -69,7 +69,7 @@ protected:
     std::vector<std::string> review_ids(const std::string& query) {
         std::vector<std::string> ids;
         for (const auto& item : read("/api/reviews" + query).at("items").as_array()) {
-            ids.push_back(gbp_review_id(item.at("id").as_int64()));
+            ids.push_back(google_review_id(item.at("id").as_int64()));
         }
         return ids;
     }
@@ -98,7 +98,7 @@ TEST_F(AnalysisApi, EveryNewEndpointNeedsASession) {
 TEST_F(AnalysisApi, TheKnowledgeBaseIsShownAsItWasSeeded) {
     const auto knowledge = read("/api/knowledge");
     EXPECT_EQ(knowledge.at("version").as_string(), value<std::string>("SELECT version FROM kb_meta"));
-    EXPECT_EQ(knowledge.at("format").as_int64(), 3);
+    EXPECT_EQ(knowledge.at("format").as_int64(), 4);
     // The report defaults beside the other two bundles (D-111).
     EXPECT_EQ(knowledge.at("defaults").at("report").at("format").as_string(), "html");
     EXPECT_EQ(knowledge.at("defaults").at("report").at("sections").as_array().size(), 7u);
@@ -138,7 +138,9 @@ TEST_F(AnalysisApi, TheKnowledgeBaseIsShownAsItWasSeeded) {
     EXPECT_EQ(defaults.at("reply").at("auto_reply_min_stars").as_int64(), 5);
     EXPECT_FALSE(defaults.at("reply").at("auto_reply_enabled").as_bool());
     EXPECT_EQ(defaults.at("content").at("base_style").as_string(), "");
-    EXPECT_EQ(defaults.at("analysis").at("analyzer_model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(defaults.at("analysis").at("models").at("analyzer").at("model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(defaults.at("analysis").at("models").at("judge").at("model").as_string(), "claude-opus-5-5");
+    EXPECT_EQ(defaults.at("analysis").at("models").as_object().size(), 5u);
     EXPECT_DOUBLE_EQ(knowledge.at("model_prices").at("qwen3.7-plus").at("output_per_mtok").as_double(), 1.6);
 
     // An enabled location that names an industry is counted with it; one that is switched off is not.
@@ -169,7 +171,7 @@ TEST_F(AnalysisApi, NoRouteWritesTheKnowledgeBase) {
         "SELECT md5(coalesce((SELECT string_agg(i::text, '') FROM kb_industries i), '') || "
         "coalesce((SELECT string_agg(k::text, '' ORDER BY k.industry_key, k.case_id) FROM kb_corpus_cases k), '') || "
         "(SELECT c::text FROM kb_common c) || "
-        "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_analysis_defaults d) || "
+        "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_analysis_defaults d) || coalesce((SELECT string_agg(m::text, '' ORDER BY m.task) FROM kb_task_model_defaults m), '') || "
         "(SELECT d::text FROM kb_content_defaults d) || (SELECT d::text FROM kb_reply_defaults d) || "
         "(SELECT d::text FROM kb_report_defaults d) || "
         "coalesce((SELECT string_agg(p::text, '') FROM kb_model_prices p), '') || (SELECT m::text FROM kb_meta m))");
@@ -196,7 +198,7 @@ TEST_F(AnalysisApi, NoRouteWritesTheKnowledgeBase) {
                   "SELECT md5(coalesce((SELECT string_agg(i::text, '') FROM kb_industries i), '') || "
                   "coalesce((SELECT string_agg(k::text, '' ORDER BY k.industry_key, k.case_id) FROM kb_corpus_cases k), '') || "
                   "(SELECT c::text FROM kb_common c) || "
-                  "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_analysis_defaults d) || "
+                  "coalesce((SELECT string_agg(t::text, '') FROM kb_voice_templates t), '') || (SELECT d::text FROM kb_analysis_defaults d) || coalesce((SELECT string_agg(m::text, '' ORDER BY m.task) FROM kb_task_model_defaults m), '') || "
                   "(SELECT d::text FROM kb_content_defaults d) || (SELECT d::text FROM kb_reply_defaults d) || "
                   "(SELECT d::text FROM kb_report_defaults d) || "
                   "coalesce((SELECT string_agg(p::text, '') FROM kb_model_prices p), '') || (SELECT m::text FROM kb_meta m))"),
@@ -560,21 +562,26 @@ TEST_F(AnalysisApi, ARowThatDoesNotReadIsReportedAndASaveRepairsIt) {
 
 TEST_F(AnalysisApi, TheModelPerTaskIsASetting) {
     const auto settings = read("/api/ai/settings");
-    EXPECT_EQ(settings.at("analyzer_model").as_string(), "qwen3.7-plus");
-    EXPECT_EQ(settings.at("generator_model").as_string(), "qwen3.7-plus");
+    const auto& models = settings.at("models");
+    EXPECT_EQ(models.at("analyzer").at("model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(models.at("generator").at("model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(models.at("judge").at("model").as_string(), "claude-opus-5-5") << "the seed wrote every task from the defaults";
     EXPECT_TRUE(settings.at("enabled").as_bool());
     EXPECT_EQ(settings.at("request_extras").at("dashscope").at("enable_thinking").as_bool(), false) << "extras belong to a provider";
-    EXPECT_EQ(settings.at("analyzer_provider").as_string(), "dashscope");
-    EXPECT_EQ(settings.at("generator_provider").as_string(), "dashscope");
+    EXPECT_EQ(models.at("analyzer").at("provider").as_string(), "dashscope");
+    EXPECT_EQ(models.at("generator").at("provider").as_string(), "dashscope");
     EXPECT_EQ(boost::json::serialize(settings.at("providers")), R"(["dashscope","openai"])");
     EXPECT_FALSE(settings.as_object().contains("model_prices")) << "prices are knowledge (D-078)";
     EXPECT_FALSE(settings.as_object().contains("manipulation_patterns")) << "the keyword rules are gone (D-058)";
     EXPECT_EQ(settings.at("prompt_version").as_string(), domain::prompt_version());
 
-    const auto changed = patch_current("/api/ai/settings", R"({"analyzer_model": "qwen3.8-flash", "analyzer_temperature": 0.5, "batch_size": 3})");
+    const auto changed = patch_current(
+        "/api/ai/settings",
+        R"({"models": {"analyzer": {"provider": "dashscope", "model": "qwen3.8-flash"}}, "analyzer_temperature": 0.5, "batch_size": 3})");
     ASSERT_EQ(changed.status, 200u) << changed.body;
-    EXPECT_EQ(json(changed).at("analyzer_model").as_string(), "qwen3.8-flash");
-    EXPECT_EQ(json(changed).at("generator_model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(json(changed).at("models").at("analyzer").at("model").as_string(), "qwen3.8-flash");
+    EXPECT_EQ(json(changed).at("models").at("generator").at("model").as_string(), "qwen3.7-plus") << "a task left out keeps its model";
+    EXPECT_EQ(value<std::string>("SELECT model FROM ai_task_models WHERE task = 'analyzer'"), "qwen3.8-flash");
     EXPECT_EQ(audited("ai_settings.update"), 1);
 
     // The next review is analyzed with the new model: no code change, no restart.
@@ -586,19 +593,21 @@ TEST_F(AnalysisApi, TheModelPerTaskIsASetting) {
     EXPECT_NEAR(llm_.requests[1].temperature.value(), 0.7, 1e-6) << "the writer's is a reply setting, not a setting here (D-074)";
 
     EXPECT_EQ(patch_current("/api/ai/settings", R"({"analyzer_temperature": 3})").status, 400u);
-    EXPECT_EQ(patch_current("/api/ai/settings", R"({"analyzer_model": ""})").status, 400u);
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"analyzer": {"provider": "dashscope", "model": ""}}})").status, 400u);
+    EXPECT_EQ(patch_current("/api/ai/settings", R"({"models": {"translator": {"provider": "dashscope", "model": "x"}}})").status, 400u)
+        << "no such task";
     EXPECT_EQ(patch_current("/api/ai/settings", R"({"batch_size": 1000})").status, 400u);
     EXPECT_EQ(patch("/api/ai/settings", R"({"max_output_tokens": "many"})").status, 400u);
     EXPECT_EQ(audited("ai_settings.update"), 1);
 
     // Every setting has its default in the knowledge base, which "reset" in the dashboard sets it back to.
     const auto defaults = read("/api/knowledge").at("defaults").at("analysis");
-    ASSERT_EQ(patch_current("/api/ai/settings", boost::json::serialize(boost::json::object{{"analyzer_model", defaults.at("analyzer_model")},
+    ASSERT_EQ(patch_current("/api/ai/settings", boost::json::serialize(boost::json::object{{"models", defaults.at("models")},
                                                                                 {"analyzer_temperature", defaults.at("analyzer_temperature")},
                                                                                 {"batch_size", defaults.at("batch_size")}}))
                   .status,
               200u);
-    EXPECT_EQ(read("/api/ai/settings").at("analyzer_model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(read("/api/ai/settings").at("models"), defaults.at("models"));
     EXPECT_EQ(audited("ai_settings.update"), 2);
 }
 
@@ -621,11 +630,11 @@ TEST_F(AnalysisApi, TheSettingsChangeOnlyAgainstTheirCurrentEtag) {
 
 // D-059: each task names one of the configured providers, and the choice is a setting.
 TEST_F(AnalysisApi, TheProviderPerTaskIsASetting) {
-    const auto changed = patch_current("/api/ai/settings", R"({"generator_provider": "openai", "generator_model": "some-openai-model",
+    const auto changed = patch_current("/api/ai/settings", R"({"models": {"generator": {"provider": "openai", "model": "some-openai-model"}},
                                                        "request_extras": {"dashscope": {"enable_thinking": false}, "openai": {"seed": 7}}})");
     ASSERT_EQ(changed.status, 200u) << changed.body;
-    EXPECT_EQ(json(changed).at("analyzer_provider").as_string(), "dashscope");
-    EXPECT_EQ(json(changed).at("generator_provider").as_string(), "openai");
+    EXPECT_EQ(json(changed).at("models").at("analyzer").at("provider").as_string(), "dashscope");
+    EXPECT_EQ(json(changed).at("models").at("generator").at("provider").as_string(), "openai");
     EXPECT_EQ(audited("ai_settings.update"), 1);
 
     // The next review: the analyzer asks DashScope, the generator asks OpenAI, each with its own extras.
@@ -640,7 +649,7 @@ TEST_F(AnalysisApi, TheProviderPerTaskIsASetting) {
     EXPECT_EQ(llm_.requests[1].extras.at("seed").as_int64(), 7);
 
     // Only a provider that has an address and a key can be chosen.
-    const auto unknown = patch_current("/api/ai/settings", R"({"analyzer_provider": "anthropic"})");
+    const auto unknown = patch_current("/api/ai/settings", R"({"models": {"analyzer": {"provider": "anthropic", "model": "qwen3.7-plus"}}})");
     EXPECT_EQ(unknown.status, 400u);
     EXPECT_THAT(error_message(unknown), HasSubstr("anthropic"));
     EXPECT_EQ(patch_current("/api/ai/settings", R"({"request_extras": {"dashscope": 5}})").status, 400u);
@@ -783,9 +792,10 @@ TEST_F(AnalysisApi, TheStatusPageShowsThePipeline) {
     const auto ai = read("/api/system/status").at("ai");
     EXPECT_TRUE(ai.at("llm_configured").as_bool()) << "both tasks name a provider this engine has";
     EXPECT_EQ(boost::json::serialize(ai.at("providers")), R"(["dashscope","openai"])");
-    EXPECT_EQ(ai.at("analyzer_provider").as_string(), "dashscope");
+    EXPECT_EQ(ai.at("models").at("analyzer").at("provider").as_string(), "dashscope");
     EXPECT_TRUE(ai.at("enabled").as_bool());
-    EXPECT_EQ(ai.at("analyzer_model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(ai.at("models").at("analyzer").at("model").as_string(), "qwen3.7-plus");
+    EXPECT_EQ(ai.at("models").as_object().size(), 2u) << "the status shows the pipeline's two tasks";
     EXPECT_EQ(ai.at("waiting_reviews").as_int64(), 1);
     EXPECT_EQ(ai.at("analyzed_reviews").as_int64(), 1);
     EXPECT_FALSE(ai.at("last_ok_at").is_null());

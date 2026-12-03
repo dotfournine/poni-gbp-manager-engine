@@ -1,5 +1,6 @@
 """poni-tools: one command line for the operations that are not the engine's (D-079).
 
+    poni-tools setup [--knowledge DIR]                   migrate, then seed: a database ready for the engine
     poni-tools migrate                                   apply pending database migrations
     poni-tools migrate --status                          show applied and pending migrations, change nothing
     poni-tools check [--knowledge DIR]                   check the knowledge base
@@ -54,6 +55,13 @@ def cmd_migrate(args: argparse.Namespace, config: settings.Settings) -> int:
     return 0
 
 
+def cmd_setup(args: argparse.Namespace, config: settings.Settings) -> int:
+    """Install or update in one pass: the migrations, then the knowledge base, which writes the AI settings of a new
+    installation (D-119). Each step is its own transaction; a step that fails stops the rest."""
+    args.status = False
+    return cmd_migrate(args, config) or cmd_seed(args, config)
+
+
 def cmd_check(args: argparse.Namespace, config: settings.Settings) -> int:
     folder = _knowledge_dir(args, config)
     kb = knowledge.load(folder)
@@ -95,6 +103,9 @@ def cmd_seed(args: argparse.Namespace, config: settings.Settings) -> int:
     else:
         print(f"Seeded the knowledge base, version {result.version} (was {result.previous}).")
         _say_whom_it_changes(result)
+    if result.ai_settings:
+        written = "; ".join(result.ai_settings)
+        print(f"Wrote from the knowledge base's defaults, where the database had none: {written}.")
     return 0
 
 
@@ -201,6 +212,17 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="DIR",
             help="the knowledge base folder (default: PONI_KNOWLEDGE_DIR, or knowledge/ of this checkout)",
         )
+
+    sub = commands.add_parser(
+        "setup",
+        help="migrate, then seed: install or update a database in one pass",
+        description="Applies pending migrations, then seeds the knowledge base as `seed` does, which writes the AI "
+        "settings of a new installation from its defaults. Stops at the first step that fails.",
+    )
+    with_knowledge(sub)
+    sub.add_argument("--archive", metavar="NAME", help="a published archive, knowledge-<version>.tar.gz")
+    sub.add_argument("--bucket", metavar="BUCKET", help="where the archive is: a Cloud Storage bucket, or a folder")
+    sub.set_defaults(run=cmd_setup)
 
     sub = commands.add_parser("migrate", help="apply pending database migrations")
     sub.add_argument(
