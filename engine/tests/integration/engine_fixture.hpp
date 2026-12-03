@@ -91,7 +91,9 @@ protected:
     }
 
     std::int64_t make_client(const std::string& name) {
-        return as_test([&](pqxx::work& tx, audit::Writer& audit) { return repo::create_client(tx, audit, {.name = name}).value().id; });
+        return as_test([&](pqxx::work& tx, audit::Writer& audit) {
+            return repo::create_client(tx, audit, {.name = name, .email = "owner@example.com"}).value().id;
+        });
     }
 
     // Makes each of the client's locations the made-up business of an

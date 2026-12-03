@@ -235,7 +235,7 @@ try {
 
   // 3. A client, start to finish.
   const name = `Contract check ${new Date().toISOString()}`;
-  const created = await call("POST", "/api/clients", { body: { name, notes: "Created by check-contract.mjs" } });
+  const created = await call("POST", "/api/clients", { body: { name, email: "owner@example.com", additional_emails: ["books@example.com"], notes: "Created by check-contract.mjs" } });
   check("POST /api/clients", "/api/clients", "POST", created);
   if (created.status === 201) {
     const path = `/api/clients/${created.json.id}`;
@@ -251,7 +251,7 @@ try {
     const stale = await call("PATCH", path, { body: { notes: "x" }, headers: ifMatch(read) });
     check(`PATCH ${path} with a stale If-Match`, "/api/clients/{id}", "PATCH", stale);
     expectStatus(`PATCH ${path} with a stale If-Match`, stale, 412, "precondition_failed");
-    check("POST /api/clients (same name)", "/api/clients", "POST", await call("POST", "/api/clients", { body: { name } }));
+    check("POST /api/clients (same name)", "/api/clients", "POST", await call("POST", "/api/clients", { body: { name, email: "owner@example.com" } }));
     // A client is bookkeeping (D-102): deleting it unlinks its locations, and this one has none.
     check(`DELETE ${path}`, "/api/clients/{id}", "DELETE", await call("DELETE", path, { headers: ifMatch(await etagOf(path)) }));
     check(`DELETE ${path} (again)`, "/api/clients/{id}", "DELETE", await call("DELETE", path, { headers: ifMatch(read) }));
