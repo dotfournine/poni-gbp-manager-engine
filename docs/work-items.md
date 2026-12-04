@@ -4,91 +4,57 @@ The engine's backlog: what is not built or not done yet, by area, the most urgen
 
 An item is removed when it ships. A change of direction is proposed to the owner and recorded as a new entry in [decisions.md](decisions.md); this file then follows it. Each item says what and why, what done looks like, and which rules in `CLAUDE.md` and which decisions it touches. "The owner's" marks an item only the owner can do or decide.
 
-## Next: the phone app
-
-The app's requests are in the app repository (`poni-gbp-manager-ios/docs/design/engine-requests-app-v1.md`). Sign-in with a one-time code and PKCE, the bearer token, the developer sign-in that returns a token, and sign-out of a token are built (D-095, migration `0002_app_sign_in.sql`). Copying a post, deleting a draft and the list filters are built in the form D-094 settled; replacing a post in one step was declined there. The second round's list order, `google_state=none` and the link from a copy to its source are built (D-098), and so are a location's time zone and the time of its last failed read of posts, a report's average rating and response rate, an escalation's deliveries by its id, and the contract's account of what a push says (D-098 points 6 to 9). The app's sign-in answers the attempt limit with a redirect to the app (D-098 point 10). Push is settled by D-097. Editing a post at Google in place is built (D-099, migration `0005_local_post_edits.sql`), from Google's documentation and without a trial: the first real edits are watched (see "The first real local posts").
-
-### Push notifications to the phone app (APNs)
-
-**What and why.** The app has alerts in v1: a new escalation, auto reply paused at a location, and a local post that Google refused, that failed, or that could not be removed. Without push the app only refreshes when a screen appears, when it returns to the foreground and on pull to refresh. The app's request 4 asks for push; D-097 settles how, with every question this item used to leave open answered there.
-
-**What to build** (D-097):
-
-- **Spec first.** A `Device` (`id`, `environment`, `app_version`, `created_at`, `last_seen_at`, the last two read from the session), `POST /api/devices` (`apns_token`, `environment`, `app_version`; 201, or 400 for the other environment) and `DELETE /api/devices/{id}` (204, or 404), and `push` in `NotificationRule.channel`. All are additions, compatible with released apps (D-095 point 8).
-- **Migration 0003.** `devices` (`id`, `session` referencing the session and deleted with it, unique per session; `apns_token` unique; `app_version`; `created_at`), `notification_rules.channel` widened to `email` or `push`, and a check that `push` is only for `escalation` and `system_problem`. `notification_deliveries` keeps one row per user for push too, and gains the two ids a push opens (`escalation_id`, `local_post_id`).
-- **Config.** `PONI_APNS_ENVIRONMENT`, the key (`.p8`), the key id, the team id and the bundle id, all or none, in `load_config`; in `poni.env` and `engine.env`, never in the repository, a test, a fixture, a log or the browser, and neither is the provider token.
-- **Transport.** One function in `http/` that opens a TLS connection with ALPN `h2` to the configured host, sends one stream per request through nghttp2, and returns each status and body. Its rule in `http::why_refused` (a `POST` to `/3/device/<hex token>` on that host and nothing else) gets lines in `tests/unit/write_path_test.cpp`. A slot from `core::RateLimiter` before every request. nghttp2 goes into `engine/vcpkg.json`.
-- **Connector.** `notify::Apns`: the provider token (ES256 with OpenSSL, kept 50 minutes, dropped on `ExpiredProviderToken`), the request headers (`apns-topic`, `apns-push-type: alert`, `apns-priority`, `apns-expiration`, `apns-collapse-id` from the event's key), and Apple's answers mapped to `notify::SendError`. `FakeApns` in `tests/fakes.hpp`; tests never reach Apple.
-- **Events and the notifier.** `NotificationEvent` gains the escalation's and the local post's id, set where those events are raised. A pure payload builder in `domain/` takes the subject, the event type and the ids, and nothing else, so no body text can reach it; a unit test says so. The notifier sends a push delivery to the user's devices at that moment, on one connection, drops a device on `410` or `400 BadDeviceToken`, and raises one `system_problem` when Apple refuses the key, the team or the topic.
-- **Device routes.** Through `api.change`; a registration that changes nothing writes nothing.
-- **Dashboard and app.** The dashboard's rule form gets the `push` channel (dashboard repository). The app's side is told what differs from its request: a registration for the other environment is a 400; the alert's line is the event's subject; a push delivery is one row per user, and the delivery's reason says how many devices it reached.
-
-**Owner's steps.** Create two APNs keys in the Apple Developer account, each environment-specific and topic-specific for the app's bundle id: the sandbox key goes into the Mac's `engine.env`, the production key only into production's environment.
-
-**Done when:** a device registers and unregisters through the API, and a logout or an ended session stops its pushes; a push rule for `escalation` or `system_problem` delivers to every device of the users it names, with the subject and ids only; an invalid token is dropped; deliveries show in the log with `channel: push`; without the APNs settings push rules are refused; tests cover all of it against `FakeApns`, and one push reaches a build run from Xcode from a local engine with the sandbox key. After the first deployment, one push reaches a TestFlight build.
-
-**Touches:** D-066, D-095 points 5 and 8, D-097, the rules on secrets, notifications, outbound HTTPS, audit and spec-first API changes in `CLAUDE.md`, which gets the rule for Apple's address when this is built.
-
-### The app's spec follows this repository's contract
-
-**What and why.** The app builds its client from its own `docs/api/openapi.yaml`, merged from a projection in the dashboard's repository (`docs/ios-app/openapi-projected.yaml`) and the app's requests. The projection's order 15 differs from what was built: `POST /api/local-posts/{id}/copy` takes no body (the projection sends `replace`, an unknown member under D-092), there is no `replaces_id` or `replaced_by_id`, and a `failed` post cannot be deleted (D-094).
-
-**Done when:** the app's spec is rebuilt from this repository's `api/openapi.yaml`, with only push still merged in. The work is the app repository's; the engine's part is to tell it.
-
-**Touches:** D-092, D-094, D-095.
-
 ## Staff from the Workspace directory (D-106)
 
-Decided in D-106. What is left is the owner's.
+What is left is the owner's.
 
 ### Connect the real Workspace (the owner)
 
-**What and why.** The staff check needs a Workspace administrator connected in production. The sign-in domain is `heyponi.com` (D-053); this waits for an administrator account of that Workspace to be set up. Nothing is built here.
+**What and why.** The staff check needs a Workspace administrator connected in production. The sign-in domain is `heyponi.com` (D-033 point 2); this waits for an administrator account of that Workspace to be set up. Nothing is built here.
 
-**Owner's steps**, each when the real account is set up:
-
-- Enable the **Admin SDK API** in the Google Cloud project of the connections' OAuth client.
-- Add the scope `https://www.googleapis.com/auth/admin.directory.user.readonly` to the app's data access. The app is "External" and "In production": for a scope Google lists as sensitive the consent screen shows the "Google hasn't verified this app" warning until Google has verified it, as for `gmail.send`.
-- Add `https://<the dashboard address>/api/connections/workspace/callback` and `http://localhost:5173/api/connections/workspace/callback` to the client's redirect addresses.
-- Create a custom admin role with "Users: Read" only, and assign it **for the whole organization** to the account that will connect. A role for one organizational unit leaves everyone outside it out of the list, and the check disables them (D-106 point 5).
-- If app access is restricted in the Admin console, mark the client as trusted.
-- **Before connecting, everyone who uses the engine signs in once with their account of the Workspace being connected.** Within five minutes of the connection the check disables every user whose account is not in that Workspace's list, the person who pressed Connect included if their account is not in it (one notice each).
-- Connect.
-- Then one trial with a throwaway account of the real Workspace: make it and list the directory at once, to see how soon a new account is listed (a person missing from the list is disabled); suspend it, unsuspend it, delete it, restore it. The suspended account should be in the list with its flag and the deleted one not, as D-106 point 5 expects, before the check is relied on.
+**Owner's steps:** connect the administrator as `deploy/README.md` says ("The Workspace administrator the staff check asks as"), everyone signing in once first. Then one trial with a throwaway account of the real Workspace: make it and list the directory at once, to see how soon a new account is listed (a person missing from the list is disabled); suspend it, unsuspend it, delete it, restore it. The suspended account should be in the list with its flag and the deleted one not, as D-106 point 5 expects, before the check is relied on.
 
 **Done when:** an administrator of the real Workspace is connected, and the trial's answers are what D-106 point 5 expects.
 
-**Touches:** `deploy/README.md`; D-053; D-106 points 2 and 5.
+**Touches:** `deploy/README.md`; D-033 point 2; D-106 points 2 and 5.
 
 ## First deployment
 
-The system runs locally only. The owner postponed the first deployment (D-052); the VM type (`e2-medium`) and the address (`gbp.heyponi.com`) are decided.
+The system runs locally only, and the first deployment waits for the owner (D-008 point 2); the VM type (`e2-medium`) and the address (`gbp.heyponi.com`) are decided.
 
 ### The owner's decisions for the deployment
 
-**What.** The open list in `deploy/README.md`, "Decisions the owner still has to make": when to deploy and who creates the Google Cloud resources; where images are stored (suggested: Artifact Registry in `poni-gbp`); the backup bucket and its retention; whether the dashboard sits behind an extra layer such as Cloudflare Access or Tailscale; the two Google OAuth web clients (staff sign-in, and connecting the GBP account and the mailbox) with the production redirect addresses; the knowledge bucket (`poni-gbp-knowledge`) and the public bucket for shared reports and post media. The organization admin also still has to restore the domain-sharing policy on the Google Cloud project, with the exception the public bucket needs.
+**What.** The open list in `deploy/README.md`, "Decisions the owner still has to make". The organization admin also still has to restore the domain-sharing policy on the Google Cloud project, with the exception the public bucket needs.
 
 **Done when:** each point has an answer in `deploy/README.md` and the resources exist.
 
-**Touches:** D-008, D-052, D-085, D-091 point 2.
+**Touches:** D-008, D-085.
+
+### The web image
+
+**What.** `docker-compose.prod.yml` runs `${PONI_IMAGE_PREFIX}-web` (Caddy with the web app's built `dist/`, this repository's `deploy/Caddyfile` mounted over it), and the local trial needs it too, but nothing builds it: `deploy/build-images.sh` builds the engine, tools and backup images, and the web app's repository has no Dockerfile. Someone must build the web image that `docker-compose.prod.yml` expects, and the two sides must agree on who changes the Caddyfile (its Content-Security-Policy follows what the web app loads).
+
+**Done when:** a web image of the web app runs with this repository's Compose file and Caddyfile in the local trial (`deploy/README.md`, "Trying the stack locally").
+
+**Touches:** D-096 point 1.
 
 ### Bring up production
 
-**What.** On the VM: the Compose stack of `deploy/docker-compose.prod.yml` with images built for x86_64 (`build-images.sh --push`, never tried), `migrate` and then `seed` from the knowledge bucket (the first real `publish` and the first `seed` from a bucket were tested only against a stand-in), read access to the knowledge bucket for the VM's service account, the report buckets and the public bucket without a lifecycle rule (D-104 point 8), nightly backups, and the DNS record for `gbp.heyponi.com`. Then, on each real database once it is migrated: connect the GBP managing account and the sending mailbox in the dashboard.
+**What.** On the VM: the Compose stack of `deploy/docker-compose.prod.yml` with images built for x86_64 (`build-images.sh --push`, never tried), `migrate` and then `seed` from the knowledge bucket (the first real `publish` and the first `seed` from a bucket were tested only against a stand-in), read access to the knowledge bucket for the VM's service account, the public bucket without a lifecycle rule (D-104 point 8), nightly backups, and the DNS record for `gbp.heyponi.com`. Then, on each real database once it is migrated: connect the GBP managing account and the sending mailbox in the dashboard.
 
-**Done when:** the dashboard is served at its address with a real certificate, the System status page is green (knowledge base, GBP token, discovery, Pub/Sub), a backup is written and restored once, and staff sign in from a phone.
+**Done when:** the dashboard is served at its address with a real certificate, the status page is green (knowledge base, GBP token, discovery, Pub/Sub), a backup is written and restored once, and staff sign in from a phone.
 
 **Touches:** D-078 (seed only), D-079 (connect in the dashboard), D-085 (buckets), D-087 (no mock in any image or Compose file).
 
 ### What only a deployment can prove
 
-**What.** Things tried only locally or against stand-ins: a real Let's Encrypt certificate; the dashboard under the Content-Security-Policy in a browser, where it frames a report's page from the public bucket and another bucket's object is blocked; Pub/Sub and the metadata server from a container on the VM; the Cloud Storage upload, a public read without listing, the move of a report's page to `a/` (D-104) and the service account's role, with what this round took from Google's documentation without a trial: that the archive keeps the page's `Cache-Control: no-store`, that a copy inside the bucket always finishes in one call (`done: true`), that Cloud Storage takes the copy's POST without a body (`Content-Length: 0`), and what the bucket's soft-delete policy keeps of a deleted original; a post with a video sent by the engine itself (needs the public bucket); sign-in from a phone with a real account.
+**What.** Things tried only locally or against stand-ins: a real Let's Encrypt certificate; the dashboard under the Content-Security-Policy in a browser, where it frames a report's page from the public bucket and another bucket's object is blocked; Pub/Sub and the metadata server from a container on the VM; the Cloud Storage upload, a public read without listing, the move of a report's page to `a/` (D-104) and the service account's role, with what the code takes from Google's documentation without a trial: that the archive keeps the page's `Cache-Control: no-store`, that a copy inside the bucket always finishes in one call (`done: true`), that Cloud Storage takes the copy's POST without a body (`Content-Length: 0`), and what the bucket's soft-delete policy keeps of a deleted original; a post with a video sent by the engine itself (needs the public bucket); sign-in from a phone with a real account; a push that reaches a TestFlight build with the production APNs key (D-097; before that, if not seen yet, one that reaches a build run from Xcode against a local engine with the sandbox key).
 
-**Done when:** each is seen working once and `deploy/README.md` says so.
+**Done when:** each is seen working once.
 
 ### Watching the running system
 
-**What.** From `deploy/README.md`, "Not done yet": nothing watches the VM from outside (`GET /api/health` is there for an uptime check), logs stay in Docker's local files (the Ops Agent can forward them), and a failed backup is only logged, although the notification module now exists to raise it as a system problem.
+**What.** Nothing watches the VM from outside (`GET /api/health` is there for an uptime check), logs stay in Docker's local files (the Ops Agent can forward them), and a failed backup is only logged; the notifications could raise it as a system problem.
 
 **Done when:** an outage, a failed backup and the engine's logs reach someone without logging in to the VM.
 
@@ -106,7 +72,7 @@ The owner's steps, in this order, once the system is deployed. The engine switch
 
 ### Email notifications on
 
-**What.** Connect `gbp@heyponi.com` on the production database, add rules and switch on "Send notification emails". Then measure the time from a review's sync to the escalation email in the inbox (target: 5 minutes; the alert is written in the same run as the analysis).
+**What.** Connect `gbp@heyponi.com` on the production database, add rules and switch email sending on. Then measure the time from a review's sync to the escalation email in the inbox (target: 5 minutes; the alert is written in the same run as the analysis).
 
 **Done when:** a real escalation email arrived and its delay is known.
 
@@ -118,33 +84,33 @@ The owner's steps, in this order, once the system is deployed. The engine switch
 
 **Done when:** two weeks of auto reply with no incident, and the typical reply time for 4 and 5★ reviews is under an hour.
 
-**Touches:** D-069 to D-077; a test is started only by a person; code never switches auto reply on or lifts a pause.
+**Touches:** D-069 to D-074; a test is started only by a person; code never switches auto reply on or lifts a pause.
 
 ### The first real reports
 
-**What.** The owner approves the report layout (two PDFs of the local trial were handed over). The first report built with the models on shows what the summary says and costs (one call per report; it has never been asked for). The first reports are sent once sending is on and each location has a schedule with recipients.
+**What.** The owner approves the report layout. The first report built with the models on shows what the summary says and costs (one call per report; it has never been asked for). The first reports are sent once sending is on and each location has a schedule with recipients.
 
 **Done when:** a monthly report of each MVP location was sent to its recipients.
 
-**Touches:** D-085, D-086; a report is sent only by a person or a schedule a person set to send.
+**Touches:** D-085; a report is sent only by a person or a schedule a person set to send.
 
 ### The first real local posts
 
-**What.** A post for each MVP location drafted, approved and published through the dashboard; a scheduled one removed again; ideas and texts from the model used on a real location. Posts were run once by hand on X Vision Media's own profile only.
+**What.** A post for each MVP location drafted, approved and published through the dashboard; a scheduled one removed again; ideas and texts from the model used on a real location.
 
-The first edits of a post at Google (D-099) are made on X Vision Media's own profile and watched, one of a live post and one of a scheduled post that is not published yet, because the edit was built without a trial. Three things nobody knows until then: which of the six fields Google takes in `updateMask` (try each: the text, the button, an event's title and dates, an offer's parts, another photo, the language); whether an edit sends a live post back to `PROCESSING` or can get it `REJECTED`; and whether a scheduled post can be edited at all. A field Google refuses comes back as a draft edit with Google's message and leaves the post as it was. What is found is written into D-099, and a field Google never takes is taken out of the mask.
+The first edits of a post at Google (D-099) are made on X Vision Media's own profile and watched, one of a live post and one of a scheduled post that is not published yet, because the edit was built without a trial. Three things nobody knows until then: which of the six fields Google takes in `updateMask` (try each: the text, the button, an event's title and dates, an offer's parts, another photo, the language); whether an edit sends a live post back to `PROCESSING` or can get it `REJECTED`; and whether a scheduled post can be edited at all. A field Google refuses comes back as a draft edit with Google's message and leaves the post as it was. What is found is written into D-099, and a field Google never takes is taken out of the mask. The same edits confirm what the code takes from Google's documentation without proof: that a 400, 403 or 404 to the PATCH means nothing was changed; that a field named in the mask replaces that field whole, and one named and left out of the body is cleared; that the PATCH answers with the post as it then is, under the same name; that a field outside the mask is left alone; and that a read of one post says what the location's list says about it.
 
-Several photos and videos on one post (D-101) were built from what Google's own interface takes, without a trial through the API. Also on X Vision Media's own profile: a post with two photos, one with a photo and a video, one with ten files, and an edit that puts a post's files in another order; see what Google accepts, whether it keeps the order, and what the post shows. A number or mix Google refuses comes back as a draft with Google's message. What is found is written into D-101, and `domain::kLocalPostMediaMax` follows it.
+Several photos and videos on one post (D-101) follow what Google's own interface takes, untried through the API. Also on X Vision Media's own profile: a post with two photos, one with a photo and a video, one with ten files, and an edit that puts a post's files in another order; see what Google accepts, whether it keeps the order, and what the post shows. A number or mix Google refuses comes back as a draft with Google's message. What is found is written into D-101, and `domain::kLocalPostMediaMax` follows it. The same new posts show whether Google gives a post's items new names when its processing finishes (D-114 point 4); if it does, an edit saved while the post was processing stops once and saving it again resolves it, never a wrong send.
 
 **Done when:** all three are done on the production system, the two edits were made, the posts with several files were sent, and what they showed is written down.
 
-**Touches:** D-088, D-090, D-094, D-099, D-101.
+**Touches:** D-088, D-094, D-099, D-101.
 
 ### Questions for the owner
 
-- **A US-region DashScope key.** The local key is a cn-beijing workspace; D-010 makes the US region the primary.
+- **A US-region DashScope key.** The local key is a cn-beijing workspace; D-059 point 1 makes the US region the primary.
 - **The 5-minute target for new reviews.** Google's API returns a new review about 5 minutes after it is written (once after 95 minutes) and notifies after 10 to 16 minutes. Suggested: count the target from the moment Google's API returns the review, which the 2-minute poll meets.
-- **Outbound POSTs to Google's other hosts.** Raised by the reviews of local posts: whether the outbound client should limit POSTs to the engine's known addresses on every Google host (OAuth token, Pub/Sub, Gmail, Cloud Storage), not only on `mybusiness.googleapis.com`. Today that is a rule for the calling code (`CLAUDE.md`, the four changes to a profile).
+- **Outbound POSTs to Google's other hosts.** Whether the outbound client should limit POSTs to the engine's known addresses on every Google host (OAuth token, Pub/Sub, Gmail, Cloud Storage), not only on `mybusiness.googleapis.com`. Today that is a rule for the calling code (`CLAUDE.md`, the four changes to a profile).
 
 ## After the MVP
 
@@ -156,7 +122,7 @@ In the suggested order.
 
 **Done when:** every MVP location is managed through the organization account and the engine is connected to it.
 
-**Touches:** D-009, D-043, D-079.
+**Touches:** D-009, D-100 point 5, D-079.
 
 ### Onboard the other clients
 
@@ -164,19 +130,19 @@ In the suggested order.
 
 **Done when:** each batch is switched on, has settings, and runs through the approval queue.
 
-**Touches:** D-078, D-082, D-107; `knowledge/README.md`; an industry is supported only with a complete pack.
+**Touches:** D-078, D-107; `knowledge/README.md`; an industry is supported only with a complete pack.
 
 ### Profile accuracy (FR-9)
 
-**What.** Reference records per location, alerts when Google changes a profile, a daily comparison, website scans and holiday reminders. Alert only: the engine never edits a profile (D-017). Nothing of it is built.
+**What.** Reference records per location, alerts when Google changes a profile, a daily comparison, website scans and holiday reminders. Alert only: the engine never edits a profile (D-016 point 1). Nothing of it is built.
 
-**Touches:** D-017; the three changes to a profile in `CLAUDE.md` stay three.
+**Touches:** D-016 point 1; the four changes to a profile in `CLAUDE.md` stay four.
 
 ### Cases (FR-12)
 
 **What.** Tracked follow-up on negative reviews (statuses Open, Investigating, Responded, Closed, the "communicating with customer" flag, rules over the analyzer's output), built on the escalations, which are already the simplest form of a case.
 
-**Touches:** D-054, D-065.
+**Touches:** D-054.
 
 ### More notification channels and roles
 
@@ -190,40 +156,14 @@ In the suggested order.
 
 ### Report pages rendered outside the engine
 
-**What.** The owner's follow-up to D-085: render the report page from the stored JSON outside the C++ engine.
+**What.** Render the report page from the stored JSON outside the C++ engine.
 
 **Touches:** D-085; the report page's rules (`html_escape`, no script) in `CLAUDE.md`.
 
-## Finishing the repository split
+## CI in this repository
 
-The engine has a repository of its own and the dashboard another (D-096). These items finish the split.
+### The live suite's secrets
 
-### The dashboard takes the contract from this repository
+**What.** `ai-live.yml` reads `PONI_LLM_DASHSCOPE_BASE_URL` and `PONI_LLM_DASHSCOPE_API_KEY` as repository secrets, which are not set yet.
 
-**What.** `api/openapi.yaml` here is the source of truth for the API. The dashboard repository has its own copy, from which it generates `src/api/schema.d.ts` (`npm run generate:api`, never edited by hand). It must take the file from this repository instead, at a known version, so that a change here reaches the dashboard and the dashboard's `check:api` checks against the contract the engine is built to. The contract check (`api/`, `npm run check:contract`) stays here, against a running engine.
-
-**Done when:** the dashboard repository has no contract of its own and its generated client comes from this repository's file.
-
-### The web image and the Caddyfile
-
-**What.** The production web image (Caddy with the built dashboard) is built in the dashboard repository (`deploy/web.Dockerfile`); this repository's `deploy/Caddyfile` is mounted over the image's by `docker-compose.prod.yml`, and the image name is `${PONI_IMAGE_PREFIX}-web` with `PONI_WEB_IMAGE_TAG` when its tag differs. The dashboard's build must produce an image under the new prefix, and the two repositories must agree on where the Caddyfile lives and who changes it (its Content-Security-Policy follows what the dashboard loads).
-
-**Done when:** a web image from the dashboard repository runs with this repository's Compose file and Caddyfile in the local trial (`deploy/README.md`, "Trying the stack locally").
-
-### Remove the engine from the dashboard's repository
-
-**What.** Once this repository is the one in use, delete `engine/`, `tools/`, `knowledge/`, `api/` (after the item above), the engine's `deploy/` files and docs, and the engine's CI from the dashboard's repository, so that there is one engine and one contract.
-
-**Done when:** the dashboard's repository holds the dashboard and what it alone needs, and its CI builds only that.
-
-### The dashboard uses the product's name throughout
-
-**What.** The dashboard's repository still has its own names for the product: its page title, package name and the variable its dev server reads for the engine's address. This repository's runbook already starts it with `PONI_ENGINE_URL`, the name the dashboard's `vite.config.ts` is to read.
-
-**Done when:** the dashboard's names match this repository's (`PONI`), and the runbook's command works as written.
-
-### CI in this repository
-
-**What.** The workflows here read the DashScope secrets as `PONI_LLM_DASHSCOPE_BASE_URL` and `PONI_LLM_DASHSCOPE_API_KEY` (`ai-live.yml`); they must be set on this repository under those names.
-
-**Done when:** CI is green here and the manually started AI live suite runs.
+**Done when:** the manually started AI live suite runs.

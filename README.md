@@ -8,11 +8,11 @@ Automates Google Business Profile (GBP) work for PONI's clients: review replies,
 - **API contract** (`api/openapi.yaml`): the source of truth for the API.
 - **Deployment** (`deploy/`): Docker Compose for development and production, the Caddyfile, backups.
 
-Two clients use the API and live in repositories of their own: the dashboard (React-admin), whose client is generated from `api/openapi.yaml`, and the iOS app (`poni-gbp-manager-ios`).
+Two clients use the API and live in repositories of their own, both built from `api/openapi.yaml` on `main`: the web app, the staff dashboard (`poni-gbp-manager-web`, D-096 point 1), and the iOS app (`poni-gbp-manager-ios`).
 
 Documents are in [`docs/`](docs/): [architecture](docs/architecture.md) (with the requirements), [decisions](docs/decisions.md) in force, [work items](docs/work-items.md) still to build, and the [Google mock runbook](docs/runbook-google-mock.md). Conventions and the rules that protect clients are in [`CLAUDE.md`](CLAUDE.md).
 
-Status: built and tried locally: the review mirror, analysis and drafts, approved and automatic replies, the go-live test, reports and local posts. Nothing is deployed yet ([`deploy/`](deploy/README.md) has the files), and nothing auto replies: it is off until a person switches it on for a location, and no configuration has a passing go-live test.
+Status: built and tried locally; nothing is deployed yet (what is left: [work items](docs/work-items.md)).
 
 ## Getting started (macOS, Apple silicon)
 
@@ -44,14 +44,7 @@ This starts PostgreSQL 17 on `127.0.0.1:55432` with the app's database, `poni_gb
 
 ### 3. Engine
 
-```bash
-cd engine
-cmake --preset macos-llvm
-cmake --build --preset macos-llvm
-ctest --preset macos-llvm
-```
-
-The first configure builds the dependencies (about 4 minutes); after that they come from vcpkg's binary cache. The integration tests need the database server from step 2. `ctest` first has `poni-tools` prepare one migrated and seeded database (`poni_test_macos_llvm`); each test then works in its own copy of it and leaves the development data alone, and `ctest` drops the database and its copies at the end.
+Configure, build and test from `engine/` with the commands in [`CLAUDE.md`](CLAUDE.md), "Commands": every configure, build and whole test run goes through `scripts/build-locked.sh` with at most `-j 4`. The first configure builds the dependencies (about 4 minutes); after that they come from vcpkg's binary cache. The integration tests need the database server from step 2; they make their own throwaway databases and leave the development data alone.
 
 The engine is a daemon and does not set up its database. `poni-tools` does, from `tools/`:
 
@@ -60,7 +53,7 @@ cd ../tools
 uv run poni-tools setup
 ```
 
-`setup` runs `migrate` and then `seed`, and stops at the first that fails. `migrate` applies the numbered files in `engine/migrations/` (until the first deploy there is one, `0001_baseline.sql`, edited in place: a database migrated from an earlier version of it is dropped and made again, and `migrate` says so, D-117); `seed` checks the files in `knowledge/` and puts them into the `kb_*` tables (see [knowledge/README.md](knowledge/README.md)); on a new database it also writes the AI settings, each task's provider and model among them, from `knowledge/defaults.json` (D-119), and never changes them afterwards. Both read the same settings as the engine, so they work on the same database. Then start the engine, which takes no command:
+`setup` runs `migrate` and then `seed` (see "poni-tools" below). Then start the engine, which takes no command:
 
 ```bash
 cd ../engine
@@ -84,15 +77,15 @@ umask 077 && printf 'PONI_SECRET_KEY=%s\nPONI_DEV_LOGIN_EMAIL=dev@localhost\n' "
 - `PONI_SECRET_KEY` encrypts the GBP token in the database.
 - `PONI_DEV_LOGIN_EMAIL` switches on development sign-in, so the dashboard works locally without a Google OAuth client. The engine only accepts it while `PONI_PUBLIC_URL` is plain `http://localhost`.
 
-The GBP managing account is connected in the dashboard: **System status**, **Connect** on the GBP token card. That needs `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `PONI_CONNECTIONS_OAUTH_CLIENT_SECRET` in `engine.env`: a Google OAuth client of type "Web application" whose redirect addresses include `http://localhost:5173/api/connections/gbp/callback`, `http://localhost:5173/api/connections/gmail/callback` and `http://localhost:5173/api/connections/workspace/callback` (creating it: [deploy/README.md](deploy/README.md)). The engine exchanges the code, checks that the account can list its locations, and stores the token encrypted; the status page shows whether Google still accepts it. A database that already holds a token keeps it.
+The GBP managing account is connected in the dashboard. That needs `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `PONI_CONNECTIONS_OAUTH_CLIENT_SECRET` in `engine.env`, the connections OAuth client with its local redirect addresses (creating it: [deploy/README.md](deploy/README.md)). The status page shows whether Google still accepts the stored token.
 
-For review analysis and drafts, add a model provider's address, key and protocol to `engine.env` as `PONI_LLM_DASHSCOPE_BASE_URL`, `PONI_LLM_DASHSCOPE_API_KEY` and `PONI_LLM_DASHSCOPE_PROTOCOL=openai`. Any number of providers can be listed this way (`PONI_LLM_OPENAI_…`, and so on); which one each task uses is chosen in the dashboard under **Analysis settings**. Without them the engine runs as before and analyzes nothing; the System status page says so.
+For review analysis and drafts, add a model provider to `engine.env` (`PONI_LLM_<NAME>_BASE_URL`, `_API_KEY` and `_PROTOCOL`, below); which one each task uses is chosen in the dashboard. Without one the engine syncs reviews and analyzes nothing; the status page says so.
 
-Replies are posted only when a person approves a draft in the dashboard's **Approval queue**, and only while **Post replies to Google** is switched on under **Posting and sending** (it is off after installation; each location has its own switch too). Notification emails need the sending mailbox connected once (**Connect** on the Notification email card of **System status**) and **Send notification emails** switched on; until then every notification is in the **Delivery log** as not sent.
+Replies are posted only when a person approves a draft in the dashboard, and only while posting is switched on (off after installation; each location has its own switch too). Notification emails need the sending mailbox connected in the dashboard and email sending switched on; until then every notification is in the delivery log as not sent.
 
-With the token stored, the engine discovers the account's locations within a minute. Reviews are synced for locations that are linked to a client, which is done in the dashboard.
+With the token stored, the engine discovers the account's locations within a minute. A location is synced once a person switches it on in the dashboard (D-102).
 
-Optional: `PONI_PUBSUB_SUBSCRIPTION=projects/poni-gbp/subscriptions/gbp-notifications-engine` in `engine.env` adds review notifications. Locally they use gcloud's application-default credentials (`gcloud auth application-default login`), which Workspace expires about once a day; the System status page says so when that happens, and polling carries on regardless.
+Optional: `PONI_PUBSUB_SUBSCRIPTION=projects/poni-gbp/subscriptions/gbp-notifications-engine` in `engine.env` adds review notifications. Locally they use gcloud's application-default credentials (`gcloud auth application-default login`), which Workspace expires about once a day; the status page says so when that happens, and polling carries on regardless.
 
 To sign in with a real Google account locally, add the dashboard sign-in client's `PONI_SIGNIN_OAUTH_CLIENT_ID` and `PONI_SIGNIN_OAUTH_CLIENT_SECRET` to `engine.env` (creating the client: [deploy/README.md](deploy/README.md)).
 
@@ -100,7 +93,7 @@ To try every workflow on made-up data instead of real clients' reviews, run the 
 
 ### 5. Dashboard
 
-The dashboard is in its own repository: run its dev server there (`npm ci && npm run dev`). Open <http://localhost:5173> (use `localhost`, not `127.0.0.1`: the engine checks the address). The dev server forwards `/api` to this engine on port 8080. Sign in with **Development sign-in**, link a location to a client under **Locations**, and its reviews appear in **Reviews** within a minute or two.
+The dashboard is the web app, in its own repository (`poni-gbp-manager-web`, D-096 point 1): run its dev server there (`npm ci && npm run dev`). Open <http://localhost:5173> (use `localhost`, not `127.0.0.1`: the engine checks the address). The dev server forwards `/api` to this engine on port 8080. Sign in with development sign-in, switch a location on, and its reviews appear within a minute or two.
 
 ## Engine settings
 
@@ -121,7 +114,7 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 | `PONI_MIGRATIONS_DIR` | `engine/migrations` of the build | Where the migration files are |
 | `PONI_SECRET_KEY` | none | Base64 of 32 random bytes; encrypts the stored GBP token. Without it nothing syncs |
 | `PONI_PUBLIC_URL` | `http://localhost:5173` | The dashboard's address as staff type it. Decides the cookie flags and the Google sign-in redirect address. Must be `https://…` except on localhost |
-| `PONI_SIGNIN_DOMAIN` | `heyponi.com` | Only Google Workspace accounts of this domain may sign in (D-053) |
+| `PONI_SIGNIN_DOMAIN` | `heyponi.com` | Only Google Workspace accounts of this domain may sign in (D-033 point 2) |
 | `PONI_SIGNIN_OAUTH_CLIENT_ID` / `_SECRET` | none | Google OAuth web client for staff sign-in. Without it Google sign-in is off |
 | `PONI_DEV_LOGIN_EMAIL` | none | Local development only: sign in as this address without Google. Refused with an `https` public URL |
 | `PONI_SESSION_TTL_HOURS` / `PONI_SESSION_IDLE_HOURS` | `168` / `24` | A dashboard session ends after this long, or after this long without use |
@@ -131,10 +124,10 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 | `PONI_GOOGLE_PLACES_API_KEY` | none | A Google Maps Platform key restricted to the Places API (New), with which a newly discovered location's time zone is read (D-109). Required with `PONI_CONNECTIONS_OAUTH_CLIENT_ID` unless `PONI_GOOGLE_MOCK_URL` is set |
 | `PONI_LOCATION_DISCOVERY_INTERVAL_S` | `900` | How often locations are discovered |
 | `PONI_REVIEW_POLL_TICK_S` | `60` | How often the review poll job runs. Due polls are picked up at this tick; how often a location is polled is `PONI_REVIEW_POLL_INTERVAL_S` |
-| `PONI_REVIEW_POLL_INTERVAL_S` | `120` | How often each location's reviews are polled (D-112); at least 60 |
+| `PONI_REVIEW_POLL_INTERVAL_S` | `120` | How often each location's reviews are polled (D-037 point 5); at least 60 |
 | `PONI_REVIEW_FULL_SYNC_INTERVAL_S` | `3600` | How often every review of a location is reconciled |
 | `PONI_STAFF_CHECK_INTERVAL_S` | `300` | How often the staff check reads the Workspace directory's list and disables or enables users (D-106); at least 60 |
-| `PONI_DIRECTORY_ROLE_ACCOUNT_OU` | none | The Workspace's organizational unit of role accounts, its full path as in the Admin console (`/Role Accounts`). Accounts in it or in a unit under it are not listed and cannot be assigned an escalation (D-115). Unset: there are none |
+| `PONI_DIRECTORY_ROLE_ACCOUNT_OU` | none | The Workspace's organizational unit of role accounts, its full path as in the Admin console (`/Role Accounts`). Accounts in it or in a unit under it are not listed and cannot be assigned an escalation (D-106). Unset: there are none |
 | `PONI_PUBSUB_SUBSCRIPTION` | none | `projects/…/subscriptions/…`; empty means polling only |
 | `PONI_GOOGLE_CREDENTIALS` | `adc` | Pub/Sub credentials: `adc` (gcloud, development) or `metadata` (the VM's service account) |
 | `PONI_PUBSUB_PULL_INTERVAL_S` | `30` | How often notifications are pulled |
@@ -147,9 +140,9 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 | `PONI_GOOGLE_MOCK_URL` | none | Local only: the address of the mock of Google, a loopback address, which every call to Google then goes to instead, Google Places' time-zone read included, with any key or none (D-087; [docs/runbook-google-mock.md](docs/runbook-google-mock.md)) |
 | `PONI_APNS_ENVIRONMENT`, `PONI_APNS_KEY`, `PONI_APNS_KEY_ID`, `PONI_APNS_TEAM_ID`, `PONI_APNS_BUNDLE_ID` | none | Push to the phone app (D-097), all five or none: `production` (builds from TestFlight and the App Store) or `sandbox` (builds run from Xcode; the only one allowed with the Google mock), the APNs auth key as its `.p8` file holds it between the BEGIN and END lines (`grep -v -- ----- AuthKey_XXXXXXXXXX.p8 \| tr -d '\n'`; a secret), its ten-character key id, the team id, and the app's bundle id. None: nothing is pushed and push rules are refused |
 | `PONI_PUBLIC_BUCKET` | empty | Where the pages of reports are put when they are built (D-104), and the photos and videos of local posts: a Cloud Storage bucket that anyone can read an object of and nobody can list, or, with a slash in the value, a local folder for development (`/tmp/poni-public`). Empty: no report is built, no photo or video can be uploaded for a post, and a copy of a post made at Google brings no photo |
-| `PONI_PUBLIC_FOLDER_URL` | none | Local only: the address the folder of `PONI_PUBLIC_BUCKET` is served at, so that the dashboard can show a report's page (D-105): `http://127.0.0.1:8088`, a loopback address; only with a folder, and refused with an `https` public URL. Start the server with `PONI_PUBLIC_FOLDER=<the folder> docker compose -f deploy/docker-compose.dev.yml --profile public up -d public`. Without it an object's address is the folder's `file://` one, which a browser does not show in the dashboard |
+| `PONI_PUBLIC_FOLDER_URL` | none | Local only: the address the folder of `PONI_PUBLIC_BUCKET` is served at, so that the dashboard can show a report's page (D-104 point 15): `http://127.0.0.1:8088`, a loopback address; only with a folder, and refused with an `https` public URL. Start the server with `PONI_PUBLIC_FOLDER=<the folder> docker compose -f deploy/docker-compose.dev.yml --profile public up -d public`. Without it an object's address is the folder's `file://` one, which a browser does not show in the dashboard |
 
-The model per task and the batch size are not environment settings: they live in the database and are edited in the dashboard under **Analysis settings**, each with its default from the knowledge base beside it. Model prices are part of the knowledge base (`knowledge/models.json`). The two switches under **Posting and sending**, posting replies to Google and sending notification emails, are both off after installation.
+The model per task and the batch size are not environment settings: they live in the database and are edited in the dashboard, each with its default from the knowledge base beside it. Model prices are part of the knowledge base (`knowledge/models.json`). The two switches, posting to Google and sending notification emails, are both off after installation.
 
 The engine has no subcommands: `poni-gbp-engine [--config FILE]` runs it, `--version` prints its version.
 
@@ -175,23 +168,4 @@ From `tools/`, with the same settings as the engine (`PONI_DATABASE_URL` and so 
 
 ## Checks
 
-| What | Command |
-| ---- | ------- |
-| Engine build and tests, macOS | `cmake --build --preset macos-llvm && ctest --preset macos-llvm` (in `engine/`) |
-| Tools and knowledge base | `uv run ruff check . && uv run ruff format --check . && uv run pytest -q && uv run poni-tools check` (in `tools/`; the tests need the database server) |
-| Engine build and tests, Linux container | `engine/scripts/linux.sh test` |
-| Engine answers match the API contract | `npm run check:contract` (in `api/`, engine running with development sign-in and a public bucket or a folder for one; it signs in and creates a test client), or `engine/scripts/linux.sh contract` for the Linux build, which makes a throwaway database, `poni_test_contract_<pid>`, and drops it when it ends |
-| API contract lint | `npm run lint` (in `api/`) |
-
-CI (`.github/workflows/ci.yml`) runs all of these on every push and pull request: the engine on Linux arm64 and x86_64 with clang, through the same `engine/scripts/linux.sh`, the contract check and lint, and the tools with the knowledge base check. `.github/workflows/ai-live.yml` runs the adversarial suite against the real model, by hand only.
-
-## Repository layout
-
-```
-api/          openapi.yaml (the API contract), its lint rules and the contract check
-engine/       C++23 engine (a daemon): src/{core,db,jobs,connectors,domain,http}, migrations/, tests/
-tools/        poni-tools (Python): migrations, and checking, seeding and publishing the knowledge base
-knowledge/    the knowledge base: industry packs, voice templates, defaults, model prices, and their schemas
-deploy/       Docker Compose for development and production, Caddyfile, backups; see deploy/README.md
-docs/         architecture (with the requirements), decisions in force, work items, the Google mock runbook
-```
+The commands are in [`CLAUDE.md`](CLAUDE.md), "Commands". CI (`.github/workflows/ci.yml`) runs them on every push and pull request: the engine on Linux arm64 and x86_64 with clang, through `engine/scripts/linux.sh`, the contract check and lint, and the tools with the knowledge base check. `.github/workflows/ai-live.yml` runs the adversarial suite against the real model, by hand only.
