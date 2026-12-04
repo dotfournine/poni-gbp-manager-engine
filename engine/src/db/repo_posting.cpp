@@ -436,7 +436,7 @@ void emit_approval_needed(pqxx::transaction_base& tx, std::int64_t draft_id, con
                               "Rating: {}\n\nReview:\n{}\n\nDraft:\n{}\n\nNothing is posted until a person approves it.",
                               place, why, stars > 0 ? std::format("{} of 5 stars", stars) : std::string("none"),
                               comment.empty() ? std::string("(no text)") : comment, row[5].as<std::string>()),
-          .link_path = std::format("/#/drafts/{}/show", row[0].as<std::int64_t>())},
+          .link_path = std::format("/#/approvals/{}", row[0].as<std::int64_t>())},
          now);
 }
 

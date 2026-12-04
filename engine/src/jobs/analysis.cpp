@@ -407,7 +407,7 @@ asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext&
                         .review_id = draft.review_id,
                         .subject = notice_subject,
                         .body = notice_body,
-                        .link_path = std::format("/#/drafts/{}/show", draft.review_id)},
+                        .link_path = std::format("/#/approvals/{}", draft.review_id)},
                        now);
         }
         return true;

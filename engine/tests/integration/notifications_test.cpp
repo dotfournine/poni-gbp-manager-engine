@@ -229,7 +229,11 @@ TEST_F(Notifications, ANewDraftTellsTheLocationsRecipientsThatApprovalIsNeeded) 
     rule("approval_needed", spa_, {"spa-team@heyponi.com"});
     rule("approval_needed", std::nullopt, {"everyone@heyponi.com", "spa-team@heyponi.com"});
     rule("escalation", std::nullopt, {"owner@heyponi.com"});
-    waiting_draft("r1", kSpa);
+    // A review without a draft first, so that the draft's id is not its review's.
+    review(kBuffet, "undrafted", "FIVE", "Great crab legs.");
+    const auto draft_id = waiting_draft("r1", kSpa);
+    const auto review_id = value<std::int64_t>(std::format("SELECT review_id FROM reply_drafts WHERE id = {}", draft_id));
+    ASSERT_NE(review_id, draft_id);
     run_jobs();
     // The location's rule and the rule for every location both apply; an address named twice is written to once.
     ASSERT_EQ(channel_.sent.size(), 2u);
@@ -239,7 +243,8 @@ TEST_F(Notifications, ANewDraftTellsTheLocationsRecipientsThatApprovalIsNeeded) 
     EXPECT_THAT(message.body, HasSubstr("Lovely head spa with Eva"));
     EXPECT_THAT(message.body, HasSubstr("Thank you so much for your kind words"));
     EXPECT_THAT(message.body, HasSubstr("What the policy would do: auto_reply"));
-    EXPECT_THAT(message.body, HasSubstr("/#/drafts/1/show"));
+    EXPECT_THAT(message.body, HasSubstr(std::format("/#/approvals/{}", review_id)));
+    EXPECT_THAT(message.body, Not(HasSubstr("/#/drafts/")));
 
     channel_.sent.clear();
     waiting_draft("r2", kBuffet);
