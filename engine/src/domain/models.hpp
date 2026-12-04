@@ -839,6 +839,7 @@ struct Report {
     std::optional<std::string> url;
     std::optional<std::string> archive_url;
     std::string auto_send_status;
+    std::optional<std::string> last_sent_at;  // nothing: no send has reached anyone
     std::optional<std::int64_t> new_reviews;
     std::optional<double> average_rating;
     std::optional<double> response_rate;
@@ -850,7 +851,7 @@ struct Report {
 };
 BOOST_DESCRIBE_STRUCT(Report, (),
                       (id, location_id, location_title, period_start, period_end, time_zone, format, sections, schedule_id, requested_by,
-                       status, error, url, archive_url, auto_send_status, new_reviews, average_rating, response_rate, summary,
+                       status, error, url, archive_url, auto_send_status, last_sent_at, new_reviews, average_rating, response_rate, summary,
                        summary_note, created_at, recipients, deliveries))
 
 using ReportList = Paged<Report>;
