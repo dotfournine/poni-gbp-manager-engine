@@ -69,7 +69,7 @@ protected:
     std::int64_t report(std::int64_t location) {
         return created(post(std::format("/api/locations/{}/reports", location), R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})"));
     }
-    // A new schedule, saved with the location's report settings (D-124); returns its id.
+    // A new schedule, saved with the location's report settings (D-111); returns its id.
     std::int64_t schedule(std::int64_t location) {
         const auto saved = save_report_settings(location, R"({"schedules": [{"id": null, "frequency": "daily", "weekday": null, "month_day": null,
                                                           "time": "09:00", "enabled": true, "auto_send": false, "recipients": ["a@example.com"],

@@ -10,7 +10,7 @@ name: poni-gbp
 services:
   # HTTPS (automatic certificates), the dashboard's static files, and /api
   # forwarded to the engine. The only service reachable from outside.
-  # The web image (Caddy with the built dashboard) is built in the dashboard's
+  # The web image (Caddy with the built web app) is built outside this
   # repository; the Caddyfile is this repository's, mounted over the image's.
   caddy:
     image: ${PONI_IMAGE_PREFIX:-poni-gbp}-web:${PONI_WEB_IMAGE_TAG:-${PONI_IMAGE_TAG:-latest}}
@@ -87,8 +87,9 @@ services:
       PONI_SIGNIN_DOMAIN: ${PONI_SIGNIN_DOMAIN:-heyponi.com}
       PONI_SIGNIN_OAUTH_CLIENT_ID: ${PONI_SIGNIN_OAUTH_CLIENT_ID:-}
       PONI_SIGNIN_OAUTH_CLIENT_SECRET: ${PONI_SIGNIN_OAUTH_CLIENT_SECRET:-}
-      # The web OAuth client through which the GBP managing account and the
-      # sending mailbox are connected on the dashboard's status page (D-079).
+      # The web OAuth client through which the GBP managing account, the
+      # sending mailbox and the Workspace administrator are connected on the
+      # dashboard's status page (D-079, D-106).
       PONI_CONNECTIONS_OAUTH_CLIENT_ID: ${PONI_CONNECTIONS_OAUTH_CLIENT_ID:-}
       PONI_CONNECTIONS_OAUTH_CLIENT_SECRET: ${PONI_CONNECTIONS_OAUTH_CLIENT_SECRET:-}
       # A new location's time zone from Google Places (D-109); the engine refuses
@@ -113,7 +114,7 @@ services:
       PONI_LLM_ANTHROPIC_BASE_URL: ${PONI_LLM_ANTHROPIC_BASE_URL:-}
       PONI_LLM_ANTHROPIC_API_KEY: ${PONI_LLM_ANTHROPIC_API_KEY:-}
       PONI_LLM_ANTHROPIC_PROTOCOL: ${PONI_LLM_ANTHROPIC_PROTOCOL:-}
-      # Notifications are sent from this mailbox (connect it once on the status page).
+      # The display name on email; the address is the mailbox connected on the status page (D-100).
       PONI_EMAIL_FROM_NAME: ${PONI_EMAIL_FROM_NAME:-PONI GBP Manager}
       # Reports (D-085, D-104): the public bucket the pages of reports and the
       # media of local posts are put in. Empty: no report is built and no photo

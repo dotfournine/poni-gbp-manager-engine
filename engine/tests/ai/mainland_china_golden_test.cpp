@@ -1,11 +1,7 @@
-// fixtures/mainland_china_golden.json holds one made-up location whose
-// replies may be Chinese with Mainland China phrasing, its Chinese variant
-// zh-CN (D-107), and the fingerprint captured for it, recaptured once for the
-// wording of D-107 points 9 to 11 and once more for D-113, the writer's output
-// without a note to staff. Its fingerprint is
-// recaptured only by a change that alters a reply prompt on purpose, as
-// ReplySettingsGolden's are; like that file it holds its own industry and
-// model setups, so the knowledge base does not touch it.
+// fixtures/mainland_china_golden.json: one made-up location whose Chinese
+// variant is zh-CN (D-107), and its fingerprint, recaptured only as
+// ReplySettingsGolden's are. It holds its own industry and model setups, so
+// the knowledge base does not touch it.
 //
 // The other branch no golden renders, a reply language other than en, zh
 // and es, cannot be reached: the settings' check accepts only those three

@@ -419,7 +419,7 @@ TEST_F(Notifications, AJobThatFailsForGoodCallsTheFailureHook) {
     EXPECT_THAT(reported, testing::ElementsAre("always.fails: broken"));
 }
 
-// X4: a job whose lock expires on its last attempt is given up on by the scheduler, and reported the same way.
+// A job whose lock expires on its last attempt is given up on by the scheduler, and reported the same way.
 TEST_F(Notifications, AJobWhoseLockExpiresOnItsLastAttemptCallsTheFailureHook) {
     std::vector<std::string> reported;
     const jobs::FailureHook hook = [&](jobs::Job job, std::string error) -> boost::asio::awaitable<void> {
@@ -438,7 +438,6 @@ TEST_F(Notifications, AJobWhoseLockExpiresOnItsLastAttemptCallsTheFailureHook) {
     EXPECT_THAT(reported, testing::ElementsAre("runs.long: lock expired: the worker stopped or the job ran too long"));
 }
 
-// CORE-3: what the engine raises for a job given up on.
 TEST_F(Notifications, AJobGivenUpOnIsASystemProblemOncePerKindAndDay) {
     rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     const auto give_up = [&](std::string kind, std::int64_t id) {
@@ -460,7 +459,6 @@ TEST_F(Notifications, AJobGivenUpOnIsASystemProblemOncePerKindAndDay) {
     EXPECT_EQ(channel_.sent.size(), 2u) << "the next day it is reported again";
 }
 
-// CORE-3: what a refresh of the GBP token comes to.
 TEST_F(Notifications, AGbpTokenThatStopsWorkingIsOnTheStatusPageAndReportedOnceADay) {
     rule("system_problem", std::nullopt, {"ops@heyponi.com"});
     const auto refreshed = [&](std::optional<std::string> error) {

@@ -172,7 +172,7 @@ TEST_F(Bodies, NullClearsWhatCanBeEmptyAndAMemberLeftOutStays) {
     // A day the calendar lacks is no day.
     EXPECT_EQ(patch_current(spa_path(), R"({"analyze_from": "2026-02-30"})").status, 400u);
     EXPECT_EQ(patch_current(spa_path(), R"({"analyze_from": "June"})").status, 400u);
-    // A client has none of these any more (D-102).
+    // A client has none of these (D-102).
     expect_refused(patch(client_path(), R"({"industry_key": "wellness"})"), "industry_key", "a client's industry");
     expect_refused(post("/api/clients", R"({"email": "owner@example.com", "name": "Another", "analyze_from": null})"), "analyze_from", "a client's start day");
 
@@ -180,7 +180,7 @@ TEST_F(Bodies, NullClearsWhatCanBeEmptyAndAMemberLeftOutStays) {
     EXPECT_EQ(json(patch_current(spa_path(), R"({"posting_enabled": true})")).at("client_id").as_int64(), spa_client_);
     EXPECT_TRUE(json(patch_current(spa_path(), R"({"client_id": null})")).at("client_id").is_null());
     expect_refused(patch(spa_path(), R"({"posting_enabled": null})"), "posting_enabled", "the kill switch");
-    // How often reviews are polled is the engine's setting, not the location's (D-112).
+    // How often reviews are polled is the engine's setting, not the location's (D-037 point 5).
     expect_refused(patch(spa_path(), R"({"review_poll_interval_s": 600})"), "review_poll_interval_s", "the old poll interval");
 }
 
@@ -270,11 +270,11 @@ TEST_F(Bodies, APostsContentTravelsWhole) {
 }
 
 TEST_F(Bodies, MembersOfAnotherBodyAreNotTaken) {
-    // Each of these was ignored until D-092: the caller believed it was saved.
+    // Each of these, if ignored, would let the caller believe it was saved (D-092).
     expect_refused(post("/api/reply-drafts/999999999/reject", R"({"reason": "x", "note": "y"})"), "note", "a note on a draft's rejection");
     expect_refused(patch("/api/notification-rules/999999999", R"({"enabled": true, "location_id": 3})"), "location_id", "a rule's location");
     expect_refused(patch("/api/notification-rules/999999999", R"({"event_type": "escalation"})"), "event_type", "a rule's event");
-    // A schedule travels whole inside the report settings (D-111, D-124): a missing member and one it does not have
+    // A schedule travels whole inside the report settings (D-111): a missing member and one it does not have
     // are each refused, by name, its id among them, which a new schedule sends as null.
     const std::string schedule = R"({"frequency": "daily", "weekday": null, "month_day": null, "time": "09:00", "enabled": false,
                                      "auto_send": false, "recipients": [])";

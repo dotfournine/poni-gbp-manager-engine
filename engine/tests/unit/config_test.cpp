@@ -49,7 +49,7 @@ TEST(Config, DefaultsPointAtTheDevDatabase) {
     EXPECT_FALSE(c->migrations_dir.empty());
 }
 
-// X4: a job that runs longer than the lock timeout is handed to another worker and runs twice.
+// A job that runs longer than the lock timeout is handed to another worker and runs twice.
 TEST(Config, TheJobLockTimeoutOutlastsTheLongestJob) {
     const auto c = load_config(env_of({}), std::nullopt);
     ASSERT_TRUE(c) << c.error();
@@ -140,7 +140,7 @@ TEST(Config, Phase1DefaultsAreSafeForLocalDevelopment) {
     EXPECT_EQ(c->app_session_ttl, 24h * 90) << "the phone app's session (D-095)";
     EXPECT_EQ(c->app_session_idle, 24h * 30);
     EXPECT_EQ(c->review_poll_tick, 60s);
-    EXPECT_EQ(c->review_poll_interval, 120s) << "every location's reviews, every two minutes (D-112)";
+    EXPECT_EQ(c->review_poll_interval, 120s) << "every location's reviews, every two minutes (D-037 point 5)";
     EXPECT_EQ(c->review_full_sync_interval, 3600s);
     EXPECT_EQ(c->location_discovery_interval, 900s);
     EXPECT_EQ(c->staff_check_interval, 300s) << "the staff check, every five minutes (D-106 point 4)";
@@ -175,7 +175,7 @@ TEST(Config, TheOldAuthCommandsSettingIsGone) {
     EXPECT_THAT(load_config(env_of({}), file.path()).error(), HasSubstr("unknown setting PONI_AUTH_CALLBACK_PORT"));
 }
 
-// The sending mailbox is the account connected on the status page (D-100): no setting names it any more.
+// The sending mailbox is the account connected on the status page (D-100): no setting names it.
 TEST(Config, TheSendersAddressIsNoSetting) {
     const ConfigFile file("PONI_EMAIL_FROM=gbp@heyponi.com\n");
     EXPECT_THAT(load_config(env_of({}), file.path()).error(), HasSubstr("unknown setting PONI_EMAIL_FROM"));
@@ -215,7 +215,7 @@ TEST(Config, TheOAuthClientsHaveTheirNewNames) {
     }
 }
 
-// The Workspace's unit of role accounts (D-115).
+// The Workspace's unit of role accounts (D-106).
 TEST(Config, TheRoleAccountUnitIsAFullPathBelowTheTop) {
     EXPECT_FALSE(load_config(env_of({}), std::nullopt)->directory_role_account_ou) << "unset: nobody is a role account";
     EXPECT_EQ(load_config(env_of({{"PONI_DIRECTORY_ROLE_ACCOUNT_OU", " /Role Accounts "}}), std::nullopt)->directory_role_account_ou,
@@ -371,7 +371,7 @@ TEST(Config, TheGoogleMockMustBeOnThisMachine) {
     }
 }
 
-// ---- the server of the public folder, in development (D-105) -----------------------------
+// ---- the server of the public folder, in development (D-104 point 15) -----------------------------
 
 TEST(Config, APublicFolderMayBeServedOnThisMachine) {
     const auto unserved = load_config(env_of({{"PONI_PUBLIC_BUCKET", "/tmp/poni-public"}}), std::nullopt);

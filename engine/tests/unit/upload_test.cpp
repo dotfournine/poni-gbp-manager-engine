@@ -142,7 +142,7 @@ TEST(ImageInfo, TheFirstLimitBrokenIsNamedInOneOrder) {
     }
 }
 
-// ---- what a video is (D-090) -----------------------------------------------------------------
+// ---- what a video is (D-101 point 6) -----------------------------------------------------------------
 
 TEST(VideoInfo, AnMp4SaysItsLengthAndItsSizeInItsHeaders) {
     const auto info = domain::inspect_video(test::video_file());

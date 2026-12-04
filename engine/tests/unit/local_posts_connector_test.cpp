@@ -1,6 +1,6 @@
 // The local posts connector against a scripted HTTP client and sanitized
-// answers of Google's (fixtures/local-post*.json, from the spike on PONI's
-// own profile): what it asks, how it reads the answers, and that a create
+// answers of Google's (fixtures/local-post*.json, read from PONI's own
+// profile): what it asks, how it reads the answers, and that a create
 // and an update are never repeated by the connector. No update was ever sent
 // to Google (D-099): its answers here are a post as Google returns one.
 

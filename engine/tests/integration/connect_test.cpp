@@ -269,7 +269,7 @@ TEST_F(Connect, TheManagingAccountIsCheckedEncryptedStoredAndAuditedInThePersons
     ASSERT_TRUE(credentials);
     EXPECT_EQ(credentials->refresh_token, kRefreshToken);
     EXPECT_EQ(credentials->client_id, "client-id.apps.googleusercontent.com");
-    // Encrypted at rest (D-043): neither the token nor the client secret is readable in the row.
+    // Encrypted at rest (D-100 point 5): neither the token nor the client secret is readable in the row.
     const auto row = value<std::string>("SELECT ciphertext FROM credentials WHERE name = 'gbp'");
     EXPECT_THAT(row, Not(HasSubstr(std::string(kRefreshToken))));
     EXPECT_THAT(row, Not(HasSubstr(std::string(kClientSecret))));
@@ -737,7 +737,6 @@ TEST_F(Connect, AgainstTheGoogleMockTheWorkspaceGoesToTheMocksConsentPage) {
     EXPECT_EQ(started.param("redirect_uri"), "http://localhost:5173/api/connections/workspace/callback");
 }
 
-// CORE-3: what the engine's token sources load.
 TEST_F(Connect, TheTokenSourcesLoadWhatWasConnected) {
     const auto load = [&](const core::SecretBox* box, std::string_view account) {
         return await(http::stored_credentials(db(), box, account)());

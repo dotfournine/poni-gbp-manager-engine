@@ -12,19 +12,16 @@
 # Node.js and `npm ci` in api/ on the host.
 #
 # `serve` and `contract` run against a throwaway database of their own,
-# poni_test_serve_<pid> or poni_test_contract_<pid>, made when the script
-# starts and dropped when it exits, with
-# development sign-in on: the contract check signs in and writes test rows,
-# which must never land in the app's database. The tests make and drop
-# databases of their own on the development server, as they do natively, so
-# the server keeps nothing but the app's database, poni_gbp.
+# poni_test_serve_<pid> or poni_test_contract_<pid>, dropped when the script
+# exits: the contract check signs in and writes test rows, which must never
+# land in the app's database, poni_gbp.
 #
 # Environment:
 #   PONI_SKIP_IMAGE_BUILD=1   use the existing poni-gbp-toolchain image (CI builds it with a cache)
 #   PONI_VCPKG_CACHE=<dir>    host directory for vcpkg's binary cache (default: a Docker volume)
 #   PONI_LINUX_HTTP_PORT      host port for `serve` (default 8081)
 #   PONI_LLM_DASHSCOPE_BASE_URL, PONI_LLM_DASHSCOPE_API_KEY   for `ai-live`: the provider's address and key (it calls the LLM,
-#                             about 120 requests). PONI_AI_LIVE_MODEL picks another model
+#                             two requests per corpus case). PONI_AI_LIVE_MODEL picks another model
 #   PONI_BUILD_JOBS=<n>       parallel compiles (default 4). If the compiler is "Killed", the
 #                             container ran out of memory: use 2, or give Docker more than 4 GB
 set -euo pipefail
@@ -37,8 +34,7 @@ if [[ "${PONI_SKIP_IMAGE_BUILD:-0}" != "1" ]]; then
   "${compose[@]}" build engine-linux
 fi
 
-# The throwaway database of `serve` and `contract`, and what goes when the script exits.
-# Every throwaway database on the server is named poni_test_*; the only other one is the app's, poni_gbp.
+# Every throwaway database on the server is named poni_test_*.
 database="poni_test_${command}_$$"
 container=""
 cleanup() {

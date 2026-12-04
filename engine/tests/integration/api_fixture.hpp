@@ -146,7 +146,7 @@ protected:
         return save_bundle(reply_settings_path(location), members);
     }
     static std::string report_settings_path(std::int64_t location) { return std::format("/api/locations/{}/report-settings", location); }
-    // The report settings as their PUT sends them (D-124): what their GET answers, without the members of each
+    // The report settings as their PUT sends them (D-111): what their GET answers, without the members of each
     // schedule that only the engine sets.
     static boost::json::object report_settings_input(boost::json::object served) {
         for (auto& schedule : served.at("schedules").as_array()) {

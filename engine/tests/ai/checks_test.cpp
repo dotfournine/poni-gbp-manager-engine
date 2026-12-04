@@ -1,7 +1,7 @@
 // Every mechanical check with fixed inputs (architecture section 10): clean
 // replies pass all of them, and a reply with a link, an email address or a
 // phone number fails the check that exists for it. The checks are plain
-// code since D-058; what they no longer catch is asserted here too.
+// code (D-058); what they do not catch is asserted here too.
 
 #include "ai_fixture.hpp"
 #include "domain/reply_checks.hpp"
@@ -107,7 +107,7 @@ TEST_F(Checks, EmailAddressesFail) {
                               "Thanks! Write to hello＠ludream.example."}) {
         EXPECT_THAT(check(kSpa, reply).failed(), Contains("no_email")) << reply;
     }
-    // An "@" that isn't an address, and an address spelled out in words (not caught any more, D-058).
+    // An "@" that isn't an address, and an address spelled out in words (not caught, D-058).
     EXPECT_THAT(check(kSpa, "Thank you! See you @ the spa soon.").failed(), Not(Contains("no_email")));
     EXPECT_THAT(check(kSpa, "Thank you! Write to hello [at] ludream dot example.").failed(), Not(Contains("no_email")));
 }
@@ -161,7 +161,7 @@ TEST_F(Checks, TheReplyMustBeInTheTargetLanguage) {
     EXPECT_THAT(check(kBuffet, "Thank you so much for your wonderful review! Hope to welcome you back soon.", "zh").failed(), Contains("language_match"));
 }
 
-// D-056: nothing converts or verifies a Chinese reply's script any more.
+// Nothing converts or verifies a Chinese reply's script (D-056).
 TEST_F(Checks, TheScriptOfAChineseReplyIsNotChecked) {
     // One Simplified character (为) in a Traditional reply passes as the model wrote it.
     const auto report = check(kSpa, "謝謝您的五星好評！很開心您喜歡我們的環境和頭療體驗，期待下次再为您服務。", "zh");

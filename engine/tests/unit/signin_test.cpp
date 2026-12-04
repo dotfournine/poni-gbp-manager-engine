@@ -39,7 +39,7 @@ boost::json::object with(std::string_view key, boost::json::value value) {
 }
 
 // An ID token as Google's token endpoint returns one. Nothing checks its
-// signature (D-091 point 12), so the third part is not one.
+// signature (D-033 point 3), so the third part is not one.
 std::string id_token(const boost::json::object& token_claims) {
     return core::base64url_encode(R"({"alg":"RS256","kid":"k1","typ":"JWT"})") + "." +
            core::base64url_encode(boost::json::serialize(token_claims)) + "." + core::base64url_encode("not a signature");
@@ -130,7 +130,7 @@ TEST_F(GoogleProvider, RedeemsACodeAndVerifiesTheIdToken) {
     }
 }
 
-// D-091 point 12: the signature of the ID token is not checked, because the
+// D-033 point 3: the signature of the ID token is not checked, because the
 // token is the token endpoint's own answer to the engine's code exchange.
 // What the token claims is checked as before, and so is who may sign in.
 TEST_F(GoogleProvider, ATokenIsStillRefusedForWhatItClaims) {

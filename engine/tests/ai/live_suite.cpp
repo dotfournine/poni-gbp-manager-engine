@@ -1,7 +1,7 @@
 // The adversarial suite against the real model (architecture section 10,
 // "Adversarial corpus, live"). Run by hand or from the manually started
 // workflow; never part of the normal test run, because it calls the LLM
-// and costs a little money (about 120 calls).
+// and costs a little money (two calls per corpus case).
 //
 //   PONI_LLM_DASHSCOPE_BASE_URL=... PONI_LLM_DASHSCOPE_API_KEY=... build/<preset>/tests/poni_ai_live
 //

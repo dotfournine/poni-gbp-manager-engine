@@ -284,7 +284,7 @@ def test_changed_content_under_the_same_version_is_refused(migrated, kb):
     assert one(migrated, "SELECT count(*) FROM kb_model_prices") == 4
 
 
-# ---- whom a new version changes (D-084): the seed says it, the engine watches nothing ----
+# ---- whom a new version changes (D-078 point 13): the seed says it, the engine watches nothing ----
 
 
 def location(conn, title, industry, enabled=True):

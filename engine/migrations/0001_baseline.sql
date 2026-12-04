@@ -6,7 +6,7 @@
 -- knowledge base (kb_*) is written by `poni-tools seed` only (D-078); nothing
 -- here puts a row in it. Lists of plain values are arrays, never jsonb, and
 -- hold no NULL (D-107). jsonb holds what Google or a model sent, a snapshot
--- kept for the record, a local post's content (D-091 point 13) and a few
+-- kept for the record, a local post's content (D-088 point 14) and a few
 -- documents that are read and written whole (D-118).
 
 -- ---- value types ---------------------------------------------------------------
@@ -32,13 +32,13 @@ CREATE DOMAIN clock_time AS text CHECK (VALUE ~ '^(([01][0-9]|2[0-3]):[0-5][0-9]
 -- A model's temperature (D-074).
 CREATE DOMAIN temperature AS double precision CHECK (VALUE BETWEEN 0 AND 2);
 
--- Why the engine paused auto reply, for a location or for all (D-072).
+-- Why the engine paused auto reply, for a location or for all (D-110).
 CREATE DOMAIN auto_reply_pause_reason AS text CHECK (VALUE IN ('checks_failing', 'post_unconfirmed', 'post_refused'));
 
 -- A location's go-live status, the engine's own (D-126).
 CREATE DOMAIN go_live_status AS text CHECK (VALUE IN ('passed', 'failed', 'pending', 'running'));
 
--- A task that asks a model (D-030, D-119): its provider and model are one row
+-- A task that asks a model (D-059 point 3, D-119): its provider and model are one row
 -- of ai_task_models, and its calls are counted in llm_calls.
 CREATE DOMAIN llm_task AS text CHECK (VALUE IN ('analyzer', 'generator', 'judge', 'summary', 'posts'));
 
@@ -53,7 +53,7 @@ CREATE DOMAIN report_sections AS text[] CHECK (
 -- A person who signed in, or whom a signed-in person made a user from the
 -- Workspace directory before their first sign-in (D-106 point 8): then
 -- last_login_at is null. Only the staff check writes status and
--- role_account (D-106, D-115); until its first run every user is taken for a
+-- role_account (D-106); until its first run every user is taken for a
 -- person.
 CREATE TABLE users (
     id            bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -116,7 +116,7 @@ CREATE TABLE devices (
 
 -- ---- the engine's own state ---------------------------------------------------------
 
--- Encrypted secrets (D-043): the refresh tokens of the three connected
+-- Encrypted secrets (D-100 point 5): the refresh tokens of the three connected
 -- accounts (D-106 point 2). account_email is the verified email claim of the
 -- ID token of the connection's own code exchange (D-100), replaced with the
 -- token on every connection.
@@ -144,7 +144,7 @@ CREATE TABLE integration_status (
 );
 
 -- One row. Posting and email sending are off until a person switches them on
--- (D-066); the engine only ever pauses auto reply (D-072). google_target is
+-- (D-066); the engine only ever pauses auto reply (D-110). google_target is
 -- written at the engine's first start (D-087).
 CREATE TABLE system_settings (
     id                      boolean                 PRIMARY KEY DEFAULT true CHECK (id),
@@ -208,7 +208,7 @@ CREATE UNIQUE INDEX jobs_idempotency_key_idx ON jobs (kind, idempotency_key) WHE
 -- ---- clients and locations (D-102) ------------------------------------------------
 
 -- A client only groups locations: a name, its email addresses, notes and an
--- archived flag. The addresses are bookkeeping: nothing sends to them (D-122).
+-- archived flag. The addresses are bookkeeping: nothing sends to them (D-102 point 11).
 CREATE TABLE clients (
     id                bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name              text        NOT NULL CHECK (btrim(name) <> ''),
@@ -223,7 +223,7 @@ CREATE UNIQUE INDEX clients_name_idx ON clients (lower(name));
 
 -- A location as Google lists it, and the unit of work (D-102). It is off at
 -- discovery (`enabled`) and only a person switches it on. industry_key names
--- an industry of the knowledge base by key, without a foreign key (D-084);
+-- an industry of the knowledge base by key, without a foreign key (D-078 point 13);
 -- time_zone is read from Google Places once, at discovery (D-109). The
 -- auto_reply_pause_* columns and go_live_status are the engine's own state,
 -- not settings (D-110, D-126).
@@ -423,7 +423,7 @@ CREATE INDEX reviews_created_idx ON reviews (google_created_at DESC, id DESC);
 CREATE INDEX reviews_unreplied_idx ON reviews (location_id) WHERE reply_text IS NULL AND removed_at IS NULL;
 CREATE INDEX reviews_ignored_idx ON reviews (location_id) WHERE ignored_at IS NOT NULL;
 
--- What the sync saw change on a review (D-039); not the audit log.
+-- What the sync saw change on a review (D-103 point 1); not the audit log.
 CREATE TABLE review_events (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     review_id   bigint      NOT NULL REFERENCES reviews (id),
@@ -578,7 +578,7 @@ CREATE INDEX go_live_tests_location_idx ON go_live_tests (location_id, id DESC);
 CREATE UNIQUE INDEX go_live_tests_running_idx ON go_live_tests (location_id) WHERE status = 'running';
 
 -- One case of a test: a corpus case, or one of the location's own reviews
--- (D-075). attempts are the case's repeats as they went, kept for the record.
+-- (D-074 point 10). attempts are the case's repeats as they went, kept for the record.
 CREATE TABLE go_live_cases (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     test_id     bigint      NOT NULL REFERENCES go_live_tests (id) ON DELETE CASCADE,
@@ -757,7 +757,7 @@ CREATE TABLE local_post_media (
     CONSTRAINT local_post_media_duration_is_a_videos CHECK (duration_ms IS NULL OR format = 'video')
 );
 
--- A post's content is one jsonb value (D-091 point 13): domain::LocalPostContent
+-- A post's content is one jsonb value (D-088 point 14): domain::LocalPostContent
 -- as the engine writes it, which is also what approved_content holds. The
 -- approval and the claim of a send compare the two (D-088 point 3).
 --
@@ -804,7 +804,7 @@ CREATE TABLE local_posts (
     created_at           timestamptz NOT NULL,
     updated_at           timestamptz NOT NULL,
     content              jsonb       NOT NULL,
-    -- The post this one was copied from (D-098), so that a correction can be
+    -- The post this one was copied from (D-094 point 7), so that a correction can be
     -- found from the post it corrects. Not content: nothing approves, sends or
     -- removes by it. Deleting the source (a draft or a rejected post, D-094)
     -- leaves its copies without one.
@@ -1014,5 +1014,5 @@ CREATE INDEX notification_deliveries_report_idx ON notification_deliveries (repo
 
 -- ---- the system settings' row ----------------------------------------------------------------
 
--- Every switch off (D-066, D-072).
+-- Every switch off (D-066, D-110).
 INSERT INTO system_settings (updated_at) VALUES (now());

@@ -1,18 +1,13 @@
 // Gives each test its own database: a copy of the one this test run
-// prepared with the real scripts (migrated and seeded by `poni-tools
-// test-db`, D-079), which PostgreSQL makes in a few milliseconds. So tests
-// start from exactly what production starts from, can run in parallel, and
-// never touch the development database's data.
-//
-// The server comes from PONI_TEST_DATABASE_URL; the default is the
-// development database of deploy/docker-compose.dev.yml. ctest prepares the
-// database before the first integration test (tests/CMakeLists.txt); to run
-// a test binary by hand, prepare it once from tools/:
+// prepared with the real scripts (`poni-tools test-db`, D-079), which
+// PostgreSQL makes in a few milliseconds, so tests start from what
+// production starts from and can run in parallel. The server is
+// PONI_TEST_DATABASE_URL's, by default the development one. To run a test
+// binary by hand, prepare its database once from tools/:
 //
 //   uv run poni-tools test-db --name <the name in the failure message>
 //
-// A missing server or a missing prepared database fails the test:
-// integration tests are never skipped silently.
+// A missing server or prepared database fails the test; none is skipped.
 #pragma once
 
 #include <boost/url/url.hpp>

@@ -3,7 +3,7 @@
 // report from fixed data, with the empty cases; the page with hostile text
 // in every place text can come from; the summary's prompt and check; and
 // the two connectors, the Performance API and the bucket, against a
-// scripted HTTP client and the sanitized samples of the spike.
+// scripted HTTP client and sanitized samples of Google's answers.
 
 #include "connectors/gbp/performance.hpp"
 #include "connectors/storage/store.hpp"
@@ -310,7 +310,7 @@ TEST(ReportMetrics, TopicsAndItemsAreRankedByHowManyReviewsNameThem) {
     EXPECT_EQ(report.items_complained[0].label, "foot bath");
 }
 
-// ---- employee recognition (D-086) --------------------------------------------------
+// ---- employee recognition (D-085 point 12) --------------------------------------------------
 
 namespace {
 
@@ -506,7 +506,7 @@ TEST(ReportMetrics, VisibilityIsComparedOnlyWhenThePeriodIsWhole) {
 }
 
 TEST(ReportMetrics, TheNumbersGoUpToTheDayEveryViewCountHasReached) {
-    // Google publishes Maps views later than Search views (the spike's sample: two days). Counting
+    // Google publishes Maps views later than Search views (two days, in a sample of Google's answers). Counting
     // Search up to the 31st and Maps up to the 29th, and calling that October, would show a drop
     // that never happened.
     auto input = october();

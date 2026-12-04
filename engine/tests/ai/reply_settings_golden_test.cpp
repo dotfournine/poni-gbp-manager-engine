@@ -1,26 +1,14 @@
-// fixtures/reply_settings_golden.json was captured on 2026-11-20 with the
-// engine as it was before reply settings became one complete row per
-// location: made-up clients and locations, and for each location the
-// settings it resolved to and the fingerprint of that. Its settings follow
-// the domain types: they were converted once to the content and reply
-// bundles of D-107, each case naming the location's title, which is how the
-// business is named now, and its fingerprints were recaptured once for the
-// wording of D-107 points 9 to 11 and once more for D-113, the writer's output
-// without a note to staff. Its fingerprints are recaptured only by a change
-// that alters a reply prompt on purpose, named in the decision record. It
-// holds everything it needs (the industries, the models), so a later version
-// of the knowledge base does not touch it.
+// fixtures/reply_settings_golden.json: made-up locations, their settings and
+// the fingerprints they give. The captured settings still give the captured
+// fingerprints, so no prompt, model request or check limit changed (D-117
+// point 5). It holds its own industries and models, so a later version of
+// the knowledge base does not touch it. Its fingerprints are recaptured only
+// by a change that alters a reply prompt on purpose, named in the decision
+// record; its settings follow the domain types.
 //
-// The test below: the captured settings still give the captured
-// fingerprints, so no prompt, model request or check limit changed. That a
-// code change which alters a prompt for unchanged settings fails a test
-// rests on this file (D-091 point 10).
-//
-// fixtures/reply_language_signoff_golden.json holds one made-up spa for each
-// branch of the writer's language text and of its sign-off line (D-107
-// points 9 and 11), with the sentence the branch renders, captured with that
-// wording; its fingerprints were recaptured once for D-113, and are recaptured
-// under the same rule.
+// fixtures/reply_language_signoff_golden.json: one made-up spa per branch of
+// the writer's language text and sign-off line (D-107 points 9 and 11), with
+// the sentence the branch renders, under the same rule.
 
 #include "ai_fixture.hpp"
 #include "domain/go_live.hpp"

@@ -3,7 +3,7 @@
     knowledge-<version>.tar.gz        for example knowledge-20261115.tar.gz
 
 The version is the one the files name (manifest.json), which starts with the
-day it was made (D-084). The owner publishes by hand, from a clean checkout
+day it was made (D-078 point 13). The owner publishes by hand, from a clean checkout
 of `main`, and an archive is never replaced; production names the archive it
 wants in poni.env, and its seed step downloads it, compares the version
 inside with the name, checks it again and seeds.

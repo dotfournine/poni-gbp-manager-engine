@@ -1,4 +1,4 @@
-// Auto reply (D-069, D-072, D-110) over a real PostgreSQL and
+// Auto reply (D-069, D-110) over a real PostgreSQL and
 // a fake Google: the one way a reply is posted without a person, and every
 // way it is stopped. Posting itself (the claim, the PUT, the confirmation)
 // is covered by posting_test.cpp; here the draft arrives there by the
@@ -270,7 +270,7 @@ TEST_F(AutoReply, ASeverityFlagNeverAutoReplies) {
     EXPECT_TRUE(gbp_.puts.empty());
 }
 
-// The posting window holds back automatic replies only (D-076). A serious
+// The posting window holds back automatic replies only (D-110 point 2). A serious
 // review raises its escalation and its alert the moment it is analyzed,
 // whatever the hour at the location.
 TEST_F(AutoReply, AnEscalationIsRaisedAtAnyHourOutsideThePostingWindowToo) {
@@ -860,7 +860,7 @@ TEST_F(AutoReply, OnlyFailuresInARowPauseAndHowManyIsTheLocationsSetting) {
     llm_.generator = link;
     drafted("r4");
     drafted("r5");
-    EXPECT_EQ(location_value(spa_, "auto_reply_paused_at"), "") << "a good reply in between starts the count again (D-076)";
+    EXPECT_EQ(location_value(spa_, "auto_reply_paused_at"), "") << "a good reply in between starts the count again (D-110 point 2)";
     drafted("r6");
     EXPECT_NE(location_value(spa_, "auto_reply_paused_at"), "") << "the third in a row";
 
@@ -998,10 +998,10 @@ TEST_F(AutoReply, ARefusedApprovedPostPausesNothing) {
 TEST_F(AutoReply, SwitchingOnNeedsNoFirstPostByAPersonButNothingGoesOutBeforeAGoLivePass) {
     EXPECT_EQ(reply_value(spa_, "auto_reply_enabled"), "false") << "off until a person switches it on";
     EXPECT_EQ(reply_value(spa_, "auto_reply_min_stars"), "5") << "five stars only unless a person chooses four (D-110)";
-    EXPECT_EQ(reply_value(spa_, "auto_reply_daily_cap"), "100") << "the default (D-076)";
+    EXPECT_EQ(reply_value(spa_, "auto_reply_daily_cap"), "100") << "the default (D-110 point 2)";
     EXPECT_EQ(reply_value(spa_, "auto_reply_pause_after_failures"), "3");
 
-    // No reply approved by a person has been published, and the switch moves all the same (D-076).
+    // No reply approved by a person has been published, and the switch moves all the same (D-110 point 2).
     ASSERT_EQ(count("reply_posts"), 0);
     const auto on = save(spa_, R"({"auto_reply_enabled": true})");
     ASSERT_TRUE(on) << on.error().message;
@@ -1034,7 +1034,7 @@ TEST_F(AutoReply, SwitchingOnNeedsNoFirstPostByAPersonButNothingGoesOutBeforeAGo
 TEST_F(AutoReply, TheSettingsAreCheckedBeforeAnythingIsStored) {
     EXPECT_THAT(save(spa_, R"({"auto_reply_daily_cap": 0})").error().message, HasSubstr("auto_reply_daily_cap"));
     EXPECT_THAT(save(spa_, R"({"auto_reply_daily_cap": 5000})").error().message, HasSubstr("auto_reply_daily_cap"));
-    EXPECT_TRUE(save(spa_, R"({"auto_reply_daily_cap": 500})")) << "up to 1000 (D-076)";
+    EXPECT_TRUE(save(spa_, R"({"auto_reply_daily_cap": 500})")) << "up to 1000 (D-110 point 2)";
     EXPECT_THAT(save(spa_, R"({"auto_reply_pause_after_failures": 0})").error().message, HasSubstr("auto_reply_pause_after_failures"));
     EXPECT_THAT(save(spa_, R"({"auto_reply_pause_after_failures": 50})").error().message, HasSubstr("auto_reply_pause_after_failures"));
     EXPECT_THAT(save(spa_, R"({"auto_reply_min_stars": 3})").error().message, HasSubstr("4 or 5"));
@@ -1120,7 +1120,7 @@ TEST_F(AutoReply, EveryLocationShowsItsAutoReply) {
     set_zone(spa_, "Mars/Olympus");
     EXPECT_THAT(shown(spa_).timing_problem.value_or(""), HasSubstr("'Mars/Olympus' is not known on this server"));
 
-    // A location whose reply settings row is missing is a fault, shown and never covered by a default (D-121).
+    // A location whose reply settings row is missing is a fault, shown and never covered by a default (D-110 point 6).
     exec(std::format("DELETE FROM reply_settings WHERE location_id = {}", spa_));
     pqxx::work tx{conn()};
     const auto listed = repo::list_locations(tx, {}, clock_.now());
@@ -1133,7 +1133,7 @@ TEST_F(AutoReply, EveryLocationShowsItsAutoReply) {
     EXPECT_EQ(faulty.timing_problem, "The location's reply settings can't be read.");
 }
 
-// The two resumes lift their own pause and no other (D-072).
+// The two resumes lift their own pause and no other (D-110).
 TEST_F(AutoReply, TheGlobalResumeLiftsOnlyTheGlobalPauseAndALocationsOnlyItsOwn) {
     tx([&](pqxx::work& tx) {
         ASSERT_TRUE(repo::pause_auto_reply(tx, spa_, repo::kPausePostUnconfirmed, "x", clock_.now()));

@@ -68,7 +68,7 @@ class Knowledge:
         }
 
     def version(self) -> str:
-        """The version the files name: the day they were made, "YYYYMMDD" or "YYYYMMDD-N" (D-084)."""
+        """The version the files name: the day they were made, "YYYYMMDD" or "YYYYMMDD-N" (D-078 point 13)."""
         return str(self.manifest["version"])
 
     def content_hash(self) -> str:

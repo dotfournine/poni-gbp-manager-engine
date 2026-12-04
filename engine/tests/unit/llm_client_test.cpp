@@ -215,7 +215,6 @@ TEST_F(LlmClient, WithoutAddressOrKeyNothingIsSent) {
     EXPECT_TRUE(http_.requests.empty());
 }
 
-// D-059: several providers at once; each call names the one it goes to.
 TEST_F(LlmClient, ACallGoesToTheProviderItNamesWithThatProvidersKey) {
     auto llm = client({.providers = {{"dashscope", {"https://dashscope.example/compatible-mode/v1", "key-d"}},
                                      {"openai", {"https://openai.example/v1", "key-o"}}}});

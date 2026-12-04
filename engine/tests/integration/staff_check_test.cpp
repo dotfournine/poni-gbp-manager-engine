@@ -516,7 +516,7 @@ TEST_F(StaffCheck, NothingConnectedReadsNothingAndRecordsNothing) {
     const auto sam = add_user("200", "sam@example.com", "Sam Staff");
     exec("DELETE FROM credentials WHERE name = 'workspace'");
     run();
-    // A connection without an address (stored before D-100) is none either.
+    // A connection without an address is none either (D-100).
     exec("INSERT INTO credentials (name, ciphertext, key_id, created_at, updated_at) VALUES ('workspace', 'x', 'k', now(), now())");
     run();
 

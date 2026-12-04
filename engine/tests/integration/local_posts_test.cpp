@@ -274,7 +274,6 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     EXPECT_EQ(log[1].at("actor").as_string(), "staff@heyponi.com");
 }
 
-// D-108: a draft is saved and deleted only against the ETag of the content the person read.
 TEST_F(LocalPosts, ADraftIsSavedAndDeletedOnlyAgainstItsCurrentEtag) {
     const auto id = json(post(std::format("/api/locations/{}/local-posts", spa_), kStandard)).at("id").as_int64();
     const auto target = std::format("/api/local-posts/{}", id);
@@ -465,7 +464,7 @@ TEST_F(LocalPostMedia, WhatGoogleWouldNotTakeIsRefusedAndNothingIsStored) {
     EXPECT_EQ(store_.puts, 0);
 }
 
-// ---- a post's video (D-090) ---------------------------------------------------------------------
+// ---- a post's video (D-101 point 6) ---------------------------------------------------------------------
 
 TEST_F(LocalPostMedia, AVideoGoesIntoThePublicBucketExactlyAsItWasUploaded) {
     // As a phone writes it: the movie box at the end, a sound track first, upright. The upload says
@@ -683,7 +682,7 @@ TEST_F(LocalPosts, NothingIsOnItsWayToGoogleWithoutAnApprovalOfItsContent) {
 }
 
 TEST_F(LocalPosts, TheTableKeepsAPostsPartsTogether) {
-    // The content is one value (D-091 point 13): a button, an event and a repeat are each whole or absent in it.
+    // The content is one value (D-088 point 14): a button, an event and a repeat are each whole or absent in it.
     // What the table still holds it to: a kind, the one spelling of a time, and an upload that exists.
     const std::string base = "origin, status, content";
     auto event = test::standard("Hello.");
@@ -1216,7 +1215,7 @@ TEST_F(LocalPosts, TheListFiltersBySeveralStatusesAndGoogleStates) {
     }
 }
 
-// ---- the phone app's second round (D-098) ---------------------------------------------------------
+// ---- the phone app's second round (D-094) ---------------------------------------------------------
 
 TEST_F(LocalPosts, TheListIsOldestFirstWithOrderAscAndPagesTheSameWayBack) {
     const auto old_google = insert_local_post(buffet_, "origin, status, content, google_resource_name, google_state, google_created_at",
@@ -1750,7 +1749,7 @@ TEST_F(LocalPostRefresh, GooglesPostIsStoredAndReturned) {
     EXPECT_EQ(count("local_posts"), 1);
 }
 
-// Decision 3 of 2026-12-03: the edit form is built from the refresh's answer, and its tag is the one the edit is saved against.
+// The edit form is built from the refresh's answer, and its tag is the one the edit is saved against.
 TEST_F(LocalPostRefresh, AnEditIsSavedAgainstTheTagOfTheRefreshItWasWrittenFrom) {
     const auto id = made_at_google("Open late on Fridays.");
     const auto opened = seen(id);

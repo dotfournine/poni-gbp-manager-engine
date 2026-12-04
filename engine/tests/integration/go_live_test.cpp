@@ -1,4 +1,4 @@
-// The go-live test (D-074, D-075) over a real PostgreSQL, a scripted model
+// The go-live test (D-074) over a real PostgreSQL, a scripted model
 // and a fake Google: a configuration may auto reply only after it has passed,
 // a change of anything that is tested takes the pass away until the change
 // is taken back or tested, and a test itself posts nothing, switches nothing
@@ -821,7 +821,7 @@ TEST_F(GoLive, AChangeDuringATestCancelsItAndStartsANewOneOfTheNewConfiguration)
 }
 
 // The same when the change is a person's save of the location's content settings (D-107). The save itself starts
-// nothing and cancels nothing: the running test notices, where it compares its fingerprint (D-077 point 3).
+// nothing and cancels nothing: the running test notices, where it compares its fingerprint (D-074 point 13).
 TEST_F(GoLive, ASaveOfTheSettingsDuringATestIsNoticedByTheTestAndNotByTheSave) {
     review(kSpa, "own1", "FIVE", praise());
     const auto test_id = started(spa_);
@@ -937,7 +937,7 @@ TEST_F(GoLive, ATestAsksTheModelsExactlyWhatThePipelineAsks) {
                 EXPECT_EQ(sent(request), sent(asked));
                 EXPECT_EQ(request.location_id, asked.location_id);
             }
-            // A rating without text never auto replies, so the test leaves it out (D-075, D-110).
+            // A rating without text never auto replies, so the test leaves it out (D-074 point 10, D-110).
             const bool tested_case = asked.review_id != without_text;
             EXPECT_EQ(in_the_test, tested_case ? static_cast<std::size_t>(domain::kGoLiveRepeats) : 0u) << asked.task;
         }
@@ -1127,7 +1127,7 @@ TEST_F(GoLive, AConfigurationThatPassedIsNotTestedAgain) {
     EXPECT_EQ(read_test(tested(buffet_)).status, "passed");
 }
 
-// The newest pass or fail decides (D-077 point 1): an inconclusive or cancelled test after a pass leaves it standing,
+// The newest pass or fail decides (D-074 point 11): an inconclusive or cancelled test after a pass leaves it standing,
 // so the gate stays open and a new test of the same configuration is refused.
 TEST_F(GoLive, APassStillBlocksAStartAfterAnInconclusiveOrCancelledTest) {
     const auto refused = [&] {
@@ -1204,7 +1204,7 @@ TEST_F(GoLive, TakingASettingBackDuringATestBringsBackThePassWithoutANewTest) {
 // overridden: the case reads the test again under the lock and finds nothing to do.
 TEST_F(GoLive, ACancelThatCommitsWhileACaseWaitsForTheLocationLeavesNoRestart) {
     const auto test_id = started(spa_);
-    // A change the case would otherwise answer with a new test (D-077).
+    // A change the case would otherwise answer with a new test (D-074).
     set_reply(spa_, R"({"temperature": 0.25})");
     const auto case_id = value<std::int64_t>(std::format("SELECT min(id) FROM go_live_cases WHERE test_id = {}", test_id));
 
@@ -1247,14 +1247,11 @@ TEST_F(GoLive, ACaseThatFinishesWhileAPersonStartsATestWaitsForTheLocation) {
     EXPECT_EQ(test_value(test_id, "status"), "passed");
 }
 
-// ---- a new version of the knowledge base (D-078 point 7, D-084) ----------------------------
+// ---- a new version of the knowledge base (D-078 point 7, D-078 point 13) ----------------------------
 
-// The seed is poni-tools' business. The engine keeps nothing of the knowledge
-// base in memory, so a new version is in effect with the next read. One that
-// changes what the analyzer is told about an industry changes the
-// fingerprint of that industry's locations, and the gate does the rest: no
-// watcher, no notification. `poni-tools seed` names those locations to the
-// person who seeds.
+// A new version that changes what the analyzer is told about an industry
+// changes the fingerprint of its locations, and the gate does the rest: no
+// watcher, no notification.
 TEST_F(GoLive, ANewKnowledgeVersionThatChangesAProfileStopsAutoReplyUntilATestPasses) {
     switch_on(spa_);
     switch_on(buffet_);
@@ -1409,7 +1406,6 @@ TEST_F(GoLive, ARetestOfAPassedConfigurationStopsAScheduledAutoReply) {
     EXPECT_EQ(draft(draft_id, "status"), "draft");
 }
 
-// A retest that ends without a result leaves the earlier pass standing, whoever ends it.
 TEST_F(GoLive, ARetestThatEndsWithoutAResultBringsBackThePass) {
     tested(spa_);
     new_corpus();

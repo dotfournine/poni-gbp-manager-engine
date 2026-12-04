@@ -585,7 +585,6 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
     EXPECT_EQ(audited("notification_rule.create") + audited("notification_rule.update") + audited("notification_rule.delete"), 4);
 }
 
-// D-108: a rule is changed and removed only against the ETag of what the person read.
 TEST_F(RepliesApi, ARuleIsChangedAndRemovedOnlyAgainstItsCurrentEtag) {
     const auto created = post("/api/notification-rules", R"({"event_type": "escalation", "recipients": ["team@heyponi.com"]})");
     ASSERT_EQ(created.status, 201u) << created.body;
@@ -715,7 +714,7 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(etag(location_path, browser_), location_tag);
 
     // A person switches auto reply on. No reply approved by a person has been
-    // published, and it is not refused (D-076): the go-live test is the safeguard.
+    // published, and it is not refused (D-110 point 2): the go-live test is the safeguard.
     posting(true);
     const auto on = save_reply_settings(spa_, R"({"auto_reply_enabled": true})");
     ASSERT_EQ(on.status, 200u) << on.body;
@@ -790,7 +789,7 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(audited("location.auto_reply_disabled"), 1);
 }
 
-// A location carries copies of three reply settings and the switch as its state (D-121), so a list needs no read of each
+// A location carries copies of three reply settings and the switch as its state (D-110 point 6), so a list needs no read of each
 // location's settings.
 TEST_F(RepliesApi, TheLocationShowsAutoReplysSettingsAsTheReplySettingsHaveThem) {
     constexpr std::array<std::pair<const char*, const char*>, 3> kCopied{

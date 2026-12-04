@@ -171,7 +171,7 @@ protected:
                          repo::kGmailCredential));
     }
 
-    // A whole schedule's input (D-111, D-124): a new daily one at 09:00, on, to one recipient, with the location's
+    // A whole schedule's input (D-111): a new daily one at 09:00, on, to one recipient, with the location's
     // sections, and `rest` ("member": value, ...) laid over it.
     static boost::json::object schedule_object(const std::string& rest) {
         auto body = boost::json::parse(R"({"id": null, "frequency": "daily", "weekday": null, "month_day": null, "time": "09:00", "enabled": true,
@@ -319,7 +319,7 @@ TEST_F(Reports, AReportCountsTheReviewsOfItsLocationAndPeriodInTheLocationsTimeZ
     EXPECT_EQ(count("audit_log WHERE action = 'report.create' AND actor = 'staff@heyponi.com'"), 1);
 }
 
-// Which item types are people is read from the seeded profile (D-086): the
+// Which item types are people is read from the seeded profile (D-085 point 12): the
 // wellness profile's "therapist" is one, its "treatment" is not.
 TEST_F(Reports, NamedStaffAreListedApartFromTheItems) {
     const auto a = add_review(chelsea_, "s1", 5, "2026-10-05T15:00:00Z", "Anna was wonderful");
@@ -626,7 +626,7 @@ TEST_F(Reports, HostileReviewTextIsTextOnThePage) {
 TEST_F(Reports, NothingOfAReportIsServedWithoutASession) {
     add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
     generate(chelsea_);
-    // The routes of reports, from the router's table: the 7 there are since the schedules joined the settings (D-124),
+    // The routes of reports, from the router's table: the 7 there are since the schedules joined the settings (D-111),
     // and every one added since.
     EXPECT_GE(expect_session_and_csrf({"/reports", "/report-settings"}, R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})"), 7u);
     // There is no route for a token at all: the engine does not host reports' pages.
@@ -2067,7 +2067,7 @@ TEST_F(Reports, AReportWithoutTheSummaryAsksNoModel) {
     EXPECT_THAT(html(id), Not(HasSubstr("class=\"summary\"")));
 }
 
-// The summary starts from the review figures or from visibility (order 14): with neither, there is nothing to summarize,
+// The summary starts from the review figures or from visibility: with neither, there is nothing to summarize,
 // however the models are set up.
 TEST_F(Reports, AReportWithOnlyTopicsAndTheSummaryIsNotSummarized) {
     exec("UPDATE ai_settings SET enabled = true");
@@ -2103,7 +2103,7 @@ TEST_F(Reports, AReportWithoutTheReviewsSectionShowsNoSeriousIssues) {
     EXPECT_EQ(report(id).at("new_reviews").as_int64(), 1);
 }
 
-// ---- a location's report schedules, inside its report settings (D-111 point 3, D-124) ----------
+// ---- a location's report schedules, inside its report settings (D-111) ----------
 
 namespace {
 

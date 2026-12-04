@@ -172,7 +172,7 @@ TEST(Gate, ThreeStarsOrFewerNeverAutoReplyWhateverTheMinimum) {
 TEST(Settings, ATestClientIsTheDefaultsItsTemplateAndWhatItSets) {
     const test::KnowledgeFiles seed;
     const auto spa = seed.client("wellness");
-    // Taking the template left its label and description as the writer's base style (D-080).
+    // Taking the template left its label and description as the writer's base style (D-107 point 12).
     EXPECT_THAT(spa.settings.content.base_style, testing::StartsWith("Warm and casual. Friendly and upbeat"));
     // The business is named by its title (D-107).
     EXPECT_EQ(spa.business_name, "Willow Moon Head Spa");

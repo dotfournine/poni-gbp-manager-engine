@@ -225,7 +225,7 @@ TEST_F(AnalysisApi, ALocationsIndustryIsSetAndChecked) {
 // A location names its industry by key and the engine reads that profile from
 // the knowledge base every time. A new version that no longer has the
 // industry leaves the location as it is and unanalyzed until it is given another
-// industry or its own comes back (D-078 point 5, D-084).
+// industry or its own comes back (D-078 point 5, D-078 point 13).
 TEST_F(AnalysisApi, ALocationWhoseIndustryLeftTheKnowledgeBaseIsNotAnalyzedAndSaysSo) {
     set_industry(spa_, "wellness");
     const auto id = store("r1", "FIVE", "Lovely!");
@@ -389,7 +389,6 @@ TEST_F(AnalysisApi, ABundleIsChangedOnlyAgainstItsCurrentEtag) {
     }
 }
 
-// A save is checked against the limits; a refused one changes nothing.
 TEST_F(AnalysisApi, ASaveIsCheckedAgainstTheLimits) {
     const auto refused = [&](const http::Response& response, std::string_view what) {
         EXPECT_EQ(response.status, 400u) << what;
@@ -495,7 +494,7 @@ TEST_F(AnalysisApi, EveryListKeepsItsOrder) {
     }
 }
 
-// Taking a voice template is the dashboard filling the form from the knowledge base and saving (D-080).
+// Taking a voice template is the dashboard filling the form from the knowledge base and saving (D-107 point 12).
 TEST_F(AnalysisApi, TakingAVoiceTemplateIsAnOrdinarySave) {
     ASSERT_EQ(save_content_settings(spa_, R"({"audience": "Office workers", "words_to_avoid": ["cheap"]})").status, 200u);
     boost::json::object family;
@@ -611,7 +610,6 @@ TEST_F(AnalysisApi, TheModelPerTaskIsASetting) {
     EXPECT_EQ(audited("ai_settings.update"), 2);
 }
 
-// D-108: the settings change only against the ETag of what the person read.
 TEST_F(AnalysisApi, TheSettingsChangeOnlyAgainstTheirCurrentEtag) {
     const auto read_tag = etag("/api/ai/settings", browser_);
     const auto without = patch("/api/ai/settings", R"({"batch_size": 7})");

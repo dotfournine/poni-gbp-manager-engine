@@ -113,7 +113,7 @@ def directory_users() -> list[dict]:
 
     Ids are 21 decimal digits, the form a Google account's id has. The owner is a delegated administrator and no
     super administrator (Google's isAdmin), the kind of account the engine's connection is meant to be made with.
-    The role account is in the unit the engine never offers as an assignee (D-115).
+    The role account is in the unit the engine never offers as an assignee (D-106).
     """
 
     def user(number: int, email: str, given: str, family: str, *, delegated: bool = False, unit: str = "/") -> dict:

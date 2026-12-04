@@ -18,7 +18,7 @@ from pathlib import Path
 
 import psycopg
 
-# Shared by every process that migrates this database: "ponigbp" + 1, as the engine used it.
+# Shared by every process that migrates this database: "ponigbp" + 1.
 ADVISORY_LOCK_KEY = 0x706F6E69_67627001
 
 _FILE_NAME = re.compile(r"^(\d{4})_([a-z0-9_]+)\.sql$")

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds three production images (engine, tools, backup) for both x86_64
-# and arm64 (D-034), so the same tag runs on either kind of VM.
+# and arm64 (D-001 point 5), so the same tag runs on either kind of VM.
 #
 #   deploy/build-images.sh                    build for this machine only, into the local Docker
 #   deploy/build-images.sh --push PREFIX      build both architectures and push

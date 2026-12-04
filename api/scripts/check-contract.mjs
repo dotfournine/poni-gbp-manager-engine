@@ -199,7 +199,7 @@ async function etagOf(path) {
 const ifMatch = (etag) => ({ "if-match": etag });
 // A tag no stored thing has: what a client sends back after someone else changed the thing.
 const staleTag = `"${"0".repeat(64)}"`;
-// A schedule of the report settings as their PUT sends it (D-124): without what only the engine sets.
+// A schedule of the report settings as their PUT sends it (D-111): without what only the engine sets.
 const scheduleInput = ({ location_id, location_title, last_run_on, created_at, updated_at, ...input }) => input;
 // A change of `path` without If-Match is a 428, and with a tag that is not the stored one a 412; neither changes anything (D-108).
 async function expectGuarded(specPath, method, path, body) {
@@ -372,7 +372,7 @@ try {
         check(`POST ${path}/copy`, "/api/local-posts/{id}/copy", "POST", copy);
         if (copy.status === 201) {
           copyPath = `/api/local-posts/${copy.json.id}`;
-          // The source now lists its copy (D-098).
+          // The source now lists its copy (D-094 point 7).
           check(`GET ${path} (copied)`, "/api/local-posts/{id}", "GET", await call("GET", path));
         }
       } finally {
@@ -483,7 +483,7 @@ try {
   check("POST /api/locations/0/local-post-suggestions", "/api/locations/{id}/local-post-suggestions", "POST", await call("POST", "/api/locations/0/local-post-suggestions", { body: { topic_type: "standard", language_code: "en", brief: "Only a check.", summary: "", title: null } }));
   // Not an image: refused before anything is stored (or, without a public bucket, because there is none).
   check("POST /api/local-post-media (not an image)", "/api/local-post-media", "POST", await call("POST", "/api/local-post-media", { body: "not an image" }));
-  // The first bytes of a video file and nothing a length or a size could be read from (D-090): refused the same way.
+  // The first bytes of a video file and nothing a length or a size could be read from (D-101 point 6): refused the same way.
   check("POST /api/local-post-media (not a video)", "/api/local-post-media", "POST", await call("POST", "/api/local-post-media", { body: "\u0000\u0000\u0000\u0018ftypisom\u0000\u0000\u0000\u0000isomavc1 and nothing more" }));
   check("POST /api/local-posts/0/remove", "/api/local-posts/{id}/remove", "POST", await call("POST", "/api/local-posts/0/remove"));
   check("POST /api/local-posts/0/copy", "/api/local-posts/{id}/copy", "POST", await call("POST", "/api/local-posts/0/copy"));
@@ -543,7 +543,7 @@ try {
   // Here each is read, saved back as it is, saved with a change, and put back. Every location has all three from its
   // discovery (D-102), and only the seeded location's are saved: between the change and the putting back, a real
   // location's replies would be drafted under the check's words, and a go-live test running there would be
-  // cancelled and started again (D-077).
+  // cancelled and started again (D-074).
   const bundles = [
     {
       name: "content-settings",
@@ -563,7 +563,7 @@ try {
     },
     {
       // Only html until PDF reports exist; the 400s carry a current If-Match, since the header and the tag are
-      // checked before the change's own limits (D-108 point 3). The document carries the location's schedules (D-124),
+      // checked before the change's own limits (D-108 point 3). The document carries the location's schedules (D-111),
       // sent without what only the engine sets in each.
       name: "report-settings",
       input: (json) => ({ ...json, schedules: (json?.schedules ?? []).map(scheduleInput) }),
@@ -823,7 +823,7 @@ try {
         if (refused.status !== 409 || refused.json?.error?.code !== code) fail(name, `expected the refusal ${code}, got ${refused.status}: ${refused.text.slice(0, 300)}`);
       }
     }
-    // The location's report schedules (D-111, D-124): made, changed and removed by saves of its report settings, each
+    // The location's report schedules (D-111): made, changed and removed by saves of its report settings, each
     // against the current If-Match. The schedule is never on with auto_send: the check sends nothing.
     const settingsPath = `/api/locations/${locationId}/report-settings`;
     const settingsSpec = "/api/locations/{id}/report-settings";

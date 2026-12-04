@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  # The engine on both architectures (D-034) with clang, the compiler
-  # production ships (D-028).
+  # The engine on both architectures (D-001 point 5) with clang, the compiler
+  # production ships (D-001 point 3).
   # Each job runs engine/scripts/linux.sh, the same script developers run
   # locally: build in the Ubuntu toolchain container, unit and integration
   # tests against PostgreSQL, then the OpenAPI contract check.

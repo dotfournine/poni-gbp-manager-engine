@@ -1,5 +1,5 @@
 {
- "_comment": "Captured on 2026-11-26 from the engine with the wording of D-107 points 9 to 11 (order 10): one made-up spa per branch of the writer's language text (zh-TW, zh-HK, Chinese not set, en-CA, English not set) and of its sign-off line (the signature only, the name only, both, neither), each otherwise the zh-CN golden's settings, with the sentence its branch renders and the fingerprint captured for it. Never regenerate this file: a code change that breaks the test changed a prompt for settings that did not change. Every fingerprint was recaptured once, on purpose, when the writer stopped being asked for a note to staff (D-113).",
+ "_comment": "One made-up spa per branch of the writer's language text (zh-TW, zh-HK, Chinese not set, en-CA, English not set) and of its sign-off line (the signature only, the name only, both, neither), each otherwise the zh-CN golden's settings, with the sentence its branch renders and its fingerprint. Never regenerate this file: its fingerprints are recaptured only by a change that alters a reply prompt on purpose, named in the decision record.",
  "industry": {
   "key": "wellness",
   "label": "Wellness",

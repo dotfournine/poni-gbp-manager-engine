@@ -14,7 +14,7 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$",
       "maxLength": 60,
-      "description": "A voice template to start from, as a client that adopts one does."
+      "description": "A voice template to start from, as a location's settings take one."
     },
     "content": {
       "$ref": "settings.schema.json#/$defs/contentLayer"

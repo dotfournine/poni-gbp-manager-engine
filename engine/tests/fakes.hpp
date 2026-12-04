@@ -169,7 +169,7 @@ inline gbp::Review make_review(std::string_view account_id, std::string_view loc
 
 // One GBP managing account held in memory. Lists are served newest first in
 // pages, like Google does. A reply that is put is accepted and then held
-// back, as Google does for a few minutes (spike B6): reads show it only
+// back, as Google does for a few minutes: reads show it only
 // after publish_held().
 class FakeGbp final : public gbp::Reader, public gbp::ReplyWriter {
 public:

@@ -250,7 +250,7 @@ TEST_F(Analysis, TheOriginalTextIsAnalyzedNotGooglesTranslation) {
     EXPECT_THAT(user, HasSubstr("Muy buena comida"));
     EXPECT_THAT(user, Not(HasSubstr("Translated by Google")));
     EXPECT_THAT(user, Not(HasSubstr("Very good food")));
-    // Gangnam replies in the review's language (the owner's open answer, as a setting).
+    // Gangnam replies in the review's language (a setting).
     const auto stored = review(id);
     EXPECT_EQ(stored.draft->language, "es");
     EXPECT_EQ(stored.draft->route, "auto_reply");
@@ -591,7 +591,7 @@ TEST_F(Analysis, TheSweepStopsWhenThereIsNothingToDoOrNoModel) {
 // Stored reply settings that can't be read (a field of the wrong type, a
 // field that is missing, no row at all) are a fault in the data, which the
 // check of a save and the defaults written at discovery prevent. Nothing is filled in from
-// a default (D-093), and it is not one of the states above that are skipped
+// a default (D-107), and it is not one of the states above that are skipped
 // in silence: the job fails and says so, so that it is retried and then
 // reported, and no model is asked.
 TEST_F(Analysis, ReplySettingsThatCannotBeReadFailTheJobInsteadOfBeingSkipped) {

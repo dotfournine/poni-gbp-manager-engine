@@ -67,7 +67,7 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg \
 # ---- runtime -------------------------------------------------------------------
 FROM ubuntu:${UBUNTU} AS runtime
 # ca-certificates: the engine loads the OS CA bundle for outbound HTTPS.
-# tzdata: posting windows are in each location's local time (D-071).
+# tzdata: posting windows are in each location's local time (D-110).
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --no-create-home --shell /usr/sbin/nologin poni

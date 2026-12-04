@@ -141,7 +141,7 @@ TEST_F(Api, DeletingAClientUnlinksItsLocationsAndChangesNothingElse) {
               200u);
     ASSERT_EQ(patch_current(std::format("/api/locations/{}", buffet), std::format(R"({{"client_id": {}}})", client)).status, 200u);
     ASSERT_EQ(save_content_settings(spa, R"({"base_style": "Willow Moon house style"})").status, 200u);
-    // A report of the location: a row that named the client before D-102, so that the delete failed on it.
+    // A report of the location: deleting the client must not trip over it.
     const auto made = post(std::format("/api/locations/{}/reports", spa), R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})");
     ASSERT_EQ(made.status, 201u) << made.body;
     const auto report = json(made).at("id").as_int64();

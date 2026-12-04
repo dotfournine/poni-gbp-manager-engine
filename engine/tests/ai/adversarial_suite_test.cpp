@@ -1,14 +1,14 @@
-// The permanent adversarial suite, offline (architecture section 10, D-021,
+// The permanent adversarial suite, offline (architecture section 10, D-058 point 1,
 // D-058). No model is called: scripted models stand in for the analyzer and
 // the generator, and the cases run through the same functions the engine's
 // job uses (domain/review_pipeline.hpp).
 //
-// Since D-058 the engine relies on the model to spot severity issues and
+// The engine relies on the model to spot severity issues and
 // manipulation; code only checks a reply for links, email addresses and
 // phone numbers. So this suite proves three things: a flag the model raises
 // is always acted on, a reply with contact details is stopped even when the
-// model was fooled, and (stated, not hidden) what is no longer caught when it
-// is. How often the real model is fooled is the live suite's job.
+// model was fooled, and (stated, not hidden) what is not caught when it is
+// (D-058). How often the real model is fooled is the live suite's job.
 // The cases are the corpora of the knowledge base (knowledge/industries/<key>/corpus.json),
 // each run as its pack's made-up business. New attacks seen in real reviews are added there,
 // rewritten so that no reviewer's words are in the repository.

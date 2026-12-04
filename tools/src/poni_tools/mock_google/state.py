@@ -335,7 +335,7 @@ class MockGoogle:
         }
 
     def directory_user(self, user_id: str) -> Answer:
-        """users.get by id only: Google also takes an address, but the engine never sends one."""
+        """users.get by id. The engine never sends it: its outbound client takes only the list (D-106 point 3)."""
         with self.lock:
             user = self._directory_find("id", user_id)
             if user is None or user["deleted"]:
@@ -593,7 +593,7 @@ class MockGoogle:
             return {"id": user_id}
 
     def move_directory_user(self, user_id: str, form: dict) -> dict:
-        """Puts a user into another organizational unit: the engine leaves out those under /Role Accounts (D-115)."""
+        """Puts a user into another organizational unit: the engine leaves out those under /Role Accounts (D-106)."""
         path = str(form.get("org_unit_path") or "").strip()
         if not re.fullmatch(r"/([^/]{1,60}(/[^/]{1,60})*)?", path):
             raise PortalError('A unit\'s path starts with "/", as "/" or "/Role Accounts".')

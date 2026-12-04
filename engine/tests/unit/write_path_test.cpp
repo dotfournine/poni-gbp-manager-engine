@@ -1,12 +1,7 @@
 // The engine's ways out, against a scripted HTTP client and the real
-// outbound client: the four requests that change something at Google (a
-// reply to a review, the create of a local post, the delete of a local
-// post, the edit of a local post), each of which the client refuses to send
-// anywhere else; the copy and the delete of a report's page in the public
-// bucket (D-104), which go to that bucket and nowhere else; the one read
-// of Google's Admin SDK, the list of users (D-106); the one read of Google
-// Places, a place's time zone (D-109); the one read of Google's media hosts,
-// a post's photo (D-114); and the email the Gmail channel builds.
+// outbound client: each request CLAUDE.md lists as allowed at Google, Cloud
+// Storage and Apple goes to its own address and nowhere else; and the email
+// the Gmail channel builds.
 
 #include "connectors/gbp/writer.hpp"
 #include "connectors/notify/gmail.hpp"

@@ -516,7 +516,7 @@ TEST_F(SyncTest, ALocationIsPolledAgainAfterTheDefaultInterval) {
     EXPECT_EQ(gbp_.batch_calls, 2);
 }
 
-// One interval for every location, the engine's setting (D-112): after a poll and after a failed one.
+// One interval for every location, the engine's setting (D-037 point 5): after a poll and after a failed one.
 TEST_F(SyncTest, ThePollIntervalOfTheSettingsDecidesWhenTheNextPollIsDue) {
     sync_.emplace(db(), clock_, gbp_, places_, queue(), jobs::SyncOptions{.review_poll_interval = 300s});
     const auto spa = enabled_spa();
@@ -643,7 +643,7 @@ TEST_F(SyncTest, ANotifiedReviewThatIsGoneIsMarkedRemoved) {
     await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
     EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync", "removed:notification"));
 
-    // Notified and gone before we ever saw it (spike B7): nothing to store, and not an error.
+    // Notified and gone before we ever saw it: nothing to store, and not an error.
     await(sync_->ingest_notification("accounts/111/locations/9001/reviews/never-seen"));
     EXPECT_EQ(count("reviews"), 2);
 }
