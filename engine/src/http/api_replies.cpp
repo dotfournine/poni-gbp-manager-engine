@@ -168,6 +168,9 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    read_choice(query, "status", repo::kEscalationStatuses, filter.status, bad);
                    filter.location_id = query.integer("location_id", bad);
                    filter.assignee_id = query.integer("assignee_id", bad);
+                   std::string sort;  // one key for now: checked, nothing to choose
+                   read_choice(query, "sort", repo::kEscalationSorts, sort, bad);
+                   read_order(query, filter.descending, bad);
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
                    co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_escalations(tx, filter); }));
                });

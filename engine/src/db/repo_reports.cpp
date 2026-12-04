@@ -443,7 +443,9 @@ model::ReportList list_reports(pqxx::transaction_base& tx, const ReportFilter& f
     const auto base = where.bind(std::string(link_base));
     if (filter.location_id) where.add("p.location_id = " + where.bind(*filter.location_id));
     if (!filter.status.empty()) where.add("p.status = " + where.bind(filter.status));
-    return db::page<model::Report>(tx, report_select(base), std::move(where), "p.id DESC", filter.page,
+    // One key, in either direction; the id breaks ties, so that paging is stable both ways.
+    const std::string_view direction = filter.descending ? "DESC" : "ASC";
+    return db::page<model::Report>(tx, report_select(base), std::move(where), std::format("p.created_at {0}, p.id {0}", direction), filter.page,
                                    db::FilledLater{"recipients", "deliveries"});
 }
 

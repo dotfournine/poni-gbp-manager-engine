@@ -114,7 +114,9 @@ model::EscalationList list_escalations(pqxx::transaction_base& tx, const Escalat
     if (!filter.status.empty()) where.add(std::format("e.status = {}", where.bind(filter.status)));
     if (filter.location_id) where.add(std::format("r.location_id = {}", where.bind(*filter.location_id)));
     if (filter.assignee_id) where.add(std::format("e.assignee_id = {}", where.bind(*filter.assignee_id)));
-    auto page = db::page<model::Escalation>(tx, case_select(), where, "e.opened_at DESC, e.id DESC", filter.page, kReview);
+    // One key, in either direction; the id breaks ties, so that paging is stable both ways.
+    const std::string_view direction = filter.descending ? "DESC" : "ASC";
+    auto page = db::page<model::Escalation>(tx, case_select(), where, std::format("e.opened_at {0}, e.id {0}", direction), filter.page, kReview);
     page.items = with_reviews(tx, std::move(page.items));
     return page;
 }

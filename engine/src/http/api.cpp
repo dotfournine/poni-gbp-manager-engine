@@ -148,10 +148,7 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    read_choice(query, "route", repo::kDraftRoutes, filter.route, bad);
                    read_choice(query, "draft_status", repo::kDraftStatuses, filter.draft_status, bad);
                    read_choice(query, "sort", repo::kReviewSorts, filter.sort, bad);
-                   if (const auto order = query.get("order")) {
-                       if (*order != "asc" && *order != "desc") bad = true;
-                       filter.descending = *order == "desc";
-                   }
+                   read_order(query, filter.descending, bad);
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
                    co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_reviews(tx, filter); }));
                });
