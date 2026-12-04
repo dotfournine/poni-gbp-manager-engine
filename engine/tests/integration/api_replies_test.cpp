@@ -452,6 +452,46 @@ TEST_F(RepliesApi, EscalationsAreListedAssignedAndClosed) {
     EXPECT_EQ(audited("escalation.close"), 1);
 }
 
+TEST_F(RepliesApi, EscalationsAreOrderedByOpenedAtEitherWayAndPageTheSameWayBack) {
+    llm_.analyzer = FakeLlm::always(kSevere);
+    for (const auto* review : {"a", "b", "c", "d"}) draft_for(review);
+    const auto ids = [&](const std::string& query) {
+        std::vector<std::int64_t> out;
+        for (const auto& item : read("/api/escalations" + query).at("items").as_array()) out.push_back(item.at("id").as_int64());
+        return out;
+    };
+    auto by_id = ids("");
+    ASSERT_EQ(by_id.size(), 4u);
+    std::ranges::sort(by_id);
+    // The middle two opened at the same moment: the id decides between them, in both directions.
+    const auto [oldest, tie_low, tie_high, newest] = std::array{by_id[1], by_id[2], by_id[3], by_id[0]};
+    exec(std::format("UPDATE escalations SET opened_at = '2026-11-01T00:00:00Z' WHERE id = {}", oldest));
+    exec(std::format("UPDATE escalations SET opened_at = '2026-11-02T00:00:00Z' WHERE id IN ({}, {})", tie_low, tie_high));
+    exec(std::format("UPDATE escalations SET opened_at = '2026-11-03T00:00:00Z' WHERE id = {}", newest));
+
+    const std::vector<std::int64_t> newest_first{newest, tie_high, tie_low, oldest};
+    const std::vector<std::int64_t> oldest_first(newest_first.rbegin(), newest_first.rend());
+    EXPECT_EQ(ids(""), newest_first) << "without `sort` and `order`, as before";
+    EXPECT_EQ(ids("?sort=opened_at&order=desc"), newest_first);
+    EXPECT_EQ(ids("?order=asc"), oldest_first);
+    EXPECT_EQ(ids("?sort=opened_at&order=asc"), oldest_first);
+
+    // The tie sits across the page boundary: each page holds one of the two, in both directions.
+    for (const auto& [order, expected] : {std::pair{"asc", oldest_first}, std::pair{"desc", newest_first}}) {
+        std::vector<std::int64_t> paged;
+        for (const auto* page : {"1", "2"}) {
+            const auto items = ids(std::format("?order={}&per_page=2&page={}", order, page));
+            paged.insert(paged.end(), items.begin(), items.end());
+        }
+        EXPECT_EQ(paged, expected) << order;
+    }
+    EXPECT_EQ(ids("?order=asc&status=open&per_page=1"), (std::vector<std::int64_t>{oldest})) << "with a filter and paging";
+
+    for (const auto* bad : {"?sort=created_at", "?sort=id", "?order=up", "?order=ASC"}) {
+        EXPECT_EQ(get(std::string("/api/escalations") + bad, browser_).status, 400u) << bad;
+    }
+}
+
 TEST_F(RepliesApi, ADisabledAssigneeStaysAssignedAndShowsSo) {
     llm_.analyzer = FakeLlm::always(kSevere);
     draft_for("hurt", "ONE", "The therapist pressed so hard that my neck has hurt for a week.");

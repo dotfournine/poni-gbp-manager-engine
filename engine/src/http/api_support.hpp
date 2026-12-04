@@ -219,6 +219,14 @@ void read_choice(const QueryParams& query, std::string_view name, const Allowed&
     }
 }
 
+// `order`, asc or desc: `descending` takes it if present, and `bad` is set if it is anything else.
+inline void read_order(const QueryParams& query, bool& descending, bool& bad) {
+    if (const auto order = query.get("order")) {
+        if (*order != "asc" && *order != "desc") bad = true;
+        descending = *order == "desc";
+    }
+}
+
 // The same for a list, written "a,b" (OpenAPI's form style, not exploded) or
 // as the parameter repeated: `target` takes every value, and `bad` is set if
 // one is not in `allowed`. An empty value is no value.

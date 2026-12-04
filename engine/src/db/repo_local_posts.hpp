@@ -88,6 +88,10 @@ inline constexpr std::string_view kNoGoogleState = "none";
 inline constexpr std::array<std::string_view, 6> kLocalPostGoogleStateFilter{"processing", "scheduled", "live",
                                                                              "recurring",  "rejected",  kNoGoogleState};
 
+// What the list's `sort` takes: `post_time`, the time Google has for the post
+// (google_created_at) or, before it has one, the time the draft was written (created_at).
+inline constexpr std::array<std::string_view, 1> kLocalPostSorts{"post_time"};
+
 struct LocalPostFilter {
     std::optional<std::int64_t> location_id;
     // Any of these; empty: any. google_states may hold kNoGoogleState.

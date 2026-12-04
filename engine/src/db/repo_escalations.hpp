@@ -37,10 +37,14 @@ OpenedCase open_case_for_flags(pqxx::transaction_base& tx, std::int64_t review_i
 
 inline constexpr std::array<std::string_view, 2> kEscalationStatuses{"open", "closed"};
 
+// What the list's `sort` takes: the case's `opened_at`, then its id.
+inline constexpr std::array<std::string_view, 1> kEscalationSorts{"opened_at"};
+
 struct EscalationFilter {
     std::string status;  // one of kEscalationStatuses; empty: both
     std::optional<std::int64_t> location_id;
     std::optional<std::int64_t> assignee_id;
+    bool descending = true;
     db::Page page;
 };
 

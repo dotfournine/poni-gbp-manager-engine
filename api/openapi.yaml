@@ -1910,7 +1910,9 @@ paths:
       operationId: listReports
       summary: List reports
       description: |
-        Newest first. A report's page is not in the answer; `url` is its
+        Ordered by `created_at`, when the report was asked for, then by `id`:
+        newest first unless `order=asc`, which reverses both, so that paging
+        is stable either way. A report's page is not in the answer; `url` is its
         address. A report in the list has empty `recipients` and
         `deliveries`: `GET /api/reports/{id}` and the answer of a send carry
         them.
@@ -1926,6 +1928,20 @@ paths:
           in: query
           schema:
             $ref: "#/components/schemas/ReportStatus"
+        - name: sort
+          in: query
+          description: The key; one for now. See the description above.
+          schema:
+            type: string
+            enum: [created_at]
+            default: created_at
+        - name: order
+          in: query
+          description: "`desc`: newest first. `asc`: oldest first, the tie-break reversed too."
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -2220,9 +2236,9 @@ paths:
         The posts of every location: drafts, posts the engine sent, and
         posts made in Google's own interface, which the sync finds.
 
-        They are ordered by one key: the time Google created the post, or,
-        for a post Google does not have, the time the draft was written;
-        then by `id`. Newest first unless `order=asc`, which reverses both,
+        They are ordered by one key, `post_time`: the time Google created the
+        post (`google_created_at`), or, for a post Google does not have, the
+        time the draft was written (`created_at`); then by `id`. Newest first unless `order=asc`, which reverses both,
         so that paging is stable either way.
       tags: [local-posts]
       parameters:
@@ -2258,6 +2274,13 @@ paths:
             type: array
             items:
               $ref: "#/components/schemas/LocalPostGoogleStateFilter"
+        - name: sort
+          in: query
+          description: The key; one for now. See the description above.
+          schema:
+            type: string
+            enum: [post_time]
+            default: post_time
         - name: order
           in: query
           description: "`desc`: newest first. `asc`: oldest first. The key is in the description above."
@@ -3139,8 +3162,9 @@ paths:
       operationId: listEscalations
       summary: List escalations
       description: |
-        Reviews on which the analyzer raised a severity flag (FR-6), newest
-        first. An escalation is the simplest form of a case (D-054): opened
+        Reviews on which the analyzer raised a severity flag (FR-6), ordered
+        by `opened_at`, then by `id`: newest first unless `order=asc`, which
+        reverses both, so that paging is stable either way. An escalation is the simplest form of a case (D-054): opened
         by a flag, assigned to one person, closed with a reason.
       tags: [escalations]
       parameters:
@@ -3159,6 +3183,20 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: sort
+          in: query
+          description: The key; one for now. See the description above.
+          schema:
+            type: string
+            enum: [opened_at]
+            default: opened_at
+        - name: order
+          in: query
+          description: "`desc`: newest first. `asc`: oldest first, the tie-break reversed too."
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:

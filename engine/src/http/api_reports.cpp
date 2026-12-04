@@ -82,6 +82,9 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
         bool bad = false;
         filter.location_id = query.integer("location_id", bad);
         filter.status = query.get("status").value_or("");
+        std::string sort;  // one key for now: checked, nothing to choose
+        read_choice(query, "sort", repo::kReportSorts, sort, bad);
+        read_order(query, filter.descending, bad);
         if (!read_page(query, filter.page, bad)) co_return bad_query();
         co_return ok(co_await api.query([filter, link_base](pqxx::work& tx) { return repo::list_reports(tx, filter, link_base); }));
     });

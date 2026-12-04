@@ -144,9 +144,13 @@ void finish_discard(pqxx::transaction_base& tx, std::int64_t report_id, core::Ti
 
 // ---- reading -------------------------------------------------------------------------
 
+// What the list's `sort` takes: the report's `created_at`, then its id.
+inline constexpr std::array<std::string_view, 1> kReportSorts{"created_at"};
+
 struct ReportFilter {
     std::optional<std::int64_t> location_id;
     std::string status;
+    bool descending = true;
     db::Page page;
 };
 

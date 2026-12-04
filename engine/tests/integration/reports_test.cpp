@@ -321,6 +321,45 @@ TEST_F(Reports, AReportCountsTheReviewsOfItsLocationAndPeriodInTheLocationsTimeZ
 
 // Which item types are people is read from the seeded profile (D-085 point 12): the
 // wellness profile's "therapist" is one, its "treatment" is not.
+TEST_F(Reports, TheListIsOrderedByCreatedAtEitherWayAndPagesTheSameWayBack) {
+    const auto oldest = generate(chelsea_, "2026-07-01", "2026-07-31");
+    const auto tie_low = generate(chelsea_, "2026-08-01", "2026-08-31");
+    const auto tie_high = generate(uptown_, "2026-08-01", "2026-08-31");
+    const auto newest = generate(chelsea_, "2026-09-01", "2026-09-30");
+    // Asked for out of id order, and two at the same moment: the id decides between those, in both directions.
+    exec(std::format("UPDATE reports SET created_at = '2026-11-03T00:00:00Z' WHERE id = {}", oldest));
+    exec(std::format("UPDATE reports SET created_at = '2026-11-04T00:00:00Z' WHERE id IN ({}, {})", tie_low, tie_high));
+    exec(std::format("UPDATE reports SET created_at = '2026-11-05T00:00:00Z' WHERE id = {}", newest));
+    const auto ids = [&](const std::string& query) {
+        std::vector<std::int64_t> out;
+        for (const auto& item : read("/api/reports" + query).at("items").as_array()) out.push_back(item.at("id").as_int64());
+        return out;
+    };
+
+    const std::vector<std::int64_t> newest_first{newest, tie_high, tie_low, oldest};
+    const std::vector<std::int64_t> oldest_first(newest_first.rbegin(), newest_first.rend());
+    EXPECT_EQ(ids(""), newest_first) << "without `sort` and `order`, newest first";
+    EXPECT_EQ(ids("?sort=created_at&order=desc"), newest_first);
+    EXPECT_EQ(ids("?order=asc"), oldest_first);
+    EXPECT_EQ(ids("?sort=created_at&order=asc"), oldest_first);
+
+    // The tie sits across the page boundary: each page holds one of the two, in both directions.
+    for (const auto& [order, expected] : {std::pair{"asc", oldest_first}, std::pair{"desc", newest_first}}) {
+        std::vector<std::int64_t> paged;
+        for (const auto* page : {"1", "2"}) {
+            const auto items = ids(std::format("?order={}&per_page=2&page={}", order, page));
+            paged.insert(paged.end(), items.begin(), items.end());
+        }
+        EXPECT_EQ(paged, expected) << order;
+    }
+    EXPECT_EQ(ids(std::format("?order=asc&location_id={}&per_page=2", chelsea_)), (std::vector<std::int64_t>{oldest, tie_low}))
+        << "with a filter and paging";
+
+    for (const auto* bad : {"?sort=period_start", "?sort=id", "?order=up", "?order=ASC"}) {
+        EXPECT_EQ(get(std::string("/api/reports") + bad, browser_).status, 400u) << bad;
+    }
+}
+
 TEST_F(Reports, NamedStaffAreListedApartFromTheItems) {
     const auto a = add_review(chelsea_, "s1", 5, "2026-10-05T15:00:00Z", "Anna was wonderful");
     const auto b = add_review(chelsea_, "s2", 5, "2026-10-06T15:00:00Z", "anna and the head spa");

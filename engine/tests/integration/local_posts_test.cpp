@@ -1244,7 +1244,10 @@ TEST_F(LocalPosts, TheListIsOldestFirstWithOrderAscAndPagesTheSameWayBack) {
     EXPECT_EQ(read("/api/local-posts?order=asc&per_page=2&page=2").at("total").as_int64(), 4);
     EXPECT_EQ(ids("?order=asc&status=draft&location_id=" + std::to_string(spa_)), (std::vector<std::int64_t>{first, last}));
 
-    for (const auto* bad : {"?order=up", "?order=ASC", "?order=asc,desc"}) {
+    EXPECT_EQ(ids("?sort=post_time"), newest_first) << "the one key, named";
+    EXPECT_EQ(ids("?sort=post_time&order=asc"), oldest_first);
+
+    for (const auto* bad : {"?order=up", "?order=ASC", "?order=asc,desc", "?sort=created_at", "?sort=id", "?sort=post_time,id"}) {
         EXPECT_EQ(get(std::string("/api/local-posts") + bad, browser_).status, 400u) << bad;
     }
     EXPECT_EQ(ids("?order="), newest_first) << "an empty value is no value, as for reviews";
