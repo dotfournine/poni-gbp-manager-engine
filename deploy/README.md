@@ -75,7 +75,7 @@ In the Google Cloud console of the project (`poni-gbp`), signed in as someone wh
 
 Then, in the dashboard: **System status → Notification email → Connect**. Pick `gbp@heyponi.com` (or whichever mailbox should send) in Google's account chooser and allow "Send email on your behalf". The engine takes the account that signed in, checks that the permission was granted, and stores the token encrypted under its own name (the GBP token is not touched). Connecting switches no sending on.
 
-Last, in the dashboard: add at least one rule under **Notification rules** (for example event "System problems", all clients, your own address), switch on **Send notification emails** under **Posting and sending**, and press **Send test email** on the **Delivery log** page. The test message should arrive within a few seconds and show as sent in the log.
+Last, in the dashboard: add at least one rule under **Notification rules** (for example event "System problems", all clients, your own address), and switch on **Send notification emails** under **Posting and sending**. Sending is checked with the first real send of a report from the dashboard: it should arrive within a few seconds and show as sent in the **Delivery log**.
 
 The `reports@` send-as alias (FR-7) is not set up: mail comes from `gbp@` itself. Mail is sent from the connected mailbox's own address; an alias would need a way to name it, which is not built.
 

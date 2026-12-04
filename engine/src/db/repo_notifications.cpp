@@ -143,13 +143,6 @@ int emit(pqxx::transaction_base& tx, const NotificationEvent& event, core::TimeP
     return created;
 }
 
-std::optional<std::int64_t> emit_to(pqxx::transaction_base& tx, const NotificationEvent& event, std::string_view recipient,
-                                    core::TimePoint now) {
-    const auto id = insert_delivery(tx, event, std::nullopt, kEmailChannel, recipient, "pending", std::nullopt, to_timestamptz(now));
-    if (id) enqueue_delivery(tx, *id, now);
-    return id;
-}
-
 // ---- the delivery job ------------------------------------------------------------
 
 std::optional<PendingDelivery> begin_delivery(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now) {
@@ -296,12 +289,7 @@ model::NotificationDeliveryList list_deliveries(pqxx::transaction_base& tx, cons
     if (!filter.event_type.empty()) where.add(std::format("d.event_type = {}", where.bind(filter.event_type)));
     if (!filter.status.empty()) where.add(std::format("d.status = {}", where.bind(filter.status)));
     if (filter.escalation_id) where.add(std::format("d.escalation_id = {}", where.bind(*filter.escalation_id)));
-    if (filter.report_id) where.add(std::format("d.report_id = {}", where.bind(*filter.report_id)));
     return db::page<model::NotificationDelivery>(tx, delivery_select(), where, "d.created_at DESC, d.id DESC", filter.page);
-}
-
-std::optional<model::NotificationDelivery> get_delivery(pqxx::transaction_base& tx, std::int64_t id) {
-    return db::row_as<model::NotificationDelivery>(tx, delivery_select() + " WHERE d.id = $1", pqxx::params{id});
 }
 
 // ---- a report's sends ------------------------------------------------------------

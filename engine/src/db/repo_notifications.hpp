@@ -48,15 +48,13 @@ inline constexpr std::string_view kGmailCredential = "gmail";
 inline constexpr std::string_view kEventEscalation = "escalation";
 inline constexpr std::string_view kEventApprovalNeeded = "approval_needed";
 inline constexpr std::string_view kEventSystemProblem = "system_problem";
-inline constexpr std::string_view kEventTest = "test";
 // The type of a report send's delivery rows (D-104). No rule has it: a report goes to its
 // location's schedules' recipients (D-111).
 inline constexpr std::string_view kEventLocationReport = "location_report";
 // Every event type, as notification_deliveries.event_type holds them: the delivery log's filter.
-inline constexpr std::array<std::string_view, 5> kEventTypes{kEventEscalation, kEventApprovalNeeded, kEventSystemProblem, kEventTest,
+inline constexpr std::array<std::string_view, 4> kEventTypes{kEventEscalation, kEventApprovalNeeded, kEventSystemProblem,
                                                              kEventLocationReport};
-// The event types a rule can be for, as notification_rules.event_type holds them: neither the test
-// message nor a report's send (D-111).
+// The event types a rule can be for, as notification_rules.event_type holds them: not a report's send (D-111).
 inline constexpr std::array<std::string_view, 3> kRuleEventTypes{kEventEscalation, kEventApprovalNeeded, kEventSystemProblem};
 // The values of notification_deliveries.status.
 inline constexpr std::array<std::string_view, 4> kDeliveryStatuses{"pending", "sent", "failed", "not_sent"};
@@ -85,11 +83,6 @@ struct NotificationEvent {
 // matching recipient one row with an empty recipient is written as not sent,
 // so the event still shows in the log. Returns how many deliveries are new.
 int emit(pqxx::transaction_base& tx, const NotificationEvent& event, core::TimePoint now);
-
-// One delivery to an address no rule names (the test message). Returns its
-// id, or nothing if this key already went to this recipient.
-std::optional<std::int64_t> emit_to(pqxx::transaction_base& tx, const NotificationEvent& event, std::string_view recipient,
-                                    core::TimePoint now);
 
 // ---- system problems ---------------------------------------------------------------
 
@@ -173,11 +166,9 @@ struct DeliveryFilter {
     std::string event_type;  // one of kEventTypes; empty: any
     std::string status;      // one of kDeliveryStatuses; empty: any
     std::optional<std::int64_t> escalation_id;  // the deliveries of one escalation's events
-    std::optional<std::int64_t> report_id;      // the deliveries of one report's sends
     db::Page page;
 };
 model::NotificationDeliveryList list_deliveries(pqxx::transaction_base& tx, const DeliveryFilter& filter);
-std::optional<model::NotificationDelivery> get_delivery(pqxx::transaction_base& tx, std::int64_t id);
 
 // ---- a report's sends (D-104) --------------------------------------------------
 

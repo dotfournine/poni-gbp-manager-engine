@@ -870,11 +870,9 @@ model::PostingStatus posting_status(pqxx::transaction_base& tx) {
         SELECT (SELECT posting_enabled FROM system_settings) AS enabled,
                (SELECT count(*) FROM locations l
                  WHERE l.enabled AND l.access_status = 'active' AND NOT l.posting_enabled) AS paused_locations,
-               (SELECT count(*) FROM reply_drafts WHERE status = 'draft') AS drafts_waiting,
                (SELECT count(*) FROM reply_drafts WHERE status IN ('approved', 'posting', 'posted')) AS in_flight,
                (SELECT count(*) FROM reply_posts WHERE status = 'published') AS published,
-               (SELECT {} FROM reply_posts) AS last_posted_at,
-               (SELECT count(*) FROM escalations WHERE status = 'open') AS open_escalations)sql",
+               (SELECT {} FROM reply_posts) AS last_posted_at)sql",
                                                             iso("max(posted_at)")));
 }
 

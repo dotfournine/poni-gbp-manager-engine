@@ -755,11 +755,6 @@ try {
   } else {
     expectStatus("POST /api/notification-rules (push, no APNs settings)", pushRule, 409, "push_not_configured");
   }
-  check("POST /api/notifications/test (bad address)", "/api/notifications/test", "POST", await call("POST", "/api/notifications/test", { body: { recipient: "nobody" } }));
-  if (switches.json?.email_sending_enabled === false) {
-    // Logged as not sent: no email leaves while sending is off.
-    check("POST /api/notifications/test", "/api/notifications/test", "POST", await call("POST", "/api/notifications/test", { body: { recipient: "contract-check@example.com" } }));
-  }
   check("GET /api/notification-deliveries?status=not_sent", "/api/notification-deliveries", "GET", await call("GET", "/api/notification-deliveries?status=not_sent"));
   check("GET /api/notification-deliveries?escalation_id=1", "/api/notification-deliveries", "GET", await call("GET", "/api/notification-deliveries?escalation_id=1"));
   expectStatus("GET /api/notification-deliveries?escalation_id=x", await call("GET", "/api/notification-deliveries?escalation_id=x"), 400, "invalid_request");
@@ -811,7 +806,6 @@ try {
       } else {
         console.log(`skip  POST ${path}/send: email sending is switched on in this database, and the check sends no email`);
       }
-      check(`GET /api/notification-deliveries?report_id=${made.json.id}`, "/api/notification-deliveries", "GET", await call("GET", `/api/notification-deliveries?report_id=${made.json.id}`));
       // Withdrawn for good (D-104): the page moves to the archive in the folder that stands in for the bucket.
       const discarded = await call("POST", `${path}/discard`);
       check(`POST ${path}/discard`, "/api/reports/{id}/discard", "POST", discarded);
@@ -869,7 +863,6 @@ try {
   expectStatus("GET /api/reports/999999999", await call("GET", "/api/reports/999999999"), 404, "not_found");
   expectStatus("POST /api/reports/999999999/send", await call("POST", "/api/reports/999999999/send"), 404, "not_found");
   expectStatus("POST /api/reports/999999999/discard", await call("POST", "/api/reports/999999999/discard"), 404, "not_found");
-  expectStatus("GET /api/notification-deliveries?report_id=x", await call("GET", "/api/notification-deliveries?report_id=x"), 400, "invalid_request");
   expectStatus("POST /api/locations/999999999/reports", await call("POST", "/api/locations/999999999/reports", { body: { period_start: "2026-01-01", period_end: "2026-01-31" } }), 404, "not_found");
 
   check("POST /api/locations/discover", "/api/locations/discover", "POST", await call("POST", "/api/locations/discover"));
