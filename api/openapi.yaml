@@ -2005,14 +2005,21 @@ paths:
       operationId: getReportSettings
       summary: A location's report settings
       description: |
-        The format of the location's reports and the sections they have
-        (D-111). They are the location's own and complete, like its content
-        and reply settings (D-107): a location gets them when it is
-        discovered, as a copy of the knowledge base's defaults, and keeps
-        them whatever client it is grouped under (D-102). Only the build of a
-        report reads them: no reply or post prompt does, and nothing in them
-        is in the go-live fingerprint. The `ETag` covers both members.
-      tags: [reports]
+        The format of the location's reports, the sections they have, and
+        every one of the location's report schedules, oldest first (D-111,
+        D-124). They are the location's own and complete, like its content
+        and reply settings (D-107): a location gets its format and sections
+        when it is discovered, as a copy of the knowledge base's defaults,
+        and keeps them whatever client it is grouped under (D-102). Only the
+        build of a report reads them: no reply or post prompt does, and
+        nothing in them is in the go-live fingerprint.
+
+        The `ETag` covers what `ReportSettingsInput` sets: `format`,
+        `sections`, and each schedule's `id` and the members of
+        `ReportScheduleInput`, in the schedules' id order. It never covers
+        `last_run_on`, which the engine writes when a schedule runs, so a
+        run never makes a person's form stale.
+      tags: [settings]
       responses:
         "200":
           description: The settings, and their `ETag`.
@@ -2033,14 +2040,36 @@ paths:
           $ref: "#/components/responses/SettingsConflict"
     put:
       operationId: replaceReportSettings
-      summary: Replace a location's report settings
+      summary: Replace a location's report settings and its schedules
       description: |
-        Both members are sent, and what is stored is replaced whole (D-111),
-        with the `ETag` of what was read in `If-Match` (D-108). A report
-        created afterwards is built with them; a report created before keeps
-        the format and sections it was created with (D-085). A change needs
-        no go-live test.
-      tags: [reports]
+        Every member is sent, and what is stored is replaced whole (D-111,
+        D-124), with the `ETag` of what was read in `If-Match` (D-108): the
+        format, the sections, and the whole list of the location's
+        schedules. A schedule is made, changed and removed here and nowhere
+        else:
+
+        - a schedule with the `id` of one of the location's schedules
+          replaces that schedule in place. It keeps its id and its
+          `last_run_on`; it gets a new `updated_at` only when its own members
+          changed, and then it does not run for a time that passed before
+          the change;
+        - a schedule whose `id` is `null` is a new one;
+        - a schedule of the location that the list leaves out is removed.
+          The reports it built stay, without a `schedule_id`.
+
+        Every schedule carries `id`: `null` for a new schedule. A schedule
+        without the member is a 400 that names it.
+
+        Refused (400), and nothing is changed, when: a member is outside its
+        limits; an `id` is not one of this location's schedules; the same
+        `id` is sent twice; a schedule that is on names no recipient; or a
+        new schedule is added while the location is switched off (a change
+        to one it has is accepted).
+
+        A report created afterwards is built with these settings; a report
+        created before keeps the format and sections it was created with
+        (D-085). A change needs no go-live test.
+      tags: [settings]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - $ref: "#/components/parameters/IfMatch"
@@ -2049,7 +2078,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReportSettings"
+              $ref: "#/components/schemas/ReportSettingsInput"
       responses:
         "200":
           description: |
@@ -2072,193 +2101,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/SettingsConflict"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
-
-  /api/report-schedules:
-    get:
-      operationId: listAllReportSchedules
-      summary: List every location's report schedules
-      description: |
-        Every report schedule of every location, one page at a time, so a
-        page that shows them all needs one request (D-120). Sorted by the
-        location's title, ignoring case, then by the schedule's id. Items are
-        the same as a location's list (`listReportSchedules`). Read-only:
-        a schedule is changed under its location, from its single `GET`.
-      tags: [reports]
-      parameters:
-        - name: location_enabled
-          in: query
-          description: |
-            Only the schedules of locations the engine works on (`true`) or
-            only those of locations it lists alone (`false`). Unset: every
-            schedule.
-          schema:
-            type: boolean
-        - $ref: "#/components/parameters/Page"
-        - $ref: "#/components/parameters/PerPage"
-      responses:
-        "200":
-          description: One page of schedules.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportScheduleList"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
-  /api/locations/{id}/report-settings/schedules:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-    get:
-      operationId: listReportSchedules
-      summary: List a location's report schedules
-      description: |
-        Every schedule of the location (D-111), oldest first. A location may
-        have any number, each with its own recipients and sections.
-      tags: [reports]
-      responses:
-        "200":
-          description: The location's schedules.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportScheduleList"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    post:
-      operationId: createReportSchedule
-      summary: Add a report schedule to a location
-      description: |
-        A location may have any number (D-111). The schedule's time is local
-        to the location, in its `time_zone` (D-109): a schedule has no zone
-        of its own. Its first run is the first one after it was made; it
-        never runs for a time that has passed. Refused (400) when the
-        location is switched off, and when the schedule is on and names no
-        recipient.
-      tags: [reports]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ReportScheduleInput"
-      responses:
-        "201":
-          description: The new schedule.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportSchedule"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /api/locations/{id}/report-settings/schedules/{sid}:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-      - $ref: "#/components/parameters/Sid"
-    get:
-      operationId: getReportSchedule
-      summary: Get one of a location's report schedules
-      description: |
-        The schedule and its `ETag`, which covers the members of
-        `ReportScheduleInput`. A schedule of another location is a 404.
-      tags: [reports]
-      responses:
-        "200":
-          description: The schedule, and its `ETag`.
-          headers:
-            ETag:
-              $ref: "#/components/headers/ETag"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportSchedule"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    put:
-      operationId: replaceReportSchedule
-      summary: Replace a report schedule
-      description: |
-        Every member is sent, and the schedule is replaced whole, with the
-        `ETag` of what was read in `If-Match` (D-108). A changed schedule
-        does not run for a time that passed before the change. Refused (400)
-        when the schedule is on and names no recipient.
-      tags: [reports]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - $ref: "#/components/parameters/IfMatch"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ReportScheduleInput"
-      responses:
-        "200":
-          description: |
-            The schedule after the change, and its new `ETag`. A save that
-            changes nothing answers with the same `ETag` and records nothing.
-          headers:
-            ETag:
-              $ref: "#/components/headers/ETag"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportSchedule"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
-    delete:
-      operationId: deleteReportSchedule
-      summary: Remove a report schedule
-      description: |
-        Removes the schedule, with the `ETag` of what was read in `If-Match`
-        (D-108). The reports it built stay, without a `schedule_id`.
-      tags: [reports]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - $ref: "#/components/parameters/IfMatch"
-      responses:
-        "204":
-          description: The schedule is gone.
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
         "428":
@@ -4036,15 +3878,6 @@ components:
       in: path
       required: true
       description: The engine's own id of the object.
-      schema:
-        type: integer
-        format: int64
-        minimum: 1
-    Sid:
-      name: sid
-      in: path
-      required: true
-      description: The engine's own id of the report schedule, one of the location's.
       schema:
         type: integer
         format: int64
@@ -6432,7 +6265,7 @@ components:
         reply:
           $ref: "#/components/schemas/ReplySettings"
         report:
-          $ref: "#/components/schemas/ReportSettings"
+          $ref: "#/components/schemas/ReportDefaults"
         analysis:
           type: object
           description: |
@@ -7940,14 +7773,15 @@ components:
     ReportSettings:
       type: object
       description: |
-        A location's report settings (D-111): the format of its reports and
-        the sections they have. Complete: the answer of a read and the body
-        of a save, sent whole. Only the build of a report reads them: no
-        reply or post prompt reads these settings, and nothing in them is in
-        the go-live fingerprint. The summary's model is given only the
-        figures of the included sections.
+        A location's report settings (D-111, D-124): the format of its
+        reports, the sections they have, and every one of its report
+        schedules, oldest first. Complete: the answer of a read and of a
+        save. A save sends `ReportSettingsInput`. Only the build of a report
+        reads them: no reply or post prompt reads these settings, and nothing
+        in them is in the go-live fingerprint. The summary's model is given
+        only the figures of the included sections.
       additionalProperties: false
-      required: [format, sections]
+      required: [format, sections, schedules]
       properties:
         format:
           type: string
@@ -7980,6 +7814,56 @@ components:
             without `employee_recognition`. The review numbers are always
             computed, because the report's headline figures and its email are
             read from them.
+        schedules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportSchedule"
+          description: Every schedule of the location, oldest first (by `id`).
+    ReportSettingsInput:
+      type: object
+      description: |
+        The body of a save of a location's report settings (D-124): the
+        settings whole, with every schedule the location is to have. Each
+        schedule carries its `id`, `null` for a new one; a schedule of the
+        location that is not in the list is removed.
+      additionalProperties: false
+      required: [format, sections, schedules]
+      properties:
+        format:
+          type: string
+          enum: [html, pdf]
+          description: As in `ReportSettings`.
+        sections:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [summary, at_a_glance, reviews, topics, employee_recognition, highlights, visibility]
+          description: As in `ReportSettings`.
+        schedules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportScheduleInput"
+    ReportDefaults:
+      type: object
+      description: |
+        The format and sections every location's report settings start from
+        when it is discovered (D-111). A location's schedules are its own:
+        no default makes one.
+      additionalProperties: false
+      required: [format, sections]
+      properties:
+        format:
+          type: string
+          enum: [html, pdf]
+        sections:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [summary, at_a_glance, reviews, topics, employee_recognition, highlights, visibility]
     ReportCreate:
       type: object
       description: |
@@ -8117,28 +8001,24 @@ components:
           type: string
           format: date-time
           description: When a person last changed the schedule.
-    ReportScheduleList:
-      type: object
-      additionalProperties: false
-      required: [items, total]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReportSchedule"
-        total:
-          type: integer
-          format: int64
     ReportScheduleInput:
       type: object
       description: |
-        A whole report schedule, the body of its create and of its `PUT`
-        (D-111): every member is sent, and `weekday`, `month_day` and
-        `sections` may be null. The `ETag` of a schedule covers these
-        members.
+        A whole report schedule, inside a save of the location's report
+        settings (D-111, D-124): every member is sent, and `id`, `weekday`,
+        `month_day` and `sections` may be null. The `ETag` of the report
+        settings covers these members.
       additionalProperties: false
-      required: [frequency, weekday, month_day, time, enabled, auto_send, recipients, sections]
+      required: [id, frequency, weekday, month_day, time, enabled, auto_send, recipients, sections]
       properties:
+        id:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            The id of one of the location's schedules, which this one
+            replaces in place, or `null` for a new schedule. Required: a
+            schedule without it is a 400. An id of another location's
+            schedule, or one sent twice, is a 400.
         frequency:
           $ref: "#/components/schemas/ReportFrequency"
         weekday:

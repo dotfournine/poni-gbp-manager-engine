@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <set>
 #include <utility>
+#include <vector>
 
 namespace poni::repo {
 
@@ -454,75 +456,54 @@ std::optional<model::Report> get_report(pqxx::transaction_base& tx, std::int64_t
     return report;
 }
 
-// ---- schedules ------------------------------------------------------------------------
+// ---- report settings and schedules ----------------------------------------------------
 
-boost::json::object editable(const model::ReportSchedule& schedule) {
-    return boost::json::value_from(ScheduleInput{.frequency = schedule.frequency,
-                                                 .weekday = schedule.weekday,
-                                                 .month_day = schedule.month_day,
-                                                 .time = schedule.time,
-                                                 .enabled = schedule.enabled,
-                                                 .auto_send = schedule.auto_send,
-                                                 .recipients = schedule.recipients,
-                                                 .sections = schedule.sections})
-        .as_object();
+namespace {
+
+std::vector<model::ReportSchedule> schedules_of(pqxx::transaction_base& tx, std::int64_t location_id) {
+    return db::rows_as<model::ReportSchedule>(tx, schedule_select() + " WHERE s.location_id = $1 ORDER BY s.id", pqxx::params{location_id});
 }
 
-Result<model::ReportScheduleList> list_schedules(pqxx::transaction_base& tx, std::int64_t location_id) {
-    if (tx.exec("SELECT 1 FROM locations WHERE id = $1", pqxx::params{location_id}).empty()) return not_found("location");
-    model::ReportScheduleList out;
-    out.items = db::rows_as<model::ReportSchedule>(tx, schedule_select() + " WHERE s.location_id = $1 ORDER BY s.id", pqxx::params{location_id});
-    out.total = std::ssize(out.items);
-    return out;
+model::ReportSchedule schedule_by_id(pqxx::transaction_base& tx, std::int64_t id) {
+    return db::one_as<model::ReportSchedule>(tx, schedule_select() + " WHERE s.id = $1", pqxx::params{id});
 }
 
-model::ReportScheduleList list_all_schedules(pqxx::transaction_base& tx, std::optional<bool> location_enabled, const db::Page& page) {
-    db::Conditions where;
-    if (location_enabled) where.add("l.enabled = " + where.bind(*location_enabled));
-    return db::page<model::ReportSchedule>(tx, schedule_select(), std::move(where), "lower(l.title), s.id", page);
+// The order a save takes its locks in, which current_report_settings_etag takes too: the report_settings row, then
+// the schedules in id order, as the scheduler's tick locks them. Not the location's row: the tick holds schedules and
+// then needs FOR KEY SHARE on the location for what it inserts, so FOR UPDATE there would deadlock with it (D-124).
+bool lock_report_settings(pqxx::transaction_base& tx, std::int64_t location_id) {
+    if (tx.exec("SELECT 1 FROM report_settings WHERE location_id = $1 FOR UPDATE", pqxx::params{location_id}).empty()) return false;
+    tx.exec("SELECT id FROM report_schedules WHERE location_id = $1 ORDER BY id FOR UPDATE", pqxx::params{location_id});
+    return true;
 }
 
-Result<model::ReportSchedule> get_schedule(pqxx::transaction_base& tx, std::int64_t location_id, std::int64_t id) {
-    auto found = db::row_as<model::ReportSchedule>(tx, schedule_select() + " WHERE s.id = $1 AND s.location_id = $2", pqxx::params{id, location_id});
-    if (!found) return not_found("report schedule");
-    return std::move(*found);
+ScheduleInput input_of(const model::ReportSchedule& schedule) {
+    return {.id = schedule.id,
+            .frequency = schedule.frequency,
+            .weekday = schedule.weekday,
+            .month_day = schedule.month_day,
+            .time = schedule.time,
+            .enabled = schedule.enabled,
+            .auto_send = schedule.auto_send,
+            .recipients = schedule.recipients,
+            .sections = schedule.sections};
 }
 
-Result<model::ReportSchedule> create_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
-                                              const ScheduleInput& schedule) {
-    const auto location = tx.exec("SELECT enabled, time_zone FROM locations WHERE id = $1", pqxx::params{location_id});
-    if (location.empty()) return not_found("location");
-    if (!location[0][0].as<bool>()) return invalid("The location is switched off, so it gets no report.");
-    auto wanted = schedule;
-    const auto rules = checked(wanted, location[0][1].as<std::string>());
-    if (!rules) return std::unexpected(rules.error());
-    auto params = schedule_params(location_id, wanted, rules->minute_of_day);
+void insert_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id, const ScheduleInput& wanted, int minute_of_day) {
+    auto params = schedule_params(location_id, wanted, minute_of_day);
     params.append(to_timestamptz(audit.now()));
     const auto id = tx.query_value<std::int64_t>(
         std::format("INSERT INTO report_schedules (location_id, frequency, weekday, month_day, time_of_day, enabled, auto_send, recipients, "
                     "sections, created_at, updated_at) VALUES ($1, $2, $3, $4, make_time($5::int / 60, $5::int % 60, 0), $6, $7, {}, {}, $10::timestamptz, $10::timestamptz) RETURNING id",
                     db::text_array("$8"), sections_array()),
         params);
-    auto created = *get_schedule(tx, location_id, id);
-    audit.record("report_schedule.create", "report_schedule", id, {.after = schedule_json(created)});
-    return created;
+    audit.record("report_schedule.create", "report_schedule", id, {.after = schedule_json(schedule_by_id(tx, id))});
 }
 
-Result<std::string> current_schedule_etag(pqxx::transaction_base& tx, std::int64_t location_id, std::int64_t id) {
-    if (tx.exec("SELECT 1 FROM report_schedules WHERE id = $1 AND location_id = $2 FOR UPDATE", pqxx::params{id, location_id}).empty()) {
-        return not_found("report schedule");
-    }
-    return core::etag(editable(*get_schedule(tx, location_id, id)));
-}
-
-Result<model::ReportSchedule> replace_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id, std::int64_t id,
-                                               const ScheduleInput& schedule) {
-    auto before = get_schedule(tx, location_id, id);
-    if (!before) return before;
-    auto wanted = schedule;
-    const auto rules = checked(wanted, tx.query_value<std::string>("SELECT time_zone FROM locations WHERE id = $1", pqxx::params{location_id}));
-    if (!rules) return std::unexpected(rules.error());
-    auto after = *before;
+// A schedule whose own members did not change is not written: it keeps its updated_at.
+void update_schedule(pqxx::transaction_base& tx, audit::Writer& audit, const model::ReportSchedule& before, const ScheduleInput& wanted,
+                     int minute_of_day) {
+    auto after = before;
     after.frequency = wanted.frequency;
     after.weekday = wanted.weekday;
     after.month_day = wanted.month_day;
@@ -531,12 +512,9 @@ Result<model::ReportSchedule> replace_schedule(pqxx::transaction_base& tx, audit
     after.auto_send = wanted.auto_send;
     after.recipients = wanted.recipients;
     after.sections = wanted.sections;
-    if (schedule_json(after) == schedule_json(*before)) {
-        audit.nothing_changed();
-        return before;
-    }
-    // A new updated_at also means: no run for a moment that passed before this change.
-    auto params = schedule_params(id, wanted, rules->minute_of_day);
+    if (schedule_json(after) == schedule_json(before)) return;
+    // A new updated_at also means: no run for a moment that passed before this change. last_run_on stays the engine's.
+    auto params = schedule_params(before.id, wanted, minute_of_day);
     params.append(to_timestamptz(audit.now()));
     tx.exec(std::format("UPDATE report_schedules SET frequency = $2, weekday = $3, month_day = $4, "
                         "time_of_day = make_time($5::int / 60, $5::int % 60, 0), enabled = $6, "
@@ -544,17 +522,87 @@ Result<model::ReportSchedule> replace_schedule(pqxx::transaction_base& tx, audit
                         db::text_array("$8"), sections_array()),
             params)
         .no_rows();
-    auto stored = *get_schedule(tx, location_id, id);
-    audit.record("report_schedule.update", "report_schedule", id, {.before = schedule_json(*before), .after = schedule_json(stored)});
-    return stored;
+    audit.record("report_schedule.update", "report_schedule", before.id,
+                 {.before = schedule_json(before), .after = schedule_json(schedule_by_id(tx, before.id))});
 }
 
-Result<void> delete_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id, std::int64_t id) {
-    const auto before = get_schedule(tx, location_id, id);
-    if (!before) return std::unexpected(before.error());
-    tx.exec("DELETE FROM report_schedules WHERE id = $1 AND location_id = $2", pqxx::params{id, location_id});
-    audit.record("report_schedule.delete", "report_schedule", id, {.before = schedule_json(*before), .location_id = location_id});  // the row is gone
-    return {};
+// Its reports stay; they only forget which schedule asked for them.
+void delete_schedule(pqxx::transaction_base& tx, audit::Writer& audit, const model::ReportSchedule& before) {
+    tx.exec("DELETE FROM report_schedules WHERE id = $1", pqxx::params{before.id});
+    audit.record("report_schedule.delete", "report_schedule", before.id,
+                 {.before = schedule_json(before), .location_id = before.location_id});  // the row is gone
+}
+
+}  // namespace
+
+Result<model::ReportSettings> served_report_settings(pqxx::transaction_base& tx, std::int64_t location_id) {
+    auto bundle = report_settings(tx, location_id);
+    if (!bundle) return std::unexpected(bundle.error());
+    return model::ReportSettings{
+        .format = std::move(bundle->format), .sections = std::move(bundle->sections), .schedules = schedules_of(tx, location_id)};
+}
+
+boost::json::object editable(const model::ReportSettings& settings) {
+    boost::json::array schedules;
+    for (const auto& schedule : settings.schedules) schedules.push_back(boost::json::value_from(input_of(schedule)));
+    boost::json::object out;
+    out["format"] = settings.format;
+    out["sections"] = boost::json::value_from(settings.sections);
+    out["schedules"] = std::move(schedules);
+    return out;
+}
+
+Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id) {
+    if (!lock_report_settings(tx, location_id)) return not_found("location");
+    const auto stored = served_report_settings(tx, location_id);
+    if (!stored) return std::unexpected(stored.error());
+    return core::etag(editable(*stored));
+}
+
+Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
+                                                      const ReportSettingsInput& input) {
+    if (!lock_report_settings(tx, location_id)) return not_found("location");
+    const auto location = tx.exec("SELECT enabled, time_zone FROM locations WHERE id = $1", pqxx::params{location_id});
+    const bool switched_on = location[0][0].as<bool>();
+    const auto zone = location[0][1].as<std::string>();
+    const domain::ReportSettings bundle{.format = input.format, .sections = input.sections};
+    if (auto problem = domain::check_report_settings(bundle)) return invalid(std::move(*problem));
+
+    // Everything is checked before anything is written: a refusal after an entry was recorded would be committed.
+    const auto stored = schedules_of(tx, location_id);
+    auto wanted = input.schedules;
+    std::vector<int> minutes;
+    std::set<std::int64_t> named;
+    for (auto& schedule : wanted) {
+        if (schedule.id) {
+            if (!std::ranges::contains(stored, *schedule.id, &model::ReportSchedule::id)) {
+                return invalid(std::format("Schedule {} is not one of this location's schedules.", *schedule.id));
+            }
+            if (!named.insert(*schedule.id).second) return invalid(std::format("Schedule {} is sent more than once.", *schedule.id));
+        } else if (!switched_on) {
+            return invalid("The location is switched off, so it gets no report.");
+        }
+        const auto rules = checked(schedule, zone);
+        if (!rules) return std::unexpected(rules.error());
+        minutes.push_back(rules->minute_of_day);
+    }
+
+    // In place, in id order: what was left out goes, what was named is updated, and the new ones come last.
+    for (const auto& before : stored) {
+        const auto sent = std::ranges::find(wanted, std::optional(before.id), &ScheduleInput::id);
+        if (sent == wanted.end()) {
+            delete_schedule(tx, audit, before);
+        } else {
+            update_schedule(tx, audit, before, *sent, minutes[static_cast<std::size_t>(sent - wanted.begin())]);
+        }
+    }
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        if (!wanted[i].id) insert_schedule(tx, audit, location_id, wanted[i], minutes[i]);
+    }
+    // Records nothing_changed when the bundle is as stored, which a save of unchanged schedules needs too.
+    const auto written = write_report_bundle(tx, audit, location_id, bundle);
+    if (!written) return std::unexpected(written.error());
+    return served_report_settings(tx, location_id);
 }
 
 int fail_stalled_reports(pqxx::transaction_base& tx, core::TimePoint now) {

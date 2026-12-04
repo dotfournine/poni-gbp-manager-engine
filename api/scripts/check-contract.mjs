@@ -199,6 +199,8 @@ async function etagOf(path) {
 const ifMatch = (etag) => ({ "if-match": etag });
 // A tag no stored thing has: what a client sends back after someone else changed the thing.
 const staleTag = `"${"0".repeat(64)}"`;
+// A schedule of the report settings as their PUT sends it (D-124): without what only the engine sets.
+const scheduleInput = ({ location_id, location_title, last_run_on, created_at, updated_at, ...input }) => input;
 // A change of `path` without If-Match is a 428, and with a tag that is not the stored one a 412; neither changes anything (D-108).
 async function expectGuarded(specPath, method, path, body) {
   const without = await call(method, path, { body });
@@ -561,8 +563,10 @@ try {
     },
     {
       // Only html until PDF reports exist; the 400s carry a current If-Match, since the header and the tag are
-      // checked before the change's own limits (D-108 point 3).
+      // checked before the change's own limits (D-108 point 3). The document carries the location's schedules (D-124),
+      // sent without what only the engine sets in each.
       name: "report-settings",
+      input: (json) => ({ ...json, schedules: (json?.schedules ?? []).map(scheduleInput) }),
       change: (b) => ({ ...b, sections: ["summary", "reviews"] }),
       changed: (json) => json?.sections?.join(",") === "summary,reviews",
       outside: (b) => ({ ...b, format: "pdf" }),
@@ -584,7 +588,7 @@ try {
       fail(`GET ${path}`, `every location has its ${bundle.name} with an ETag, got ${stored.status}: ${stored.text.slice(0, 200)}`);
       continue;
     }
-    const original = stored.json;
+    const original = bundle.input ? bundle.input(stored.json) : stored.json;
     const save = async (what, body, expected) => {
       const got = await call("PUT", path, { body, headers: ifMatch(await etagOf(path)) });
       check(`PUT ${path} (${what})`, settingsSpec, "PUT", got);
@@ -825,38 +829,35 @@ try {
         if (refused.status !== 409 || refused.json?.error?.code !== code) fail(name, `expected the refusal ${code}, got ${refused.status}: ${refused.text.slice(0, 300)}`);
       }
     }
-    // The location's report schedules (D-111): made, read, replaced and deleted under the location, with If-Match.
-    const schedulesPath = `/api/locations/${locationId}/report-settings/schedules`;
-    const scheduleSpec = "/api/locations/{id}/report-settings/schedules/{sid}";
-    const monthly = { frequency: "monthly", weekday: null, month_day: 5, time: "09:00", enabled: true, auto_send: false, recipients: ["contract-check@example.com"], sections: null };
-    const schedule = await call("POST", schedulesPath, { body: monthly });
-    check(`POST ${schedulesPath}`, "/api/locations/{id}/report-settings/schedules", "POST", schedule);
-    const noWeekday = await call("POST", schedulesPath, { body: { ...monthly, frequency: "weekly", month_day: null } });
-    check(`POST ${schedulesPath} (no weekday)`, "/api/locations/{id}/report-settings/schedules", "POST", noWeekday);
-    expectStatus(`POST ${schedulesPath} (no weekday)`, noWeekday, 400, "invalid_request");
-    const outOfRange = await call("POST", schedulesPath, { body: { ...monthly, frequency: "weekly", weekday: 4294967297, month_day: null } });
-    check(`POST ${schedulesPath} (weekday out of range)`, "/api/locations/{id}/report-settings/schedules", "POST", outOfRange);
-    expectStatus(`POST ${schedulesPath} (weekday out of range)`, outOfRange, 400, "invalid_request");
-    const nobody = await call("POST", schedulesPath, { body: { ...monthly, recipients: [] } });
-    check(`POST ${schedulesPath} (on, without recipients)`, "/api/locations/{id}/report-settings/schedules", "POST", nobody);
-    expectStatus(`POST ${schedulesPath} (on, without recipients)`, nobody, 400, "invalid_request");
-    if (schedule.status === 201) {
-      const path = `${schedulesPath}/${schedule.json.id}`;
-      check(`GET ${path}`, scheduleSpec, "GET", await call("GET", path));
-      const weekly = { ...monthly, frequency: "weekly", weekday: 1, month_day: null, enabled: false, sections: ["summary", "reviews"] };
-      await expectGuarded(scheduleSpec, "PUT", path, weekly);
-      const replaced = await call("PUT", path, { body: weekly, headers: ifMatch(await etagOf(path)) });
-      check(`PUT ${path}`, scheduleSpec, "PUT", replaced);
-      check(`PUT ${path} (bad time)`, scheduleSpec, "PUT", await call("PUT", path, { body: { ...weekly, time: "noon" }, headers: ifMatch(await etagOf(path)) }));
-      check(`GET ${schedulesPath}`, "/api/locations/{id}/report-settings/schedules", "GET", await call("GET", schedulesPath));
-      check("GET /api/report-schedules", "/api/report-schedules", "GET", await call("GET", "/api/report-schedules?location_enabled=true&per_page=100"));
-      check("GET /api/report-schedules (bad filter)", "/api/report-schedules", "GET", await call("GET", "/api/report-schedules?location_enabled=yes"));
-      await expectGuarded(scheduleSpec, "DELETE", path);
-      const tag = await etagOf(path);
-      check(`DELETE ${path}`, scheduleSpec, "DELETE", await call("DELETE", path, { headers: ifMatch(tag) }));
-      const again = await call("DELETE", path, { headers: ifMatch(tag) });
-      check(`DELETE ${path} (again)`, scheduleSpec, "DELETE", again);
-      expectStatus(`DELETE ${path} (again)`, again, 404, "not_found");
+    // The location's report schedules (D-111, D-124): made, changed and removed by saves of its report settings, each
+    // against the current If-Match. The schedule is never on with auto_send: the check sends nothing.
+    const settingsPath = `/api/locations/${locationId}/report-settings`;
+    const settingsSpec = "/api/locations/{id}/report-settings";
+    const saveSchedules = async (what, change, expected) => {
+      const current = await call("GET", settingsPath);
+      check(`GET ${settingsPath}`, settingsSpec, "GET", current);
+      const body = { ...current.json, schedules: (current.json?.schedules ?? []).map(scheduleInput) };
+      const got = await call("PUT", settingsPath, { body: { ...body, schedules: change(body.schedules) }, headers: ifMatch(current.response.headers.get("etag")) });
+      check(`PUT ${settingsPath} (${what})`, settingsSpec, "PUT", got);
+      if (expected === 400) expectStatus(`PUT ${settingsPath} (${what})`, got, 400, "invalid_request");
+      else if (got.status !== expected) fail(`PUT ${settingsPath} (${what})`, `expected ${expected}, got ${got.status}: ${got.text.slice(0, 200)}`);
+      return got;
+    };
+    const monthly = { id: null, frequency: "monthly", weekday: null, month_day: 5, time: "09:00", enabled: true, auto_send: false, recipients: ["contract-check@example.com"], sections: null };
+    await saveSchedules("no weekday", (list) => [...list, { ...monthly, frequency: "weekly", month_day: null }], 400);
+    await saveSchedules("weekday out of range", (list) => [...list, { ...monthly, frequency: "weekly", weekday: 4294967297, month_day: null }], 400);
+    await saveSchedules("on, without recipients", (list) => [...list, { ...monthly, recipients: [] }], 400);
+    await saveSchedules("an id that is no schedule of the location", (list) => [...list, { ...monthly, id: 999999999 }], 400);
+    const added = await saveSchedules("a new schedule", (list) => [...list, monthly], 200);
+    const newSchedule = added.json?.schedules?.at(-1);
+    if (added.status === 200 && newSchedule?.id) {
+      const weekly = { frequency: "weekly", weekday: 1, month_day: null, enabled: false, sections: ["summary", "reviews"] };
+      const changed = await saveSchedules("a schedule changed", (list) => list.map((s) => (s.id === newSchedule.id ? { ...s, ...weekly } : s)), 200);
+      if (changed.json?.schedules?.find((s) => s.id === newSchedule.id)?.weekday !== 1) fail(`PUT ${settingsPath} (a schedule changed)`, "the answer does not hold the change");
+      await saveSchedules("bad time", (list) => list.map((s) => (s.id === newSchedule.id ? { ...s, time: "noon" } : s)), 400);
+      await saveSchedules("the same id twice", (list) => [...list, list.find((s) => s.id === newSchedule.id)], 400);
+      const removed = await saveSchedules("a schedule removed", (list) => list.filter((s) => s.id !== newSchedule.id), 200);
+      if (removed.json?.schedules?.some((s) => s.id === newSchedule.id)) fail(`PUT ${settingsPath} (a schedule removed)`, "the schedule left out is still there");
     }
     // A location's recipients are its schedules' (D-111): no rule is for its reports.
     const reportRule = await call("POST", "/api/notification-rules", { body: { event_type: "location_report", location_id: locationId, recipients: ["contract-check@example.com"] } });

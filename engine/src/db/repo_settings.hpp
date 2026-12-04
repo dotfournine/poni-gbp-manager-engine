@@ -47,21 +47,25 @@ Result<domain::ReplySettings> reply_settings(pqxx::transaction_base& tx, std::in
 Result<domain::ReportSettings> report_settings(pqxx::transaction_base& tx, std::int64_t location_id);
 
 // Replaces one bundle of the location with this, whole. A bundle equal to the stored one changes nothing.
+// The report settings are saved with the location's schedules (repo::replace_report_settings in
+// db/repo_reports.hpp, D-124), which writes their bundle through write_report_bundle.
 Result<domain::ContentSettings> replace_content_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                          const domain::ContentSettings& settings);
 Result<domain::ReplySettings> replace_reply_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                      const domain::ReplySettings& settings);
-Result<domain::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
-                                                       const domain::ReportSettings& settings);
+// The report settings' format and sections, checked and written as one bundle. Takes no lock: its caller holds the
+// location's report_settings row (repo::replace_report_settings).
+Result<domain::ReportSettings> write_report_bundle(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
+                                                   const domain::ReportSettings& settings);
 
-// What a bundle's ETag covers (D-108): every member, in member order.
+// What a bundle's ETag covers (D-108): every member, in member order. The report settings' ETag covers their
+// schedules too (repo::editable(const model::ReportSettings&), D-124); this one is what a save compares and records.
 boost::json::object editable(const domain::ContentSettings& settings);
 boost::json::object editable(const domain::ReplySettings& settings);
 boost::json::object editable(const domain::ReportSettings& settings);
 // Lock the location (FOR UPDATE, the lock the replace_* functions take) and give the ETag of the bundle it holds.
 Result<std::string> current_content_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id);
 Result<std::string> current_reply_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id);
-Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id);
 
 // Part of discovering a location: it starts with the knowledge base's defaults of all three bundles, which the
 // engine does not start without.

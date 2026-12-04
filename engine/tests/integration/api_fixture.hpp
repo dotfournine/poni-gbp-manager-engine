@@ -145,8 +145,22 @@ protected:
     http::Response save_reply_settings(std::int64_t location, std::string_view members) {
         return save_bundle(reply_settings_path(location), members);
     }
+    static std::string report_settings_path(std::int64_t location) { return std::format("/api/locations/{}/report-settings", location); }
+    // The report settings as their PUT sends them (D-124): what their GET answers, without the members of each
+    // schedule that only the engine sets.
+    static boost::json::object report_settings_input(boost::json::object served) {
+        for (auto& schedule : served.at("schedules").as_array()) {
+            for (const auto* engines : {"location_id", "location_title", "last_run_on", "created_at", "updated_at"}) schedule.as_object().erase(engines);
+        }
+        return served;
+    }
+    // `members` laid on the report settings as read, schedules among them; a member given replaces the stored one whole.
     http::Response save_report_settings(std::int64_t location, std::string_view members) {
-        return save_bundle(std::format("/api/locations/{}/report-settings", location), members);
+        const auto path = report_settings_path(location);
+        const auto response = get(path, browser_);
+        EXPECT_EQ(response.status, 200u) << path << ": " << response.body;
+        const auto body = merge_layer(report_settings_input(json(response).as_object()), boost::json::parse(members).as_object());
+        return put(path, boost::json::serialize(body), if_match(header(response, "ETag")));
     }
 
     http::Response save_bundle(const std::string& path, std::string_view members) {
