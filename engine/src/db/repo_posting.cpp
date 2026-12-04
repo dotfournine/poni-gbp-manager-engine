@@ -163,11 +163,16 @@ void set_draft(pqxx::transaction_base& tx, std::int64_t draft_id, std::string_vi
 
 // ---- the approval queue ----------------------------------------------------------
 
-Result<model::ReplyDraft> edit_draft(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t draft_id, const std::string& text) {
+Result<model::ReplyDraft> edit_draft(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t draft_id,
+                                     const std::optional<std::string>& text) {
     const auto state = lock_draft(tx, draft_id);
     if (!state) return not_found("draft");
     if (state->status != "draft") return conflict("draft_not_open", "The draft is no longer waiting, so its text can't be changed.");
-    const std::string cleaned(text::trim(text));
+    if (!text) {
+        audit.nothing_changed();
+        return *get_draft(tx, draft_id);
+    }
+    const std::string cleaned(text::trim(*text));
     if (cleaned.empty()) return invalid("\"text\" must not be empty.");
     if (cleaned.size() > kMaxReplyBytes) return invalid("\"text\" is longer than Google allows for a reply (4096 bytes).");
     if (cleaned == state->text) {

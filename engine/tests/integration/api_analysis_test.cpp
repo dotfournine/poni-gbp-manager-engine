@@ -87,7 +87,7 @@ protected:
 TEST_F(AnalysisApi, EveryNewEndpointNeedsASession) {
     // A change needs the CSRF token on top of the session. The routes of this area, from the router's table:
     // the 15 this test once named and every one added since.
-    EXPECT_GE(expect_session_and_csrf({"/api/knowledge", "/api/ai/", "/api/llm/", "/drafts", "/reply-settings", "/analyze"},
+    EXPECT_GE(expect_session_and_csrf({"/api/knowledge", "/api/ai/", "/reply-drafts", "/reply-settings", "/analyze"},
                                       R"({"enabled": false})"),
               15u);
     EXPECT_EQ(read("/api/ai/settings").at("enabled").as_bool(), true);
@@ -711,12 +711,12 @@ TEST_F(AnalysisApi, ReviewsCarryTheirAnalysisAndDraft) {
     }
 
     // The draft's inputs are on the review's draft list.
-    const auto drafts = read("/api/reviews/" + std::to_string(happy) + "/drafts").at("items").as_array();
+    const auto drafts = read("/api/reviews/" + std::to_string(happy) + "/reply-drafts").at("items").as_array();
     ASSERT_EQ(drafts.size(), 1u);
     EXPECT_EQ(drafts[0].at("inputs").at("review").at("text").as_string(), "Lovely head spa with Eva!");
     EXPECT_EQ(drafts[0].at("inputs").at("mode").as_string(), "positive");
-    EXPECT_TRUE(read("/api/reviews/" + std::to_string(replied) + "/drafts").at("items").as_array().empty());
-    EXPECT_EQ(get("/api/reviews/999999/drafts", browser_).status, 404u);
+    EXPECT_TRUE(read("/api/reviews/" + std::to_string(replied) + "/reply-drafts").at("items").as_array().empty());
+    EXPECT_EQ(get("/api/reviews/999999/reply-drafts", browser_).status, 404u);
 }
 
 TEST_F(AnalysisApi, StaffCanAskForAFreshAnalysis) {
@@ -739,7 +739,7 @@ TEST_F(AnalysisApi, StaffCanAskForAFreshAnalysis) {
 
 // ---- LLM usage and status --------------------------------------------------------
 
-TEST_F(AnalysisApi, LlmUsageIsSummedAndListed) {
+TEST_F(AnalysisApi, AiUsageIsSummedAndListed) {
     tx([&](pqxx::work& tx) {
         for (int i = 0; i < 3; ++i) {
             repo::record_llm_call(tx, {.at = clock_.now() - std::chrono::hours(24 * i),
@@ -754,7 +754,7 @@ TEST_F(AnalysisApi, LlmUsageIsSummedAndListed) {
                                        .latency_ms = 3000});
         }
     });
-    const auto usage = read("/api/llm/usage");
+    const auto usage = read("/api/ai/usage");
     EXPECT_EQ(usage.at("total").at("calls").as_int64(), 3);
     EXPECT_EQ(usage.at("total").at("errors").as_int64(), 1);
     EXPECT_EQ(usage.at("total").at("prompt_tokens").as_int64(), 3000);
@@ -766,13 +766,13 @@ TEST_F(AnalysisApi, LlmUsageIsSummedAndListed) {
     EXPECT_EQ(usage.at("from").as_string(), "2026-10-12T00:00:00Z");
     EXPECT_EQ(usage.at("to").as_string(), "2026-11-11T00:00:00Z");
 
-    EXPECT_EQ(read("/api/llm/usage?from=2026-11-10&to=2026-11-10").at("total").at("calls").as_int64(), 1);
-    EXPECT_EQ(read("/api/llm/usage?from=2026-11-01&to=2026-11-09").at("total").at("calls").as_int64(), 2);
+    EXPECT_EQ(read("/api/ai/usage?from=2026-11-10&to=2026-11-10").at("total").at("calls").as_int64(), 1);
+    EXPECT_EQ(read("/api/ai/usage?from=2026-11-01&to=2026-11-09").at("total").at("calls").as_int64(), 2);
     for (const auto* bad : {"?from=yesterday", "?to=2026-13-40", "?from=2026-11-10&to=2026-11-01", "?from=2020-01-01&to=2026-11-10"}) {
-        EXPECT_EQ(get(std::string("/api/llm/usage") + bad, browser_).status, 400u) << bad;
+        EXPECT_EQ(get(std::string("/api/ai/usage") + bad, browser_).status, 400u) << bad;
     }
 
-    const auto calls = read("/api/llm/calls");
+    const auto calls = read("/api/ai/calls");
     EXPECT_EQ(calls.at("total").as_int64(), 3);
     EXPECT_EQ(calls.at("items").as_array()[0].at("task").as_string(), "generator") << "newest first";
     const auto& items = calls.at("items").as_array();
@@ -780,7 +780,7 @@ TEST_F(AnalysisApi, LlmUsageIsSummedAndListed) {
     ASSERT_NE(failed, items.end());
     EXPECT_EQ(failed->at("error").as_string(), "unavailable: HTTP 503");
     EXPECT_EQ(std::ranges::count_if(items, [](const boost::json::value& call) { return call.at("status").as_string() == "error"; }), 1);
-    EXPECT_EQ(read("/api/llm/calls?per_page=1").at("items").as_array().size(), 1u);
+    EXPECT_EQ(read("/api/ai/calls?per_page=1").at("items").as_array().size(), 1u);
 }
 
 TEST_F(AnalysisApi, TheStatusPageShowsThePipeline) {

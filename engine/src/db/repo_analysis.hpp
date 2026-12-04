@@ -159,10 +159,10 @@ bool close_live_draft(pqxx::transaction_base& tx, std::int64_t review_id, std::s
 void record_llm_call(pqxx::transaction_base& tx, const llm::CallRecord& call);
 
 // Totals from `from` (inclusive) to `to` (exclusive), by day (UTC), model, task, provider and location.
-model::LlmUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core::TimePoint to);
+model::AiUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core::TimePoint to);
 
 // Newest first.
-model::LlmCallList list_llm_calls(pqxx::transaction_base& tx, const db::Page& page);
+model::AiCallList list_llm_calls(pqxx::transaction_base& tx, const db::Page& page);
 
 // ---- what the dashboard reads --------------------------------------------------
 

@@ -85,7 +85,7 @@ std::string draft_select(std::string_view inputs) {
                        iso("d.post_at"), iso("d.created_at"), iso("d.updated_at"));
 }
 
-// The sums of one grouping, as model::LlmUsageRow; `key` and `label` are SQL
+// The sums of one grouping, as model::AiUsageRow; `key` and `label` are SQL
 // expressions, and `order` counts the columns (7 is the cost).
 std::string usage_query(std::string_view key, std::string_view label, std::string_view order) {
     return std::format(R"sql(
@@ -329,16 +329,16 @@ void record_llm_call(pqxx::transaction_base& tx, const llm::CallRecord& call) {
         .no_rows();
 }
 
-model::LlmUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core::TimePoint to) {
+model::AiUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core::TimePoint to) {
     const pqxx::params range{to_timestamptz(from), to_timestamptz(to)};
     const auto rows = [&](std::string_view key, std::string_view label, std::string_view order) {
-        return db::rows_as<model::LlmUsageRow>(tx, usage_query(key, label, order), range);
+        return db::rows_as<model::AiUsageRow>(tx, usage_query(key, label, order), range);
     };
-    model::LlmUsage usage;
+    model::AiUsage usage;
     usage.from = std::format("{:%FT%T}Z", std::chrono::floor<std::chrono::seconds>(from));
     usage.to = std::format("{:%FT%T}Z", std::chrono::floor<std::chrono::seconds>(to));
-    usage.total = db::row_as<model::LlmUsageRow>(tx, usage_query("'total'::text", "'Total'::text", "1"), range)
-                      .value_or(model::LlmUsageRow{.key = "total", .label = "Total"});
+    usage.total = db::row_as<model::AiUsageRow>(tx, usage_query("'total'::text", "'Total'::text", "1"), range)
+                      .value_or(model::AiUsageRow{.key = "total", .label = "Total"});
     constexpr std::string_view day = "to_char(k.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')";
     usage.by_day = rows(day, day, "1");
     usage.by_model = rows("k.model", "k.model", "7 DESC, 1");
@@ -349,8 +349,8 @@ model::LlmUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core
     return usage;
 }
 
-model::LlmCallList list_llm_calls(pqxx::transaction_base& tx, const db::Page& page) {
-    return db::page<model::LlmCall>(
+model::AiCallList list_llm_calls(pqxx::transaction_base& tx, const db::Page& page) {
+    return db::page<model::AiCall>(
         tx,
         std::format("SELECT k.id, {} AS occurred_at, k.task, k.provider, k.model, k.location_id, "
                     "k.review_id, k.attempt, k.status, k.error, k.http_status, k.prompt_tokens, k.completion_tokens, k.latency_ms, "

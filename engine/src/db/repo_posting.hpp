@@ -62,9 +62,11 @@ inline constexpr std::string_view kLiveDrafts = "('draft', 'approved', 'schedule
 
 // ---- the approval queue ----------------------------------------------------------
 
-// Replaces the text of a waiting draft and runs the reply checks on it again.
-Result<model::ReplyDraft> edit_draft(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t draft_id, const std::string& text);
-// What PATCH /api/drafts/{id} can set, its text: what the draft's ETag covers (D-108).
+// Replaces the text of a waiting draft and runs the reply checks on it again;
+// without a text it changes nothing, after the same 404 and 409.
+Result<model::ReplyDraft> edit_draft(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t draft_id,
+                                     const std::optional<std::string>& text);
+// What PATCH /api/reply-drafts/{id} can set, its text: what the draft's ETag covers (D-108).
 boost::json::object editable(const model::ReplyDraft& draft);
 // Locks the review and then the draft, as edit_draft does, and gives the ETag of what the draft holds.
 Result<std::string> current_draft_etag(pqxx::transaction_base& tx, std::int64_t draft_id);

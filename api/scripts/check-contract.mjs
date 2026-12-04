@@ -346,19 +346,19 @@ try {
       let copyPath;
       try {
         const edited = { ...content, summary: "Written by check-contract.mjs, then edited.", call_to_action: { action_type: "call", url: null } };
-        await expectGuarded("/api/local-posts/{id}", "PUT", path, edited);
-        const saved = await call("PUT", path, { body: edited, headers: ifMatch(await etagOf(path)) });
-        check(`PUT ${path}`, "/api/local-posts/{id}", "PUT", saved);
+        await expectGuarded("/api/local-posts/{id}/content", "PUT", `${path}/content`, edited);
+        const saved = await call("PUT", `${path}/content`, { body: edited, headers: ifMatch(await etagOf(path)) });
+        check(`PUT ${path}/content`, "/api/local-posts/{id}/content", "PUT", saved);
         if (saved.status === 200) {
           // The first content is not the stored content any more; the stored one meets the switch.
           await refusedApproval(`POST ${path}/approve (content changed)`, "/api/local-posts/{id}/approve", `${path}/approve`, content, "local_post_changed");
           await refusedApproval(`POST ${path}/approve (posting is off)`, "/api/local-posts/{id}/approve", `${path}/approve`, edited, "posting_disabled");
         } else {
-          fail(`PUT ${path}`, `expected 200, got ${saved.status}: no approval is tried`);
+          fail(`PUT ${path}/content`, `expected 200, got ${saved.status}: no approval is tried`);
         }
         check(`POST ${path}/reject`, "/api/local-posts/{id}/reject", "POST", await call("POST", `${path}/reject`, { body: { reason: "Only a check." } }));
         check(`POST ${path}/reject (again)`, "/api/local-posts/{id}/reject", "POST", await call("POST", `${path}/reject`));
-        check(`PUT ${path} (rejected)`, "/api/local-posts/{id}", "PUT", await call("PUT", path, { body: edited, headers: ifMatch(await etagOf(path)) }));
+        check(`PUT ${path}/content (rejected)`, "/api/local-posts/{id}/content", "PUT", await call("PUT", `${path}/content`, { body: edited, headers: ifMatch(await etagOf(path)) }));
         // Only the refusal: the check never asks for a post at Google to be deleted.
         check(`POST ${path}/remove (not at Google)`, "/api/local-posts/{id}/remove", "POST", await call("POST", `${path}/remove`));
         // The same for a read of one post (D-114): a draft has no name at Google, so nothing is asked of Google.
@@ -474,11 +474,11 @@ try {
   if (location) {
     const path = `/api/locations/${location.id}`;
     check(`GET ${path}/review-highlights`, "/api/locations/{id}/review-highlights", "GET", await call("GET", `${path}/review-highlights`));
-    check(`POST ${path}/local-post-drafts (nothing to write from)`, "/api/locations/{id}/local-post-drafts", "POST", await call("POST", `${path}/local-post-drafts`, { body: { topic_type: "standard", language_code: "en", brief: "", summary: "", title: null } }));
+    check(`POST ${path}/local-post-suggestions (nothing to write from)`, "/api/locations/{id}/local-post-suggestions", "POST", await call("POST", `${path}/local-post-suggestions`, { body: { topic_type: "standard", language_code: "en", brief: "", summary: "", title: null } }));
   }
   check("GET /api/locations/0/review-highlights", "/api/locations/{id}/review-highlights", "GET", await call("GET", "/api/locations/0/review-highlights"));
   check("POST /api/locations/0/local-post-ideas", "/api/locations/{id}/local-post-ideas", "POST", await call("POST", "/api/locations/0/local-post-ideas"));
-  check("POST /api/locations/0/local-post-drafts", "/api/locations/{id}/local-post-drafts", "POST", await call("POST", "/api/locations/0/local-post-drafts", { body: { topic_type: "standard", language_code: "en", brief: "Only a check.", summary: "", title: null } }));
+  check("POST /api/locations/0/local-post-suggestions", "/api/locations/{id}/local-post-suggestions", "POST", await call("POST", "/api/locations/0/local-post-suggestions", { body: { topic_type: "standard", language_code: "en", brief: "Only a check.", summary: "", title: null } }));
   // Not an image: refused before anything is stored (or, without a public bucket, because there is none).
   check("POST /api/local-post-media (not an image)", "/api/local-post-media", "POST", await call("POST", "/api/local-post-media", { body: "not an image" }));
   // The first bytes of a video file and nothing a length or a size could be read from (D-090): refused the same way.
@@ -507,7 +507,7 @@ try {
   }
   const drafted = (await call("GET", "/api/reviews?has_draft=true&status=all&per_page=1")).json?.items?.[0];
   if (drafted) {
-    check(`GET /api/reviews/${drafted.id}/drafts`, "/api/reviews/{id}/drafts", "GET", await call("GET", `/api/reviews/${drafted.id}/drafts`));
+    check(`GET /api/reviews/${drafted.id}/reply-drafts`, "/api/reviews/{id}/reply-drafts", "GET", await call("GET", `/api/reviews/${drafted.id}/reply-drafts`));
     if (!drafted.analysis || !drafted.draft) fail("GET /api/reviews?has_draft=true", "the review carries no analysis or no draft");
   } else if (requireData) {
     fail("GET /api/reviews?has_draft=true", "no drafted review to check; was the seed applied?");
@@ -612,9 +612,9 @@ try {
   if (aiUnchanged.response.headers.get("etag") !== aiTag) fail("PATCH /api/ai/settings (no change)", "a change that changes nothing answered with another ETag");
   check("PATCH /api/ai/settings (bad value)", "/api/ai/settings", "PATCH", await call("PATCH", "/api/ai/settings", { body: { batch_size: 1000 }, headers: ifMatch(aiTag) }));
   await expectGuarded("/api/ai/settings", "PATCH", "/api/ai/settings", {});
-  check("GET /api/llm/usage?from&to", "/api/llm/usage", "GET", await call("GET", "/api/llm/usage?from=2026-01-01&to=2026-12-31"));
-  check("GET /api/llm/calls?per_page=5", "/api/llm/calls", "GET", await call("GET", "/api/llm/calls?per_page=5"));
-  expectStatus("GET /api/llm/usage?from=nonsense", await call("GET", "/api/llm/usage?from=nonsense"), 400, "invalid_request");
+  check("GET /api/ai/usage?from&to", "/api/ai/usage", "GET", await call("GET", "/api/ai/usage?from=2026-01-01&to=2026-12-31"));
+  check("GET /api/ai/calls?per_page=5", "/api/ai/calls", "GET", await call("GET", "/api/ai/calls?per_page=5"));
+  expectStatus("GET /api/ai/usage?from=nonsense", await call("GET", "/api/ai/usage?from=nonsense"), 400, "invalid_request");
 
   // Phase 3: the approval queue, escalations, notifications and the switches.
   // The check never posts a reply: it approves only to see the refusal, and
@@ -625,16 +625,16 @@ try {
   check("PATCH /api/system/settings (bad value)", "/api/system/settings", "PATCH", await call("PATCH", "/api/system/settings", { body: { posting_enabled: "yes" } }));
   await expectGuarded("/api/system/settings", "PATCH", "/api/system/settings", {});
   if (drafted?.draft) {
-    const path = `/api/drafts/${drafted.draft.id}`;
+    const path = `/api/reply-drafts/${drafted.draft.id}`;
     const draft = await call("GET", path);
-    check(`GET ${path}`, "/api/drafts/{id}", "GET", draft);
-    check(`PATCH ${path}`, "/api/drafts/{id}", "PATCH", await call("PATCH", path, { body: { text: draft.json?.text ?? "x" }, headers: ifMatch(await etagOf(path)) }));
-    await expectGuarded("/api/drafts/{id}", "PATCH", path, { text: draft.json?.text ?? "x" });
-    check(`POST ${path}/reject (no reason)`, "/api/drafts/{id}/reject", "POST", await call("POST", `${path}/reject`, { body: {} }));
-    check(`POST ${path}/regenerate (no instructions)`, "/api/drafts/{id}/regenerate", "POST", await call("POST", `${path}/regenerate`, { body: {} }));
+    check(`GET ${path}`, "/api/reply-drafts/{id}", "GET", draft);
+    check(`PATCH ${path}`, "/api/reply-drafts/{id}", "PATCH", await call("PATCH", path, { body: { text: draft.json?.text ?? "x" }, headers: ifMatch(await etagOf(path)) }));
+    await expectGuarded("/api/reply-drafts/{id}", "PATCH", path, { text: draft.json?.text ?? "x" });
+    check(`POST ${path}/reject (no reason)`, "/api/reply-drafts/{id}/reject", "POST", await call("POST", `${path}/reject`, { body: {} }));
+    check(`POST ${path}/regenerate (no instructions)`, "/api/reply-drafts/{id}/regenerate", "POST", await call("POST", `${path}/regenerate`, { body: {} }));
     if (switches.json?.posting_enabled === false) {
       const approval = await call("POST", `${path}/approve`, { body: { text: draft.json?.text ?? "" } });
-      check(`POST ${path}/approve (posting is off)`, "/api/drafts/{id}/approve", "POST", approval);
+      check(`POST ${path}/approve (posting is off)`, "/api/reply-drafts/{id}/approve", "POST", approval);
       if (approval.status !== 409) fail(`POST ${path}/approve`, `expected a refusal while posting is off, got ${approval.status}`);
     } else {
       console.log("skip  approve: the posting switch is on in this database, and the check never posts");
@@ -658,10 +658,10 @@ try {
   }
   expectStatus("POST /api/locations/999999999/auto-reply/resume", await call("POST", "/api/locations/999999999/auto-reply/resume"), 404, "not_found");
   if (drafted?.draft) {
-    const path = `/api/drafts/${drafted.draft.id}/unschedule`;
-    check(`POST ${path} (not scheduled)`, "/api/drafts/{id}/unschedule", "POST", await call("POST", path));
+    const path = `/api/reply-drafts/${drafted.draft.id}/unschedule`;
+    check(`POST ${path} (not scheduled)`, "/api/reply-drafts/{id}/unschedule", "POST", await call("POST", path));
   }
-  expectStatus("POST /api/drafts/999999999/unschedule", await call("POST", "/api/drafts/999999999/unschedule"), 404, "not_found");
+  expectStatus("POST /api/reply-drafts/999999999/unschedule", await call("POST", "/api/reply-drafts/999999999/unschedule"), 404, "not_found");
 
   // Phase 4.1: the go-live test. The check never starts one: a test calls the
   // models and costs money. It reads, and asks for things that don't exist.
@@ -685,7 +685,7 @@ try {
 
   for (const action of ["approve", "reject", "regenerate"]) {
     const body = action === "reject" ? { reason: "x" } : action === "approve" ? { text: "x" } : { instructions: "x" };
-    expectStatus(`POST /api/drafts/999999999/${action}`, await call("POST", `/api/drafts/999999999/${action}`, { body }), 404, "not_found");
+    expectStatus(`POST /api/reply-drafts/999999999/${action}`, await call("POST", `/api/reply-drafts/999999999/${action}`, { body }), 404, "not_found");
   }
   expectStatus("POST /api/reviews/999999999/ignore", await call("POST", "/api/reviews/999999999/ignore"), 404, "not_found");
   expectStatus("POST /api/reviews/999999999/unignore", await call("POST", "/api/reviews/999999999/unignore"), 404, "not_found");

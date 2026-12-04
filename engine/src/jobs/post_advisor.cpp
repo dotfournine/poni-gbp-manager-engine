@@ -34,7 +34,7 @@ asio::awaitable<repo::Result<PostAdvisor::Prepared>> PostAdvisor::prepare(std::i
     if (!help.enabled) co_return repo::conflict("location_not_synced", "The location is switched off.");
     if (for_ideas && std::ssize(help.usable) < domain::kPostHelpMinReviews) {
         co_return repo::conflict("too_few_reviews",
-                                 std::format("Ideas need at least {} analysed reviews from the last {} days; this location has {}.",
+                                 std::format("Ideas need at least {} analyzed reviews from the last {} days; this location has {}.",
                                              domain::kPostHelpMinReviews, domain::kPostHelpDays, help.usable.size()));
     }
     if (!help.settings.enabled) co_return no_model("The models are switched off.");
