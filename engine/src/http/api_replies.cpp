@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <format>
 
 namespace poni::http {
 
@@ -72,11 +71,6 @@ struct IgnoreBody {
     std::optional<std::string> reason;
 };
 BOOST_DESCRIBE_STRUCT(IgnoreBody, (), (reason))
-
-struct RecipientBody {
-    std::string recipient;
-};
-BOOST_DESCRIBE_STRUCT(RecipientBody, (), (recipient))
 
 }  // namespace
 
@@ -285,36 +279,8 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    read_choice(query, "event_type", repo::kEventTypes, filter.event_type, bad);
                    read_choice(query, "status", repo::kDeliveryStatuses, filter.status, bad);
                    filter.escalation_id = query.integer("escalation_id", bad);
-                   filter.report_id = query.integer("report_id", bad);
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
                    co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_deliveries(tx, filter); }));
-               });
-
-    router.add(verb::post, "/api/notifications/test", {Access::user, "notifications.test"},
-               [api](const Request& request) -> asio::awaitable<Response> {
-                   const auto body = body_as<RecipientBody>(request);
-                   if (!body) co_return body.error();
-                   if (!repo::valid_email(body->recipient)) co_return invalid("\"recipient\" must be an email address.");
-                   const auto delivery = co_await api.change(
-                       request, [recipient = body->recipient, asked_by = request.principal->email](pqxx::work& tx, audit::Writer& audit) {
-                           const auto id = repo::emit_to(
-                               tx,
-                               {.type = std::string(repo::kEventTest),
-                                .key = std::format("test:{}", db::to_timestamptz(audit.now())),
-                                .location_id = std::nullopt,
-                                .review_id = std::nullopt,
-                                .subject = "Test message from PONI GBP Manager",
-                                .body = std::format("This is a test message, asked for by {}. If you can read it, notifications by email work.",
-                                                    asked_by),
-                                .link_path = "/#/notification-deliveries"},
-                               recipient, audit.now());
-                           audit.record({.action = "notification.test", .object_type = "notification_delivery",
-                                         .object_id = id ? std::to_string(*id) : std::string{},
-                                         .after = {{"recipient", recipient}}});
-                           return id ? repo::get_delivery(tx, *id) : std::nullopt;
-                       });
-                   if (!delivery) co_return Response::error(409, "try_again", "A test message was queued this very moment. Try again.");
-                   co_return ok(*delivery, 202);
                });
 
     // ---- the switches ------------------------------------------------------------

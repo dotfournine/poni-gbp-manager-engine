@@ -67,7 +67,6 @@ const std::map<std::string, std::string> kRoutesWithBody = {
     {"POST /api/users", "directory_id"},
     {"POST /api/notification-rules", "event_type"},
     {"PATCH /api/notification-rules/{id}", "recipients"},
-    {"POST /api/notifications/test", "recipient"},
     {"POST /api/devices", "apns_token"},
     {"PATCH /api/system/settings", "posting_enabled"},
 };

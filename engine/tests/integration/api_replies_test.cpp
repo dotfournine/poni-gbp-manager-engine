@@ -424,7 +424,6 @@ TEST_F(RepliesApi, EscalationsAreListedAssignedAndClosed) {
     EXPECT_EQ(google_review_id(first.at("review_id").as_int64()), "hurt");
     EXPECT_EQ(first.at("review").at("draft").at("route").as_string(), "escalate");
     EXPECT_TRUE(first.at("assignee").is_null());
-    EXPECT_EQ(read("/api/system/status").at("posting").at("open_escalations").as_int64(), 2);
 
     const auto users = read("/api/users").at("items").as_array();
     ASSERT_EQ(users.size(), 1u);
@@ -515,13 +514,11 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
     EXPECT_EQ(post("/api/notification-rules", R"({"event_type": "escalation", "recipients": ["not an address"]})").status, 400u);
     EXPECT_EQ(error_code(post("/api/notification-rules", R"({"event_type": "escalation", "location_id": 4242, "recipients": ["a@example.com"]})")),
               "location_not_found");
-    // A report's recipients are its schedules' (D-111): no rule is for it, nor for the test message.
-    for (const auto* type : {"location_report", "test"}) {
-        const auto refused = post("/api/notification-rules", std::format(R"({{"event_type": "{}", "location_id": {}, "recipients": ["a@example.com"]}})",
-                                                                         type, location));
-        EXPECT_EQ(refused.status, 400u) << type;
-        EXPECT_EQ(error_code(refused), "invalid_request") << type;
-    }
+    // A report's recipients are its schedules' (D-111): no rule is for it.
+    const auto refused = post("/api/notification-rules",
+                              std::format(R"({{"event_type": "location_report", "location_id": {}, "recipients": ["a@example.com"]}})", location));
+    EXPECT_EQ(refused.status, 400u);
+    EXPECT_EQ(error_code(refused), "invalid_request");
     const auto created = post("/api/notification-rules",
                               R"({"event_type": "approval_needed", "location_id": )" + location + R"(, "recipients": ["Team@HeyPoni.com"]})");
     ASSERT_EQ(created.status, 201u) << created.body;
@@ -553,13 +550,22 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
     EXPECT_FALSE(json(changed).at("enabled").as_bool());
     EXPECT_EQ(patch_current(path, R"({"recipients": ["broken@"]})").status, 400u);
 
-    // Switched on: the test message goes out through the same channel and log.
+    // Switched on, with the rule on again for one address: the next event goes out through the channel and the log.
     ASSERT_EQ(patch_current("/api/system/settings", R"({"email_sending_enabled": true})").status, 200u);
     EXPECT_EQ(audited("email_sending.enabled"), 1);
-    EXPECT_EQ(post("/api/notifications/test", R"({"recipient": "nope"})").status, 400u);
-    const auto test_message = post("/api/notifications/test", R"({"recipient": "owner@heyponi.com"})");
-    ASSERT_EQ(test_message.status, 202u) << test_message.body;
-    EXPECT_EQ(json(test_message).at("status").as_string(), "pending");
+    ASSERT_EQ(patch_current(path, R"({"recipients": ["owner@heyponi.com"], "enabled": true})").status, 200u);
+    tx([&](pqxx::work& tx) {
+        EXPECT_EQ(repo::emit(tx,
+                             {.type = std::string(repo::kEventApprovalNeeded),
+                              .key = "approval_needed:made-up",
+                              .location_id = spa_,
+                              .review_id = std::nullopt,
+                              .subject = "Approval needed: LU DREAM SPA - Chelsea",
+                              .body = "A made-up draft waits.",
+                              .link_path = "/#/reviews"},
+                             clock_.now()),
+                  1);
+    });
     run_jobs();
     ASSERT_EQ(channel_.sent.size(), 1u);
     EXPECT_EQ(channel_.sent[0].recipient, "owner@heyponi.com");
@@ -576,7 +582,7 @@ TEST_F(RepliesApi, NotificationRulesAreManagedAndTheLogShowsWhatHappened) {
     EXPECT_EQ(del(path).status, 404u);
     EXPECT_EQ(read("/api/notification-rules").at("total").as_int64(), 0);
     EXPECT_EQ(read("/api/notification-deliveries").at("total").as_int64(), 2) << "the log outlives the rule";
-    EXPECT_EQ(audited("notification_rule.create") + audited("notification_rule.update") + audited("notification_rule.delete"), 3);
+    EXPECT_EQ(audited("notification_rule.create") + audited("notification_rule.update") + audited("notification_rule.delete"), 4);
 }
 
 // D-108: a rule is changed and removed only against the ETag of what the person read.
@@ -951,21 +957,14 @@ TEST_F(RepliesApi, ThePolicyCarriesTheDelayAndTheWindow) {
 // The delivery log's filter takes every event type a delivery can have, the
 // location's report among them (the handler once kept a list of its own, which lacked it).
 TEST_F(RepliesApi, TheDeliveryLogFiltersByEveryEventType) {
-    tx([&](pqxx::work& tx) {
-        ASSERT_TRUE(repo::emit_to(tx,
-                                  {.type = std::string(repo::kEventLocationReport),
-                                   .key = "report:1",
-                                   .location_id = spa_,
-                                   .review_id = std::nullopt,
-                                   .subject = "Your report",
-                                   .body = "A made-up report.",
-                                   .link_path = "/#/reports/1"},
-                                  "owner@example.com", clock_.now()));
-    });
+    exec(std::format("INSERT INTO notification_deliveries (event_type, event_key, location_id, channel, recipient, subject, body, status, "
+                     "created_at, updated_at) VALUES ('location_report', 'report:1', {}, 'email', 'owner@example.com', 'Your report', "
+                     "'A made-up report.', 'sent', now(), now())",
+                     spa_));
     const auto reports = read("/api/notification-deliveries?event_type=location_report");
     ASSERT_EQ(reports.at("total").as_int64(), 1);
     EXPECT_EQ(reports.at("items").as_array().at(0).at("event_type").as_string(), "location_report");
-    for (const auto* type : {"escalation", "approval_needed", "system_problem", "test"}) {
+    for (const auto* type : {"escalation", "approval_needed", "system_problem"}) {
         const auto others = get(std::format("/api/notification-deliveries?event_type={}", type), browser_);
         ASSERT_EQ(others.status, 200u) << type;
         EXPECT_EQ(json(others).at("total").as_int64(), 0) << type;

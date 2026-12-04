@@ -1184,14 +1184,18 @@ TEST_F(Reports, TheDeliveryLogShowsAReportsSends) {
     connect_mailbox();
     ASSERT_EQ(post(std::format("/api/reports/{}/send", id)).status, 200u);
     ASSERT_EQ(post(std::format("/api/reports/{}/send", other), R"({"recipients": ["owner@spa.example"]})").status, 200u);
-    const auto log = read(std::format("/api/notification-deliveries?report_id={}", id));
-    EXPECT_EQ(log.at("total").as_int64(), 2);
+    const auto log = read("/api/notification-deliveries?event_type=location_report");
+    EXPECT_EQ(log.at("total").as_int64(), 3);
+    int of_id = 0;
+    int of_other = 0;
     for (const auto& item : log.at("items").as_array()) {
-        EXPECT_EQ(item.at("report_id").as_int64(), id);
+        const auto report_id = item.at("report_id").as_int64();
+        of_id += report_id == id ? 1 : 0;
+        of_other += report_id == other ? 1 : 0;
         EXPECT_EQ(item.at("requested_by").as_string(), "staff@heyponi.com");
     }
-    EXPECT_EQ(read(std::format("/api/notification-deliveries?report_id={}", other)).at("total").as_int64(), 1);
-    EXPECT_EQ(get("/api/notification-deliveries?report_id=x", browser_).status, 400u);
+    EXPECT_EQ(of_id, 2);
+    EXPECT_EQ(of_other, 1);
 }
 
 // ---- discarding (D-104) ---------------------------------------------------------------

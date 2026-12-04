@@ -472,15 +472,12 @@ BOOST_DESCRIBE_STRUCT(AiStatus, (),
 struct PostingStatus {
     bool enabled = false;
     std::int64_t paused_locations = 0;
-    std::int64_t drafts_waiting = 0;
     // Approved or sent, and not yet seen on Google.
     std::int64_t in_flight = 0;
     std::int64_t published = 0;
     std::optional<std::string> last_posted_at;
-    std::int64_t open_escalations = 0;
 };
-BOOST_DESCRIBE_STRUCT(PostingStatus, (),
-                      (enabled, paused_locations, drafts_waiting, in_flight, published, last_posted_at, open_escalations))
+BOOST_DESCRIBE_STRUCT(PostingStatus, (), (enabled, paused_locations, in_flight, published, last_posted_at))
 
 // The email channel, for the status page.
 struct EmailStatus {

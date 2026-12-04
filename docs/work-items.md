@@ -106,7 +106,7 @@ The owner's steps, in this order, once the system is deployed. The engine switch
 
 ### Email notifications on
 
-**What.** Connect `gbp@heyponi.com` on the production database, add rules, switch on "Send notification emails" and send the test message. Then measure the time from a review's sync to the escalation email in the inbox (target: 5 minutes; the alert is written in the same run as the analysis).
+**What.** Connect `gbp@heyponi.com` on the production database, add rules and switch on "Send notification emails". Then measure the time from a review's sync to the escalation email in the inbox (target: 5 minutes; the alert is written in the same run as the analysis).
 
 **Done when:** a real escalation email arrived and its delay is known.
 

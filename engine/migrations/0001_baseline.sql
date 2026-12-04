@@ -986,7 +986,7 @@ CREATE UNIQUE INDEX notification_rules_scope_idx ON notification_rules (event_ty
 -- (requested_by; null for a schedule's own send).
 CREATE TABLE notification_deliveries (
     id            bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    event_type    text        NOT NULL CHECK (event_type IN ('escalation', 'approval_needed', 'system_problem', 'test', 'location_report')),
+    event_type    text        NOT NULL CHECK (event_type IN ('escalation', 'approval_needed', 'system_problem', 'location_report')),
     event_key     text        NOT NULL,
     location_id   bigint      REFERENCES locations (id),
     review_id     bigint      REFERENCES reviews (id),
