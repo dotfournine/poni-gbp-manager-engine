@@ -4787,7 +4787,7 @@ components:
         last_seen_at:
           type: string
           format: date-time
-          description: The last time Google returned the review.
+          description: The last time Google returned the review, to within a day.
         ignored:
           description: |
             Set when a person decided that this review needs no reply; null
