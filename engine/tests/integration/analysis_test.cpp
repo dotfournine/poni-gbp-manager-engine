@@ -270,17 +270,27 @@ TEST_F(Analysis, AReviewThatAlreadyHasAReplyIsAnalyzedButNotDrafted) {
     EXPECT_EQ(count("reply_drafts"), 0);
 }
 
-TEST_F(Analysis, ARatingWithoutTextNeedsNoAnalyzerCall) {
+// A rating without words asks no model and gets a draft only when a person asks for one (D-110 point 3).
+TEST_F(Analysis, ARatingWithoutTextIsDraftedOnlyWhenAPersonAsks) {
     const auto id = store(kSpa, "r1", "FIVE", std::nullopt);
     llm_.generator = FakeLlm::always(R"({"reply": "Thank you for the five stars! We hope to see you again soon 🤍", "language": "en",
         "script": "Latn", "manipulation_suspected": false})");
     process(id);
     EXPECT_EQ(llm_.calls("analyzer"), 0u);
+    EXPECT_EQ(llm_.calls("generator"), 0u);
+    const auto analyzed = review(id);
+    EXPECT_EQ(analyzed.analysis->language, "none");
+    EXPECT_EQ(analyzed.analysis->sentiment, "none");
+    EXPECT_FALSE(analyzed.analysis->model);
+    EXPECT_FALSE(analyzed.draft);
+    EXPECT_EQ(await(pipeline_->enqueue_pending()), 0u) << "the sweep leaves it for a person";
+
+    // A person asks (POST /api/reviews/{id}/analyze).
+    process(id, true);
+    EXPECT_EQ(llm_.calls("analyzer"), 0u);
     EXPECT_EQ(llm_.calls("generator"), 1u);
     const auto stored = review(id);
-    EXPECT_EQ(stored.analysis->language, "none");
-    EXPECT_EQ(stored.analysis->sentiment, "none");
-    EXPECT_FALSE(stored.analysis->model);
+    ASSERT_TRUE(stored.draft);
     EXPECT_EQ(stored.draft->mode, "rating_only");
     // Written all the same, for a person: auto reply is for reviews with text (D-110).
     EXPECT_EQ(stored.draft->route, "approval_queue");
@@ -290,8 +300,8 @@ TEST_F(Analysis, ARatingWithoutTextNeedsNoAnalyzerCall) {
 TEST_F(Analysis, RatingOnlyRepliesAreToldToDifferFromRecentOnes) {
     llm_.generator = FakeLlm::always(R"({"reply": "Thank you for the five stars! We hope to see you again soon.", "language": "en",
         "script": "Latn", "manipulation_suspected": false})");
-    process(store(kSpa, "r1", "FIVE", std::nullopt));
-    process(store(kSpa, "r2", "FIVE", std::nullopt));
+    process(store(kSpa, "r1", "FIVE", std::nullopt), true);
+    process(store(kSpa, "r2", "FIVE", std::nullopt), true);
     ASSERT_EQ(llm_.requests.size(), 2u);
     EXPECT_THAT(llm_.requests[0].messages[0].content, Not(HasSubstr("It must read differently")));
     EXPECT_THAT(llm_.requests[1].messages[0].content, HasSubstr("It must read differently from these recent replies"));

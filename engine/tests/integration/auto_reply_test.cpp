@@ -41,10 +41,12 @@ protected:
     }
 
     // A review that the pipeline has drafted for. Returns the draft's id.
+    // A rating without words is drafted only when a person asks (D-110 point 3), so then the test asks.
     std::int64_t drafted(const std::string& review_id, std::string_view location = kSpa, std::string_view stars = "FIVE",
                          std::optional<std::string> comment = "Lovely head spa with Eva, so relaxing!") {
+        const bool asked = !comment;
         const auto id = review(location, review_id, stars, std::move(comment));
-        await(pipeline_->process(id, false, false));
+        await(pipeline_->process(id, asked, false));
         return live_draft(id);
     }
 
@@ -163,8 +165,8 @@ TEST_F(AutoReply, AnAutoReplyRoutedDraftIsPostedExactlyOnceWithoutAPerson) {
     EXPECT_EQ(gbp_.puts.size(), 1u);
 }
 
-// Auto reply is for reviews with text (D-110): a rating without words gets a
-// draft by the same writer, and a person approves it.
+// Auto reply is for reviews with text (D-110): a rating without words that a
+// person asked a draft for gets it from the same writer, and a person approves it.
 TEST_F(AutoReply, ARatingOnlyReviewWaitsForAPersonWithItsReason) {
     switch_on(spa_, 4);
     const auto draft_id = drafted("r1", kSpa, "FIVE", std::nullopt);
