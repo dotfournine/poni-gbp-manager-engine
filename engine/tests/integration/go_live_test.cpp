@@ -11,6 +11,7 @@
 #include <boost/json/serialize.hpp>
 #include <gmock/gmock.h>
 
+#include <algorithm>
 #include <functional>
 #include <thread>
 #include <utility>
@@ -1126,6 +1127,32 @@ TEST_F(GoLive, AConfigurationThatPassedIsNotTestedAgain) {
     EXPECT_EQ(read_test(tested(buffet_)).status, "passed");
 }
 
+// The newest pass or fail decides (D-077 point 1): an inconclusive or cancelled test after a pass leaves it standing,
+// so the gate stays open and a new test of the same configuration is refused.
+TEST_F(GoLive, APassStillBlocksAStartAfterAnInconclusiveOrCancelledTest) {
+    const auto refused = [&] {
+        const auto tests = count("go_live_tests");
+        const auto jobs_queued = count("jobs");
+        const auto again = start(spa_);
+        EXPECT_FALSE(again);
+        EXPECT_EQ(count("go_live_tests"), tests) << "nothing inserted";
+        EXPECT_EQ(count("jobs"), jobs_queued) << "nothing queued";
+        return again ? std::string() : again.error().code;
+    };
+
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
+
+    ended_now(spa_, "inconclusive");
+    EXPECT_EQ(refreshed(spa_), "passed");
+    EXPECT_TRUE(open(spa_));
+    EXPECT_EQ(refused(), "go_live_already_passed");
+
+    ended_now(spa_, "cancelled");
+    EXPECT_EQ(refreshed(spa_), "passed");
+    EXPECT_TRUE(open(spa_));
+    EXPECT_EQ(refused(), "go_live_already_passed");
+}
+
 TEST_F(GoLive, ARunningTestIsRefusedBeforeAPass) {
     // A pass of the configuration F, a test of another configuration running, and F taken back meanwhile:
     // a start would be refused for either reason, and the running test is named.
@@ -1330,6 +1357,23 @@ TEST_F(GoLive, TheStoredStatusFollowsTheLocationsTests) {
     exec(std::format("UPDATE locations SET industry_key = NULL WHERE id = {}", buffet_));
     EXPECT_EQ(refreshed(buffet_), "pending");
     EXPECT_THAT(is(buffet_, "pending", "no industry"), HasSubstr("no industry profile"));
+}
+
+// The title is the business's name in the prompts (D-126 point 2): a discovery that finds the location under a new
+// title stores the status of another configuration, which has no pass.
+TEST_F(GoLive, ADiscoveryThatRenamesALocationRecomputesItsStatus) {
+    certify(spa_);
+    EXPECT_EQ(stored(spa_), "passed");
+
+    discover();
+    EXPECT_EQ(stored(spa_), "passed") << "Google unchanged";
+
+    const auto spa = std::ranges::find_if(gbp_.locations, [](const auto& one) { return one.name == "locations/" + std::string(kSpa); });
+    ASSERT_NE(spa, gbp_.locations.end());
+    spa->title = "LU DREAM SPA - Chelsea (renamed)";
+    discover();
+    EXPECT_EQ(stored(spa_), "pending") << "discovery stored it";
+    EXPECT_FALSE(open(spa_));
 }
 
 // The owner's choice (D-126): a pass does not count while a newer test of the same configuration runs, so a
