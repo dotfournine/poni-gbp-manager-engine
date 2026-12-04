@@ -3605,13 +3605,6 @@ paths:
           schema:
             type: integer
             format: int64
-        - name: report_id
-          in: query
-          description: Only the deliveries of this report's sends (`NotificationDelivery.report_id`).
-          schema:
-            type: integer
-            format: int64
-            minimum: 1
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -3685,37 +3678,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
-  /api/notifications/test:
-    post:
-      operationId: sendTestNotification
-      summary: Send a test email
-      description: |
-        Queues one test message to the address given, through the same
-        channel and log as every other notification. With sending switched
-        off it ends as `not_sent` in the delivery log.
-      tags: [notifications]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/TestNotification"
-      responses:
-        "202":
-          description: The delivery that was queued.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/NotificationDelivery"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
 
   /api/system/settings:
     get:
@@ -4995,11 +4957,11 @@ components:
             What the entry is about. The engine writes these today: `client`,
             `location`, `system_settings`, `ai_settings`, `review`, `draft`
             (a reply draft), `escalation`, `local_post`, `local_post_media`,
-            `notification_rule`, `notification_delivery`, `report`,
-            `report_schedule`, `go_live_test`, `google_location` (a location
-            Google lists that is not a row yet: discovery left it out until it
-            is on Google Maps, `location.discovery_deferred`, and the object id
-            is Google's location id), `user` (signing in and out,
+            `notification_rule`, `report`, `report_schedule`, `go_live_test`,
+            `google_location` (a location Google lists that is not a row yet:
+            discovery left it out until it is on Google Maps,
+            `location.discovery_deferred`, and the object id is Google's
+            location id), `user` (signing in and out,
             a person's `user.create` of someone from the Workspace directory,
             and the staff check's `user.disable`, `user.enable` and
             `user.update` by `system:workspace`, D-106), `device` and
@@ -5021,8 +4983,8 @@ components:
             for a `notification_rule` it is the rule's location, or null for
             a rule of every location. Null for an entry about no one
             location (a `client`, `system_settings`, `ai_settings`, a
-            `user`, a `device`, a `credential`, a `local_post_media`, a
-            `notification_delivery`, `location.discovery_requested`), and for
+            `user`, a `device`, a `credential`, a `local_post_media`,
+            `location.discovery_requested`), and for
             entries written before the engine recorded a location.
         location_title:
           type: [string, "null"]
@@ -6852,7 +6814,7 @@ components:
 
     NotificationEventType:
       type: string
-      enum: [escalation, approval_needed, system_problem, test, location_report]
+      enum: [escalation, approval_needed, system_problem, location_report]
       description: |
         `escalation`: a severity flag opened an escalation, or opened a
         closed one again. Subject: `Escalation: <location title> - <flag
@@ -6871,8 +6833,6 @@ components:
         report, <period>`. Email only. Its deliveries are written by a send
         of a report, one per address, already `sent` or `failed`, with
         `report_id` and `requested_by`. It carries the location's id.
-
-        `test`: a test message; no rule can name it.
 
         `system_problem`: something the engine cannot put right by itself.
         These are all of them, with the subject as a person reads it (what
@@ -7220,14 +7180,6 @@ components:
         total:
           type: integer
           format: int64
-    TestNotification:
-      type: object
-      additionalProperties: false
-      required: [recipient]
-      properties:
-        recipient:
-          type: string
-          description: An email address.
 
     AutoReplyPauseReason:
       type: string
@@ -7537,7 +7489,7 @@ components:
       type: object
       description: Reply posting.
       additionalProperties: false
-      required: [enabled, paused_locations, drafts_waiting, in_flight, published, last_posted_at, open_escalations]
+      required: [enabled, paused_locations, in_flight, published, last_posted_at]
       properties:
         enabled:
           type: boolean
@@ -7546,16 +7498,6 @@ components:
           type: integer
           format: int64
           description: Synced locations whose own switch is off.
-        drafts_waiting:
-          type: integer
-          format: int64
-          description: |
-            Reply drafts with the status `draft`, waiting for a person. It is
-            the `total` of `GET /api/reviews?draft_status=draft`: that list
-            shows the reviews that are not removed by default and takes each
-            review's newest draft, a review has at most one live draft (which
-            is its newest), and the drafts of a removed review are
-            cancelled, so the two count the same drafts.
         in_flight:
           type: integer
           format: int64
@@ -7567,9 +7509,6 @@ components:
         last_posted_at:
           type: [string, "null"]
           format: date-time
-        open_escalations:
-          type: integer
-          format: int64
     EmailStatus:
       type: object
       description: The email channel.
