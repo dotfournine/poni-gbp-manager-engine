@@ -275,17 +275,17 @@ GoLiveStatus go_live_status(pqxx::transaction_base& tx, std::int64_t location_id
     return status_of(tx, *setup);
 }
 
-// Has the configuration in force passed at this location already, at its
-// policy's width or wider and with no failed test after it (D-125)? With
-// `corpus_too`, only a pass made against the industry's cases as they are now
-// counts: the corpus is not in the fingerprint, so a pass against an older one
-// does not keep a person from testing the new cases.
 // Stores the status, and writes nothing when it is the stored one, so the steady state writes no row versions.
 void store_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const std::string& status) {
     tx.exec("UPDATE locations SET go_live_status = $2 WHERE id = $1 AND go_live_status IS DISTINCT FROM $2", pqxx::params{location_id, status})
         .no_rows();
 }
 
+// Has the configuration in force passed at this location already, at its
+// policy's width or wider and with no failed test after it (D-125)? With
+// `corpus_too`, only a pass made against the industry's cases as they are now
+// counts: the corpus is not in the fingerprint, so a pass against an older one
+// does not keep a person from testing the new cases.
 bool passed_as_it_is(pqxx::transaction_base& tx, const GoLiveSetup& setup, bool corpus_too) {
     const auto status = status_of(tx, setup);
     if (!status.pass_test_id) return false;
