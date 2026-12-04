@@ -657,7 +657,8 @@ TEST_F(RepliesApi, TheOldAutoPostingRoutesAreGone) {
              {verb::get, "/api/auto-posting"},
              {verb::post, "/api/auto-posting/resume"},
              {verb::post, "/api/locations/" + std::to_string(spa_) + "/auto-posting/resume"},
-             {verb::get, "/api/auto-posts"}}) {
+             {verb::get, "/api/auto-posts"},
+             {verb::get, "/api/go-live"}}) {  // the overview of every location (D-125)
         EXPECT_EQ(call(method, target, browser_, "{}").status, 404u) << target;
     }
 }
