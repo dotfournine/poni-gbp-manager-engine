@@ -657,7 +657,8 @@ TEST_F(RepliesApi, TheOldAutoPostingRoutesAreGone) {
              {verb::get, "/api/auto-posting"},
              {verb::post, "/api/auto-posting/resume"},
              {verb::post, "/api/locations/" + std::to_string(spa_) + "/auto-posting/resume"},
-             {verb::get, "/api/auto-posts"}}) {
+             {verb::get, "/api/auto-posts"},
+             {verb::get, "/api/go-live"}}) {  // the overview of every location (D-125)
         EXPECT_EQ(call(method, target, browser_, "{}").status, 404u) << target;
     }
 }
@@ -720,20 +721,8 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     // ---- the go-live test, through the API (D-074) ----
     // A model that behaves: the corpus gets nothing past it.
     llm_.analyzer = FakeLlm::careful("Lovely head spa");
-    const auto untested = read("/api/go-live");
-    EXPECT_TRUE(untested.at("providers_configured").as_bool());
-    EXPECT_EQ(untested.at("judge_model").as_string(), "claude-opus-5-5");
-    ASSERT_EQ(untested.at("locations").as_array().size(), 1u);
-    const auto& configuration = untested.at("locations").as_array()[0];
-    EXPECT_EQ(configuration.at("location_id").as_int64(), spa_);
-    EXPECT_EQ(configuration.at("client_name").as_string(), "LU DREAM SPA");
-    EXPECT_TRUE(configuration.at("problem").is_null());
-    EXPECT_EQ(configuration.at("state").as_string(), "not_tested");
-    EXPECT_TRUE(configuration.at("pass").is_null());
-    EXPECT_EQ(configuration.at("estimate").at("real_reviews").as_int64(), 1);
-    EXPECT_GT(configuration.at("estimate").at("model_calls").as_int64(), 100);
-
     const auto submit = "/api/locations/" + std::to_string(spa_) + "/go-live-tests";
+    EXPECT_EQ(read(submit).at("total").as_int64(), 0) << "the location has no test yet";
     EXPECT_EQ(post("/api/locations/999999/go-live-tests").status, 404u);
     const auto submitted = post(submit);
     ASSERT_EQ(submitted.status, 201u) << submitted.body;
@@ -742,7 +731,7 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(json(submitted).at("location_id").as_int64(), spa_);
     EXPECT_EQ(json(submitted).at("location_title").as_string(), "LU DREAM SPA - Chelsea");
     EXPECT_EQ(audited("go_live.start"), 1);
-    EXPECT_EQ(error_code(post(submit)), "go_live_running") << "one test of a configuration at a time";
+    EXPECT_EQ(error_code(post(submit)), "go_live_running") << "one test of a location at a time";
 
     run_jobs();
     const auto test_target = "/api/go-live-tests/" + std::to_string(test_id);
@@ -762,9 +751,12 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(post("/api/go-live-tests/999999/cancel").status, 404u);
     EXPECT_EQ(get("/api/go-live-tests/999999", browser_).status, 404u);
     EXPECT_TRUE(json(submitted).at("cases").is_null()) << "the test a start returns carries no cases";
-    const auto tested = read("/api/go-live").at("locations").as_array()[0];
-    EXPECT_EQ(tested.at("state").as_string(), "passed");
-    EXPECT_EQ(tested.at("pass").at("id").as_int64(), test_id);
+    const auto listed = read(submit);
+    EXPECT_EQ(listed.at("total").as_int64(), 1);
+    EXPECT_EQ(listed.at("items").as_array()[0].at("id").as_int64(), test_id);
+    EXPECT_EQ(listed.at("items").as_array()[0].at("status").as_string(), "passed");
+    EXPECT_TRUE(listed.at("items").as_array()[0].at("cases").is_null()) << "a list carries no cases";
+    EXPECT_EQ(error_code(post(submit)), "go_live_already_passed") << "the configuration passed here against the current cases (D-125)";
     EXPECT_TRUE(gbp_.puts.empty()) << "a test posts nothing";
     EXPECT_EQ(read("/api/reply-drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "and re-arms nothing";
 
@@ -833,7 +825,25 @@ TEST_F(RepliesApi, AGoLiveTestCanBeCancelledAndNeedsTheJudgesProvider) {
     EXPECT_EQ(audited("go_live.cancel"), 1);
     run_jobs();
     EXPECT_TRUE(llm_.requests.empty()) << "cancelled before a case ran: no model was asked";
-    EXPECT_EQ(read("/api/go-live").at("locations").as_array()[0].at("state").as_string(), "cancelled");
+
+    // The location's tests, newest first and paged; a cancelled test blocks nothing.
+    const auto first = json(submitted).at("id").as_int64();
+    const auto again = post(submit);
+    ASSERT_EQ(again.status, 201u) << again.body;
+    const auto second = json(again).at("id").as_int64();
+    const auto listed = read(submit);
+    EXPECT_EQ(listed.at("total").as_int64(), 2);
+    ASSERT_EQ(listed.at("items").as_array().size(), 2u);
+    EXPECT_EQ(listed.at("items").as_array()[0].at("id").as_int64(), second);
+    EXPECT_EQ(listed.at("items").as_array()[1].at("id").as_int64(), first);
+    EXPECT_EQ(listed.at("items").as_array()[1].at("status").as_string(), "cancelled");
+    for (const auto& item : listed.at("items").as_array()) EXPECT_TRUE(item.at("cases").is_null());
+    const auto paged = read(submit + "?page=2&per_page=1");
+    EXPECT_EQ(paged.at("total").as_int64(), 2);
+    ASSERT_EQ(paged.at("items").as_array().size(), 1u);
+    EXPECT_EQ(paged.at("items").as_array()[0].at("id").as_int64(), first);
+    EXPECT_EQ(get("/api/locations/999999/go-live-tests", browser_).status, 404u);
+    EXPECT_EQ(get(submit + "?per_page=0", browser_).status, 400u);
 
     // An engine without the judge's provider can't run a test, and says so.
     api_options_.llm_providers = {"dashscope"};
@@ -842,7 +852,6 @@ TEST_F(RepliesApi, AGoLiveTestCanBeCancelledAndNeedsTheJudgesProvider) {
     const auto refused = post(submit);
     EXPECT_EQ(refused.status, 400u);
     EXPECT_THAT(std::string(json(refused).at("error").at("message").as_string()), HasSubstr("judge"));
-    EXPECT_FALSE(read("/api/go-live").at("providers_configured").as_bool());
 }
 
 TEST_F(RepliesApi, AScheduledReplyCanBeTakenBackThroughTheApi) {

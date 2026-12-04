@@ -1794,32 +1794,38 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/go-live:
-    get:
-      operationId: getGoLive
-      summary: Where every location's go-live test stands
-      description: |
-        A location may auto reply only while its configuration has a passing
-        go-live test (D-074). The configuration is identified by a
-        fingerprint of everything that changes what the models are asked and
-        what the code checks: the prompts as rendered for the location, each
-        task's provider, model, temperature, token limit and request extras,
-        and the limits the reply checks read. Each location comes with its
-        state and an estimate of what a test would take (D-102).
-      tags: [go-live]
-      responses:
-        "200":
-          description: Every enabled location, by title.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GoLiveOverview"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-
   /api/locations/{id}/go-live-tests:
     parameters:
       - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listGoLiveTests
+      summary: List a location's go-live tests
+      description: |
+        Every test that was run for the location (D-125), newest first, one
+        page at a time. The items carry no cases (`cases` is null); one test
+        with its cases is `getGoLiveTest`. A location auto replies only
+        while it has a pass of its configuration as it is now (D-074): a
+        pass counts at the location that ran it, with that location's
+        fingerprint, and at no other location.
+      tags: [go-live]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: One page of the location's tests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoLiveTestList"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       operationId: startGoLiveTest
       summary: Submit a location for go-live testing
@@ -1829,12 +1835,19 @@ paths:
         cases of the location's industry and the location's own newest 4
         and 5 star reviews (D-075) through the analyzer and the writer three
         times each, and has the judge rate the replies that would have been
-        posted without a person. This calls the models and costs money
-        (`GoLiveEstimate`). A test never starts by itself, nothing is
-        posted, and a pass switches nothing on. A pass counts for every
-        location with the same fingerprint. Refused (400) when a task's
-        model provider is not configured, or the location is not enabled or
-        has no industry profile.
+        posted without a person. This calls the models and costs money. A
+        test never starts by itself, nothing is posted, and a pass switches
+        nothing on. A pass counts at the location that ran it, with that
+        location's fingerprint (D-125). Refused (400) when a task's model
+        provider is not configured, or the location is not enabled or has no
+        industry profile. Refused (409) while a test of the location is
+        running (`go_live_running`), and when the configuration in force
+        already has a pass at the location, at its policy's width or wider,
+        with no failed test after it, made against the industry's cases as
+        they are now (`go_live_already_passed`). The location's own reviews,
+        a provider's change behind the same model name, and the judge's
+        model are not part of the configuration: none of them allows a new
+        test.
       tags: [go-live]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -4165,9 +4178,11 @@ components:
             $ref: "#/components/schemas/Error"
     GoLiveConflict:
       description: |
-        `go_live_running`: a test of the location's configuration is already
-        running. `go_live_not_running`: the test has ended, so there is
-        nothing to cancel.
+        `go_live_running`: a test of this location is already running.
+        `go_live_already_passed`: the location's configuration already
+        passed, against the industry's current cases (D-125).
+        `go_live_not_running`: the test has ended, so there is nothing to
+        cancel.
       content:
         application/json:
           schema:
@@ -7381,17 +7396,6 @@ components:
           type: [string, "null"]
           format: date-time
           description: When a person last lifted the global pause; null if never.
-    GoLiveState:
-      type: string
-      enum: [not_tested, running, passed, failed, inconclusive, cancelled]
-      description: |
-        Where the go-live test of a configuration stands (D-074). Only
-        `passed` lets it auto reply: a passing test of this exact
-        configuration that covers what its reply policy auto replies today,
-        with no failed test of the same configuration after it.
-        `inconclusive`: a model could not be reached or gave no usable
-        answer, so nothing was decided. A pass keeps counting while the same
-        configuration is tested again (`running`).
     GoLiveTestStatus:
       type: string
       enum: [running, passed, failed, inconclusive, cancelled]
@@ -7520,7 +7524,7 @@ components:
           description: A hash of the cases of the location's industry that the test used.
         corpus_current:
           type: boolean
-          description: False when the industry's corpus in the knowledge base has changed since. The pass still counts.
+          description: False when the industry's corpus in the knowledge base has changed since. The pass still counts, but no longer keeps a person from starting a new test (D-125).
         kb_version:
           type: [string, "null"]
           description: The knowledge base the test started against. Null, a test from before there was one.
@@ -7555,101 +7559,19 @@ components:
           description: Only when one test is read.
           items:
             $ref: "#/components/schemas/GoLiveCase"
-    GoLiveEstimate:
+    GoLiveTestList:
       type: object
-      description: What a test would take, from the cases, the repeats, the price settings and the recent model calls.
       additionalProperties: false
-      required: [cases, real_reviews, model_calls, judge_calls, seconds, cost_usd, notes]
+      required: [items, total]
       properties:
-        cases:
-          type: integer
-          format: int64
-        real_reviews:
-          type: integer
-          format: int64
-        model_calls:
-          type: integer
-          format: int64
-          description: Requests to the analyzer and the writer.
-        judge_calls:
-          type: integer
-          format: int64
-          description: At most this many requests to the judge.
-        seconds:
-          type: [integer, "null"]
-          format: int64
-          description: Null when there are no recent calls to measure.
-        cost_usd:
-          type: [number, "null"]
-        notes:
+        items:
           type: array
-          description: What the numbers leave out.
+          description: Newest first, each without its cases.
           items:
-            type: string
-    GoLiveLocation:
-      type: object
-      description: |
-        Where one location's configuration stands (D-102). Locations with
-        the same fingerprint share their tests and their pass, but each is
-        submitted on its own.
-      additionalProperties: false
-      required:
-        [location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_test, estimate]
-      properties:
-        location_id:
+            $ref: "#/components/schemas/GoLiveTest"
+        total:
           type: integer
           format: int64
-        location_title:
-          type: string
-        client_id:
-          type: [integer, "null"]
-          format: int64
-          description: The client the location is grouped under, for display only.
-        client_name:
-          type: [string, "null"]
-        problem:
-          type: [string, "null"]
-          description: Why this location can't be tested (no industry profile); null when it can.
-        fingerprint:
-          type: [string, "null"]
-          description: Null when the location can't be tested.
-        state:
-          $ref: "#/components/schemas/GoLiveState"
-        state_detail:
-          type: [string, "null"]
-        pass:
-          description: The pass that lets this location auto reply, if there is one.
-          oneOf:
-            - $ref: "#/components/schemas/GoLiveTest"
-            - type: "null"
-        latest_test:
-          oneOf:
-            - $ref: "#/components/schemas/GoLiveTest"
-            - type: "null"
-        estimate:
-          oneOf:
-            - $ref: "#/components/schemas/GoLiveEstimate"
-            - type: "null"
-          description: Null when the location can't be tested.
-    GoLiveOverview:
-      type: object
-      additionalProperties: false
-      required: [repeats, judge_provider, judge_model, providers_configured, locations]
-      properties:
-        repeats:
-          type: integer
-        judge_provider:
-          type: string
-        judge_model:
-          type: string
-        providers_configured:
-          type: boolean
-          description: The analyzer's, the writer's and the judge's provider each have an address and a key. A test needs all three.
-        locations:
-          type: array
-          description: Every enabled location, by title.
-          items:
-            $ref: "#/components/schemas/GoLiveLocation"
     AutoReply:
       type: object
       description: One reply the engine posted without a person.

@@ -2,11 +2,14 @@
 // auto reply asks, and the tests. Blocking calls on a transaction the caller
 // owns: run them through Database::run.
 //
-// A test covers one location's fingerprint, and its pass counts for every
-// location with that fingerprint. It is started by a person for one
-// location, never by a change, and it ends as passed, failed, inconclusive or cancelled. Only a pass
-// counts, and all it does is remove one obstacle: nothing here switches
-// auto reply on or lifts a pause.
+// A test covers one location's fingerprint, and its pass counts at that
+// location only (D-125). It is started by a person for one location, never
+// by a change, and it ends as passed, failed, inconclusive or cancelled. Only
+// a pass counts, and all it does is remove one obstacle: nothing here
+// switches auto reply on or lifts a pause.
+//
+// Everything that opens or ends a test locks the test's location before the
+// test's row (start_go_live, cancel_go_live, the job's functions below).
 #pragma once
 
 #include "core/clock.hpp"
@@ -87,32 +90,31 @@ struct GoLiveGate {
     std::string fingerprint;
 };
 
-// May this location auto reply as far as the go-live test goes: does its
-// fingerprint have a passing test at least as wide as its policy today?
+// May this location auto reply as far as the go-live test goes: does it have
+// a passing test of its fingerprint at least as wide as its policy today?
 // The gate reads the location's configuration itself, as it is now.
 GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id);
 
 // "passed", "not_tested", "running", "failed", "inconclusive" or "cancelled"
-// for a fingerprint and the policy's width, with a sentence where the word
-// alone doesn't say why.
+// for a fingerprint at a location and the policy's width, from that
+// location's tests alone, with a sentence where the word alone doesn't say why.
 struct GoLiveState {
     std::string state;
     std::optional<std::string> detail;
     std::optional<std::int64_t> pass_test_id;
     std::optional<std::int64_t> latest_test_id;
 };
-GoLiveState go_live_state(pqxx::transaction_base& tx, const std::string& fingerprint, const domain::AutoReplyScope& scope);
+GoLiveState go_live_state(pqxx::transaction_base& tx, std::int64_t location_id, const std::string& fingerprint,
+                          const domain::AutoReplyScope& scope);
 
 // ---- what people do -------------------------------------------------------------------
 
-// Every enabled location, by title, with its configuration's state.
-// `configured_providers` as for start_go_live: the overview says whether a test could run.
-model::GoLiveOverview go_live_overview(pqxx::transaction_base& tx, const std::vector<std::string>& configured_providers, int parallel);
-
 // Starts a test of the location's configuration at its policy's width
 // (D-102 point 5), with the location's own reviews, and queues its first
-// cases. Refused unless the location is switched on and can be tested, and
-// a conflict while its fingerprint has a test already. Only for a change a
+// cases. Refused unless the location is switched on and can be tested; a
+// conflict while the location has a test running, and when its configuration
+// has passed there already against the industry's current cases (D-125).
+// Only for a change a
 // person makes (audit.user_id()): the engine's own restart of a test whose
 // configuration changed does not come through here.
 // `configured_providers`: the test needs the analyzer's, the writer's and the
@@ -123,6 +125,9 @@ Result<model::GoLiveTest> start_go_live(pqxx::transaction_base& tx, audit::Write
 // A person stops a running test: its jobs make no further model calls, what
 // was spent stays recorded, and the result counts for nothing.
 Result<model::GoLiveTest> cancel_go_live(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t test_id);
+
+// The location's tests, newest first, without their cases; not found for an unknown location.
+Result<model::GoLiveTestList> list_go_live_tests(pqxx::transaction_base& tx, std::int64_t location_id, const db::Page& page);
 
 // One test with its cases.
 std::optional<model::GoLiveTest> get_go_live_test(pqxx::transaction_base& tx, std::int64_t test_id);
@@ -150,7 +155,8 @@ struct GoLiveCaseWork {
 // new test of the new configuration is started in its place for the same
 // location (D-077 point 3): the person who submitted the test asked for the
 // location to be tested, and what the old test would go on to test no longer
-// exists.
+// exists. No new test starts when the configuration as it is now already has
+// a covering pass at the location, whatever its corpus (D-125).
 std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int64_t case_id, core::TimePoint now);
 
 // Ends every test that has been running without a case finishing for `idle`:

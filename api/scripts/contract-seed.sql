@@ -127,7 +127,7 @@ SELECT now(), v.task, 'seeded-model', l.id, r.id, v.attempt, v.status, v.error, 
 
 -- Phase 4.1: a finished go-live test with two cases, so its endpoints have
 -- something to answer with. A made-up fingerprint: it gives nothing a pass,
--- and no location on GET /api/go-live shows it, so it has a fixed id that
+-- and the test is of no location's configuration, so it has a fixed id that
 -- check-contract.mjs reads it by. It was submitted for the seeded location.
 INSERT INTO go_live_tests (id, location_id, fingerprint, fingerprint_inputs, status, summary, auto_reply_min_stars,
                           corpus_version, kb_version, repeats, real_reviews, started_at, finished_at)

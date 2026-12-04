@@ -549,9 +549,8 @@ CREATE INDEX reply_posts_auto_idx ON reply_posts (started_at DESC) WHERE policy_
 
 -- A test of one location's configuration at its policy's width (D-074,
 -- D-102 point 5): its fingerprint, the inputs it was computed from, and the
--- minimum of stars its cases were routed with. A pass counts for every
--- location with the same fingerprint (D-074 point 2), so one test of a
--- fingerprint runs at a time.
+-- minimum of stars its cases were routed with. A pass counts at that
+-- location only (D-125), so one test of a location runs at a time.
 CREATE TABLE go_live_tests (
     id                   bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     location_id          bigint      NOT NULL REFERENCES locations (id),
@@ -570,8 +569,8 @@ CREATE TABLE go_live_tests (
     finished_at          timestamptz,
     CONSTRAINT go_live_tests_finished_check CHECK ((status = 'running') = (finished_at IS NULL))
 );
-CREATE INDEX go_live_tests_fingerprint_idx ON go_live_tests (fingerprint, id DESC);
-CREATE UNIQUE INDEX go_live_tests_running_idx ON go_live_tests (fingerprint) WHERE status = 'running';
+CREATE INDEX go_live_tests_location_idx ON go_live_tests (location_id, id DESC);
+CREATE UNIQUE INDEX go_live_tests_running_idx ON go_live_tests (location_id) WHERE status = 'running';
 
 -- One case of a test: a corpus case, or one of the location's own reviews
 -- (D-075). attempts are the case's repeats as they went, kept for the record.
