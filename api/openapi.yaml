@@ -45,10 +45,34 @@ info:
     that names the member. Query parameters the engine does not know are
     ignored.
 
+    **Shape of the API** (D-123). A `PUT` replaces a whole document: every
+    member is required, and the body is what the thing's `GET` returns
+    minus what only the server sets (the ids of things inside it may be
+    null for a new one). A `PATCH` changes the members it gives, all of
+    them optional. A resource with an id of its own is read and changed at
+    a flat path (`/api/<things>/{id}`), even when it is created or listed
+    under its parent (`POST` or `GET /api/locations/{id}/<things>`, `GET
+    /api/reviews/{id}/reply-drafts`, `GET /api/reviews/{id}/events`). A
+    record a location has exactly one of, with no id of its own, is nested
+    (`/api/locations/{id}/reply-settings`), and the records that live
+    inside such a document (a report schedule inside the report settings)
+    are changed with it. `/api/system/*` is never filtered by location;
+    these routes will be limited by role later. What a person sees about
+    locations comes from the location routes, which will be filtered by
+    the person's locations later; the one exception is
+    `SystemStatus.locations`, the sync of each location for the status
+    page. An operation's tag is the resource its path names last, or the
+    area that resource belongs to, and a location's settings are tagged
+    `settings`; three routes are tagged by their area: `/api/devices`
+    (`notifications`, a device is where pushes go), `GET /api/health`
+    (`system`) and `/api/auth/*` (`session`). One thing has one name: a
+    go-live "test", a "reply draft", "AI", and "paused" for auto reply's
+    pause.
+
     **Posting.** The engine analyzes reviews and drafts replies, and records
     what the reply policy would do with each draft. A reply reaches Google
     when a signed-in person approves a draft (`POST
-    /api/drafts/{id}/approve`), or by auto reply where a person switched it
+    /api/reply-drafts/{id}/approve`), or by auto reply where a person switched it
     on for the location. A local post reaches Google only when a signed-in
     person approves it (`POST /api/local-posts/{id}/approve`), and a post
     that is at Google is changed there only when a signed-in person
@@ -91,10 +115,8 @@ tags:
       person switched it on (D-102).
   - name: reviews
     description: The review inbox, a read-only mirror of the reviews on Google.
-  - name: analysis
-    description: Review analysis and reply drafts.
-  - name: replies
-    description: The approval queue. Edit, regenerate, approve (which posts) or reject a draft.
+  - name: reply-drafts
+    description: "The approval queue's drafts: read, edit, regenerate, approve (which posts), reject, unschedule."
   - name: escalations
     description: Reviews with a severity flag that a person must handle.
   - name: notifications
@@ -117,14 +139,16 @@ tags:
       its exact content, and Google publishes, schedules and repeats it. The
       list also shows posts made in Google's own interface.
   - name: settings
-    description: A location's content and reply settings, and the pipeline's settings.
+    description: A location's content, reply and report settings.
   - name: knowledge
     description: |
       The knowledge base (FR-13), read-only: supported industries with their
       profiles and test corpora, voice templates, defaults and model prices.
       It is seeded from files by `poni-tools`; no route changes it.
-  - name: llm
-    description: LLM usage and cost.
+  - name: ai
+    description: The AI settings, and model usage and cost.
+  - name: users
+    description: The engine's users, and colleagues from the Workspace directory.
   - name: audit
     description: The append-only audit log.
 security:
@@ -993,7 +1017,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/reviews/{id}/drafts:
+  /api/reviews/{id}/reply-drafts:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
@@ -1003,7 +1027,7 @@ paths:
         Every reply drafted for the review, newest first, each with the
         `inputs` that shaped its prompt (FR-4). At most one has the status
         `draft`; older ones are `superseded` or `cancelled`.
-      tags: [analysis]
+      tags: [reviews]
       responses:
         "200":
           description: The review's drafts.
@@ -1029,7 +1053,7 @@ paths:
         queue. The decision can be undone, and it ends by itself if the
         reviewer edits the review. An escalation of the review is not
         touched. Doing it twice changes nothing.
-      tags: [replies]
+      tags: [reviews]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1070,7 +1094,7 @@ paths:
       operationId: unignoreReview
       summary: Undo "no reply needed"
       description: The review is drafted for again on the pipeline's next pass, within about a minute.
-      tags: [replies]
+      tags: [reviews]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
@@ -1097,7 +1121,7 @@ paths:
         Queues a fresh analysis of the review and, if it has no reply, a new
         draft that replaces the current one. Use it after changing the
         content or reply settings or an industry profile. Nothing is posted to Google.
-      tags: [analysis]
+      tags: [reviews]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
@@ -1335,7 +1359,7 @@ paths:
         The model per task (D-030) and the batch size. Each setting's
         default is in the knowledge base (`Knowledge.defaults.analysis`), and
         so are the model prices for the cost estimate.
-      tags: [settings]
+      tags: [ai]
       responses:
         "200":
           description: The settings.
@@ -1357,7 +1381,7 @@ paths:
         The `ETag` covers the members this body can set (D-108): not
         `providers`, which come from the engine's configuration, nor
         `prompt_version` or `updated_at`.
-      tags: [settings]
+      tags: [ai]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - $ref: "#/components/parameters/IfMatch"
@@ -1390,15 +1414,15 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
 
-  /api/llm/usage:
+  /api/ai/usage:
     get:
-      operationId: getLlmUsage
-      summary: LLM usage and cost
+      operationId: getAiUsage
+      summary: AI usage and cost
       description: |
         Calls, tokens and estimated cost between two days, in total and by
         day, model, task, provider and location. The cost is an estimate from the prices
         in the pipeline settings at the time of each call.
-      tags: [llm]
+      tags: [ai]
       parameters:
         - name: from
           in: query
@@ -1418,18 +1442,18 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LlmUsage"
+                $ref: "#/components/schemas/AiUsage"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/llm/calls:
+  /api/ai/calls:
     get:
-      operationId: listLlmCalls
-      summary: List LLM calls
+      operationId: listAiCalls
+      summary: List AI calls
       description: Every request sent to the model, newest first, failed attempts included. Prompts and answers are not stored here.
-      tags: [llm]
+      tags: [ai]
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -1439,20 +1463,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LlmCallList"
+                $ref: "#/components/schemas/AiCallList"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/drafts/{id}:
+  /api/reply-drafts/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
       operationId: getDraft
       summary: Get a draft
       description: The draft with the `inputs` that shaped its prompt and, once approved, the engine's post.
-      tags: [replies]
+      tags: [reply-drafts]
       responses:
         "200":
           description: The draft.
@@ -1473,13 +1497,14 @@ paths:
       description: |
         Replaces the text of a draft that is still waiting (`draft`). The
         reply checks run again on the new text and are stored with it; a
-        draft with a failed check is saved but can't be approved.
+        draft with a failed check is saved but can't be approved. A body
+        without `text` changes nothing.
 
         The `ETag` covers the draft's `text` (D-108). A draft that is no
         longer waiting is still a 409 `draft_not_open` when the tag
         matches. The approval needs no `If-Match`: it carries the exact
         text it approves.
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - $ref: "#/components/parameters/IfMatch"
@@ -1516,7 +1541,7 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
 
-  /api/drafts/{id}/approve:
+  /api/reply-drafts/{id}/approve:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1532,7 +1557,7 @@ paths:
         `posting`, `posted` (Google accepted the reply) and `published` (a
         later read saw it on Google; Google holds a new reply for a few
         minutes).
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1559,7 +1584,7 @@ paths:
         "409":
           $ref: "#/components/responses/DraftConflict"
 
-  /api/drafts/{id}/reject:
+  /api/reply-drafts/{id}/reject:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1569,7 +1594,7 @@ paths:
         The draft becomes `rejected` with the reason, and no new draft is
         written for this version of the review. "Analyze again" on the
         review starts over.
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1596,7 +1621,7 @@ paths:
         "409":
           $ref: "#/components/responses/DraftConflict"
 
-  /api/drafts/{id}/regenerate:
+  /api/reply-drafts/{id}/regenerate:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1607,7 +1632,7 @@ paths:
         member's instructions added to the prompt. The answer is a new draft
         that replaces this one (which becomes `superseded`). The call waits
         for the model, usually a few seconds.
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1640,7 +1665,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /api/drafts/{id}/unschedule:
+  /api/reply-drafts/{id}/unschedule:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1650,7 +1675,7 @@ paths:
         A draft the policy scheduled for an automatic post returns to the
         approval queue as `draft`, where a person edits, approves or rejects
         it. The job that would have posted it finds nothing to do.
-      tags: [auto-reply]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
@@ -2446,6 +2471,44 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteLocalPost
+      summary: Delete a draft
+      description: |
+        Deletes a post that Google never had: a `draft` or a `rejected`
+        draft (D-094). The audit entry keeps its content. Its uploaded
+        photos and videos stay for other posts until the bucket's lifecycle
+        rule removes them. Every other status is refused with
+        `local_post_not_open`, `failed` included: a send that was given up
+        is still adopted when the post turns up at Google. A post that is at
+        Google is removed there instead (`POST /api/local-posts/{id}/remove`).
+        A copy that is deleted leaves its source's `copies`; the copies of a
+        post that is deleted keep their content and get `copied_from_id: null`.
+        It needs the post's `ETag` (D-108), so that a draft is not deleted
+        by someone who has not seen its last change.
+      tags: [local-posts]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          description: The draft is gone.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LocalPostConflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+
+  /api/local-posts/{id}/content:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     put:
       operationId: updateLocalPost
       summary: Edit a draft
@@ -2456,8 +2519,8 @@ paths:
         that is at Google is not changed by this route: it gets an edit of
         its own, which a person approves (`PUT /api/local-posts/{id}/edit`).
 
-        The `ETag` covers the post's content, the members of this body
-        (D-108). A post that is no longer a draft is still a 409
+        The `ETag` is the one `GET /api/local-posts/{id}` answers with; it
+        covers the post's content, the members of this body (D-108). A post that is no longer a draft is still a 409
         `local_post_not_open` when the tag matches. The approval needs no
         `If-Match`: it carries the exact content it approves.
       tags: [local-posts]
@@ -2484,40 +2547,6 @@ paths:
                 $ref: "#/components/schemas/LocalPost"
         "400":
           $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/LocalPostConflict"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
-    delete:
-      operationId: deleteLocalPost
-      summary: Delete a draft
-      description: |
-        Deletes a post that Google never had: a `draft` or a `rejected`
-        draft (D-094). The audit entry keeps its content. Its uploaded
-        photos and videos stay for other posts until the bucket's lifecycle
-        rule removes them. Every other status is refused with
-        `local_post_not_open`, `failed` included: a send that was given up
-        is still adopted when the post turns up at Google. A post that is at
-        Google is removed there instead (`POST /api/local-posts/{id}/remove`).
-        A copy that is deleted leaves its source's `copies`; the copies of a
-        post that is deleted keep their content and get `copied_from_id: null`.
-        It needs the post's `ETag` (D-108), so that a draft is not deleted
-        by someone who has not seen its last change.
-      tags: [local-posts]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - $ref: "#/components/parameters/IfMatch"
-      responses:
-        "204":
-          description: The draft is gone.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -3166,7 +3195,7 @@ paths:
         days, without a model call: the topics and items praised most, the
         languages the reviews are in, and a few recent reviews. Reviews
         flagged for a severity issue or suspected manipulation are left out.
-      tags: [local-posts]
+      tags: [reviews]
       responses:
         "200":
           description: The highlights.
@@ -3191,7 +3220,7 @@ paths:
         keywords, the recent posts, the industry profile, and the content
         settings' `audience`. A reviewer's name or photo is never given to
         the model. Nothing is stored. The call waits for the model. Refused
-        with fewer than 10 analysed reviews in the period.
+        with fewer than 10 analyzed reviews in the period.
       tags: [local-posts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3217,11 +3246,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /api/locations/{id}/local-post-drafts:
+  /api/locations/{id}/local-post-suggestions:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
-      operationId: suggestLocalPostDraft
+      operationId: suggestLocalPostText
       summary: Ask the model for a post's text
       description: |
         Writes a text from a brief, or improves the current one, with the
@@ -3236,7 +3265,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/LocalPostDraftRequest"
+              $ref: "#/components/schemas/LocalPostSuggestionRequest"
       responses:
         "200":
           description: The suggested text.
@@ -3429,7 +3458,7 @@ paths:
         in the Workspace's organizational unit of role accounts, or in a
         unit under it, as the staff check last read the directory (every
         five minutes, D-115).
-      tags: [session]
+      tags: [users]
       parameters:
         - name: status
           in: query
@@ -3468,7 +3497,7 @@ paths:
         directory, outside the sign-in domain or a role account is refused
         even when it is a user already. Otherwise a person who is a user already, signed in or not,
         is answered as they are, with 200, and nothing changes.
-      tags: [session]
+      tags: [users]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -3523,7 +3552,7 @@ paths:
         the returned `id`. Every search reads the whole directory from
         Google (one request per 500 people), so a client searches when
         typing pauses, not on every key. Nothing is kept.
-      tags: [session]
+      tags: [users]
       parameters:
         - name: q
           in: query
@@ -4209,7 +4238,7 @@ components:
         or to read there; or, for a read, its stored name at Google is not
         one of its location's. `no_public_bucket`: the engine has no public
         bucket (`PONI_PUBLIC_BUCKET`), so a post can have no media.
-        `too_few_reviews`: fewer than 10 analysed reviews in the last 90
+        `too_few_reviews`: fewer than 10 analyzed reviews in the last 90
         days, so no ideas are asked for. `local_posts_unavailable`: the
         engine runs against the Google mock, which has no posts.
 
@@ -5567,7 +5596,7 @@ components:
           description: |
             What shaped the prompt: the review as sent, the mode, the target
             language, and the location's content and reply settings. Null
-            where drafts are embedded in reviews; `GET /api/reviews/{id}/drafts`
+            where drafts are embedded in reviews; `GET /api/reviews/{id}/reply-drafts`
             has it.
           additionalProperties: true
         generated_text:
@@ -6126,7 +6155,7 @@ components:
           minimum: 1
           maximum: 20
 
-    # ---- pipeline settings and LLM usage -----------------------------------------
+    # ---- pipeline settings and AI usage ------------------------------------------
 
     ModelPrice:
       type: object
@@ -6411,7 +6440,7 @@ components:
       type: object
       description: |
         The provider and the model of each task that asks a model (D-030,
-        D-059, D-119). The same five tasks name the rows of the LLM usage
+        D-059, D-119). The same five tasks name the rows of the AI usage
         (`by_task`).
       additionalProperties: false
       required: [analyzer, generator, judge, summary, posts]
@@ -6480,7 +6509,7 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-    LlmUsageRow:
+    AiUsageRow:
       type: object
       additionalProperties: false
       required:
@@ -6522,7 +6551,7 @@ components:
         average_latency_ms:
           type: integer
           format: int64
-    LlmUsage:
+    AiUsage:
       type: object
       additionalProperties: false
       required: [from, to, total, by_day, by_model, by_task, by_location, by_provider]
@@ -6535,30 +6564,30 @@ components:
           format: date-time
           description: Exclusive.
         total:
-          $ref: "#/components/schemas/LlmUsageRow"
+          $ref: "#/components/schemas/AiUsageRow"
         by_day:
           type: array
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_model:
           type: array
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_task:
           type: array
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_location:
           type: array
           description: One row per location, labelled with its title (D-057, D-102). Most expensive first.
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_provider:
           type: array
           description: One row per model provider. Calls made before providers were named are under `Not recorded`.
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
-    LlmCall:
+            $ref: "#/components/schemas/AiUsageRow"
+    AiCall:
       type: object
       description: One request to the model.
       additionalProperties: false
@@ -6622,7 +6651,7 @@ components:
           format: int64
         estimated_cost_usd:
           type: [number, "null"]
-    LlmCallList:
+    AiCallList:
       type: object
       additionalProperties: false
       required: [items, total]
@@ -6630,7 +6659,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/LlmCall"
+            $ref: "#/components/schemas/AiCall"
         total:
           type: integer
           format: int64
@@ -6668,7 +6697,7 @@ components:
     DraftUpdate:
       type: object
       additionalProperties: false
-      required: [text]
+      required: []
       properties:
         text:
           type: string
@@ -8782,7 +8811,7 @@ components:
           description: Of those, the ones with an analysis and no severity flag or suspected manipulation. The highlights count these.
         enough_for_ideas:
           type: boolean
-          description: Whether `local-post-ideas` would ask the model (at least 10 analysed reviews).
+          description: Whether `local-post-ideas` would ask the model (at least 10 analyzed reviews).
         topics:
           type: array
           description: The topics praised most, most first.
@@ -8816,7 +8845,7 @@ components:
           description: The idea in a few words.
         brief:
           type: string
-          description: What the post would say; it can be sent to `local-post-drafts` as the brief.
+          description: What the post would say; it can be sent to `local-post-suggestions` as the brief.
         reason:
           type: string
           description: What in the location's reviews or figures suggests it.
@@ -8832,7 +8861,7 @@ components:
             $ref: "#/components/schemas/LocalPostIdea"
         model:
           type: string
-    LocalPostDraftRequest:
+    LocalPostSuggestionRequest:
       type: object
       description: A brief to write from, a text to improve, or both; one of them must say something.
       additionalProperties: false
