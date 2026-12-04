@@ -381,7 +381,9 @@ AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, core
     // 5. The go-live test (D-074): this location's configuration, as it is
     // now, has passed one that covers what its policy auto replies. A setting
     // changed since the pass, at scheduling or between then and the claim,
-    // stops the post until a person has run the test again.
+    // stops the post until a person has run the test again. The gate recomputes
+    // and stores the location's go-live status, and passes only at `passed`
+    // (D-126): not while a newer test of the same configuration runs.
     const auto go_live = go_live_gate(tx, verdict.location_id);
     if (!go_live.passed) return no(std::move(verdict), go_live.reason);
 

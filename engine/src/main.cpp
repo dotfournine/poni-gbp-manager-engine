@@ -33,6 +33,7 @@
 #include "db/database.hpp"
 #include "db/migrations.hpp"
 #include "db/repo_analysis.hpp"
+#include "db/repo_go_live.hpp"
 #include "db/repo_google_target.hpp"
 #include "db/repo_knowledge.hpp"
 #include "db/repo_settings.hpp"
@@ -122,6 +123,11 @@ bool database_ready(const core::Config& config) {
         if (!problem) problem = repo::claim_google_target(tx, config.google_mock(), core::SystemClock{}.now());
         if (!problem) {
             tx.commit();
+            // Apart from the checks, which hold system_settings: a deploy may have changed a prompt or kGateVersion (D-126).
+            // Only a database error fails the start; one location's fault is logged and skipped.
+            pqxx::work statuses{*conn};
+            repo::refresh_go_live_statuses(statuses);
+            statuses.commit();
             return true;
         }
         log::error("start: " + *problem);

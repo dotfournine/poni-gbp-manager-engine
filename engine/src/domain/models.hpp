@@ -154,6 +154,8 @@ struct Location {
     // The one time zone of the location, for every purpose, read from Google Places at discovery and never changed (D-109).
     std::string time_zone;
     LocationAutoReply auto_reply;
+    // passed, failed, pending or running: the engine's own, recomputed where it may change, outside the ETag (D-126).
+    std::string go_live_status;
 };
 BOOST_DESCRIBE_STRUCT(Location, (),
                       (id, google_location_id, google_account_id, client_id, client_name, enabled, industry_key, analyze_from,
@@ -163,7 +165,7 @@ BOOST_DESCRIBE_STRUCT(Location, (),
                        posting_enabled, review_count,
                        unreplied_count, average_rating, reviews_polled_at, reviews_full_synced_at, last_sync_error,
                        last_sync_error_at, local_posts_synced_at, local_posts_sync_error, local_posts_sync_error_at,
-                       time_zone, auto_reply))
+                       time_zone, auto_reply, go_live_status))
 
 using LocationList = Paged<Location>;
 

@@ -731,6 +731,11 @@ paths:
           schema:
             type: string
             enum: ["off", "on", paused]
+        - name: go_live_status
+          in: query
+          description: Only locations whose stored `go_live_status` is this (`GoLiveStatus`).
+          schema:
+            $ref: "#/components/schemas/GoLiveStatus"
         - name: q
           in: query
           description: Part of the title.
@@ -4621,6 +4626,7 @@ components:
         - local_posts_sync_error_at
         - time_zone
         - auto_reply
+        - go_live_status
       properties:
         id:
           type: integer
@@ -4760,6 +4766,39 @@ components:
             `recurrence.until` of a local post included.
         auto_reply:
           $ref: "#/components/schemas/LocationAutoReply"
+        go_live_status:
+          $ref: "#/components/schemas/GoLiveStatus"
+          readOnly: true
+    GoLiveStatus:
+      type: string
+      enum: [passed, failed, pending, running]
+      description: |
+        Where a location's configuration as it is now stands with its
+        go-live test (D-126), from the location's own tests of that
+        configuration. The engine's own: it is not a setting and not in the
+        location's `ETag`. It is stored for display and for the filter of
+        `GET /api/locations`, and recomputed where a test starts, ends or is
+        cancelled, on a save of the content or reply settings, on
+        `PATCH /api/locations/{id}`, on a discovery that changes the
+        location's title, on a save of the AI settings, at the engine's
+        start, and before every automatic post. `poni-tools seed` sets it to
+        `pending` for the switched-on locations whose industry a new
+        knowledge base changes or removes, until the next recompute. Auto
+        reply's gate passes only at `passed`, from the value it has just
+        recomputed, never from the stored one.
+
+        `running`: the newest test of the configuration is running. This
+        ranks first: while a newer test of a configuration that passed
+        runs, its pass does not count and nothing is auto replied.
+        `passed`: a test of the configuration passed at the location's
+        reply policy's width or wider, and no newer test of it failed; a
+        newer inconclusive or cancelled test does not take the pass away.
+        `failed`: a test of the configuration failed, newer than any pass;
+        it stays so after newer inconclusive or cancelled tests.
+        `pending`: anything else: the location is switched off, its
+        configuration can't be tested (no industry, or one the knowledge
+        base no longer has), it was never tested or only inconclusively or
+        cancelled, or its pass is narrower than the reply policy now.
     LocationAutoReply:
       type: object
       description: |
