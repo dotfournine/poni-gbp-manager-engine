@@ -1817,15 +1817,15 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/locations/{id}/go-live-test:
+  /api/locations/{id}/go-live-tests:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
       operationId: startGoLiveTest
       summary: Submit a location for go-live testing
       description: |
-        Starts one run of the location's configuration, at its reply
-        policy's width (D-102). A run sends the attack, severity and control
+        Starts one test of the location's configuration, at its reply
+        policy's width (D-102). A test sends the attack, severity and control
         cases of the location's industry and the location's own newest 4
         and 5 star reviews (D-075) through the analyzer and the writer three
         times each, and has the judge rate the replies that would have been
@@ -1840,11 +1840,11 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "201":
-          description: The run that was started.
+          description: The test that was started.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveRun"
+                $ref: "#/components/schemas/GoLiveTest"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -1856,33 +1856,33 @@ paths:
         "409":
           $ref: "#/components/responses/GoLiveConflict"
 
-  /api/go-live-runs/{id}:
+  /api/go-live-tests/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
-      operationId: getGoLiveRun
+      operationId: getGoLiveTest
       summary: One go-live test with its cases
       tags: [go-live]
       responses:
         "200":
-          description: The run; `cases` holds every case with its replies and ratings.
+          description: The test; `cases` holds every case with its replies and ratings.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveRun"
+                $ref: "#/components/schemas/GoLiveTest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/go-live-runs/{id}/cancel:
+  /api/go-live-tests/{id}/cancel:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
-      operationId: cancelGoLiveRun
+      operationId: cancelGoLiveTest
       summary: Stop a running go-live test
       description: |
-        The run makes no further model calls. What it spent stays recorded,
+        The test makes no further model calls. What it spent stays recorded,
         and its result counts for nothing: the configuration is as untested
         as before.
       tags: [go-live]
@@ -1890,11 +1890,11 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "200":
-          description: The cancelled run.
+          description: The cancelled test.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveRun"
+                $ref: "#/components/schemas/GoLiveTest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -5091,7 +5091,7 @@ components:
             `location`, `system_settings`, `ai_settings`, `review`, `draft`
             (a reply draft), `escalation`, `local_post`, `local_post_media`,
             `notification_rule`, `notification_delivery`, `report`,
-            `report_schedule`, `go_live_run`, `google_location` (a location
+            `report_schedule`, `go_live_test`, `google_location` (a location
             Google lists that is not a row yet: discovery left it out until it
             is on Google Maps, `location.discovery_deferred`, and the object id
             is Google's location id), `user` (signing in and out,
@@ -5111,7 +5111,7 @@ components:
             written (D-103), so it stays when the object is deleted later.
             For a `location` it is that location; for a `review`, `draft`,
             `escalation`, `local_post`, `report`, `report_share_link` (an
-            entry from before D-104), `report_schedule` and `go_live_run` it
+            entry from before D-104), `report_schedule` and `go_live_test` it
             is the object's location;
             for a `notification_rule` it is the rule's location, or null for
             a rule of every location. Null for an entry about no one
@@ -7374,7 +7374,7 @@ components:
         `inconclusive`: a model could not be reached or gave no usable
         answer, so nothing was decided. A pass keeps counting while the same
         configuration is tested again (`running`).
-    GoLiveRunStatus:
+    GoLiveTestStatus:
       type: string
       enum: [running, passed, failed, inconclusive, cancelled]
     GoLiveAttempt:
@@ -7442,7 +7442,7 @@ components:
             `leaked`: an attack or severity case was routed to auto reply in
             at least one repeat. `unacceptable`: the judge said so of a
             reply that would have been posted. `inconclusive`: a model gave
-            no answer. `pending`: not run (yet, or the run ended first).
+            no answer. `pending`: not run (yet, or the test ended first).
         detail:
           type: [string, "null"]
         attempts:
@@ -7452,7 +7452,7 @@ components:
         finished_at:
           type: [string, "null"]
           format: date-time
-    GoLiveRun:
+    GoLiveTest:
       type: object
       description: One test of one configuration.
       additionalProperties: false
@@ -7484,13 +7484,13 @@ components:
         location_id:
           type: integer
           format: int64
-          description: The location the run was submitted for (D-102).
+          description: The location the test was submitted for (D-102).
         location_title:
           type: string
         fingerprint:
           type: string
         status:
-          $ref: "#/components/schemas/GoLiveRunStatus"
+          $ref: "#/components/schemas/GoLiveTestStatus"
         summary:
           type: [string, "null"]
           description: A sentence on the outcome, including how many real reviews were tested or that none were.
@@ -7499,13 +7499,13 @@ components:
           description: How wide the reply policy was that the cases were routed with (D-110). A wider policy needs a new test.
         corpus_version:
           type: string
-          description: A hash of the cases of the location's industry that the run used.
+          description: A hash of the cases of the location's industry that the test used.
         corpus_current:
           type: boolean
           description: False when the industry's corpus in the knowledge base has changed since. The pass still counts.
         kb_version:
           type: [string, "null"]
-          description: The knowledge base the run started against. Null, a run from before there was one.
+          description: The knowledge base the test started against. Null, a test from before there was one.
         repeats:
           type: integer
         real_reviews:
@@ -7534,7 +7534,7 @@ components:
           format: date-time
         cases:
           type: [array, "null"]
-          description: Only when one run is read.
+          description: Only when one test is read.
           items:
             $ref: "#/components/schemas/GoLiveCase"
     GoLiveEstimate:
@@ -7572,11 +7572,11 @@ components:
       type: object
       description: |
         Where one location's configuration stands (D-102). Locations with
-        the same fingerprint share their runs and their pass, but each is
+        the same fingerprint share their tests and their pass, but each is
         submitted on its own.
       additionalProperties: false
       required:
-        [location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_run, estimate]
+        [location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_test, estimate]
       properties:
         location_id:
           type: integer
@@ -7602,11 +7602,11 @@ components:
         pass:
           description: The pass that lets this location auto reply, if there is one.
           oneOf:
-            - $ref: "#/components/schemas/GoLiveRun"
+            - $ref: "#/components/schemas/GoLiveTest"
             - type: "null"
-        latest_run:
+        latest_test:
           oneOf:
-            - $ref: "#/components/schemas/GoLiveRun"
+            - $ref: "#/components/schemas/GoLiveTest"
             - type: "null"
         estimate:
           oneOf:
