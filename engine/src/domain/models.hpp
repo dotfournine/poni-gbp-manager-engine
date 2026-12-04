@@ -59,6 +59,7 @@ BOOST_DESCRIBE_STRUCT(AppToken, (), (token, expires_at, session))
 struct Client {
     std::int64_t id = 0;
     std::string name;
+    std::string contact_name;  // the person at the client whose address is `email`
     std::string email;
     std::vector<std::string> additional_emails;  // in the order given, without `email`
     // The staff member who looks after the client (D-102 point 12): the Workspace directory's address and name for them.
@@ -72,7 +73,7 @@ struct Client {
     std::string created_at;
     std::string updated_at;
 };
-BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, account_manager_email, account_manager_name, notes, archived, location_count, location_ids, created_at, updated_at))
+BOOST_DESCRIBE_STRUCT(Client, (), (id, name, contact_name, email, additional_emails, account_manager_email, account_manager_name, notes, archived, location_count, location_ids, created_at, updated_at))
 
 using ClientList = Paged<Client>;
 

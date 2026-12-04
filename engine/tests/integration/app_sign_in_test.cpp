@@ -102,7 +102,7 @@ TEST_F(AppSignIn, TheAppSignsInWithGoogleAndGetsAToken) {
     EXPECT_TRUE(session.at("authenticated").as_bool());
     EXPECT_EQ(session.at("user").at("email").as_string(), kStaff);
     EXPECT_TRUE(session.at("csrf_token").is_null()) << "a token needs none";
-    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Made in the app"})").status, 201u);
+    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Made in the app"})").status, 201u);
     EXPECT_EQ(count("clients"), 1);
 
     const auto out = as_app(verb::post, "/api/auth/logout", token);
@@ -420,10 +420,10 @@ TEST_F(AppSignIn, ATokenIsNoCookieAndACookieIsNoToken) {
     const auto cookie_value = http::cookie_value(browser.cookie, "poni_session").value();
 
     EXPECT_EQ(get("/api/clients", {.cookie = "poni_session=" + token}).status, 401u) << "a token sent as the cookie";
-    EXPECT_EQ(call(verb::post, "/api/clients", {.cookie = "poni_session=" + token}, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "x"})").status, 401u)
+    EXPECT_EQ(call(verb::post, "/api/clients", {.cookie = "poni_session=" + token}, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "x"})").status, 401u)
         << "and no changing request gets through on a session that has no CSRF token";
     EXPECT_EQ(as_app(verb::get, "/api/clients", cookie_value).status, 401u) << "a cookie's value sent as a token";
-    EXPECT_EQ(as_app(verb::post, "/api/clients", cookie_value, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "x"})").status, 401u);
+    EXPECT_EQ(as_app(verb::post, "/api/clients", cookie_value, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "x"})").status, 401u);
 
     // A request with a bearer token stands on that token alone, whatever cookie it also carries.
     const auto bad_beside_good = call(verb::get, "/api/clients", browser, {}, bearer("not-a-token"));
@@ -433,7 +433,7 @@ TEST_F(AppSignIn, ATokenIsNoCookieAndACookieIsNoToken) {
     EXPECT_EQ(call(verb::get, "/api/clients", browser, {}, {{"authorization", "Bearer"}}).status, 401u) << "the scheme without a token";
     EXPECT_EQ(call(verb::get, "/api/clients", browser, {}, {{"authorization", "Bearer "}}).status, 401u);
     EXPECT_EQ(call(verb::get, "/api/clients", browser, {}, {{"authorization", "Bearer\tnot-a-token"}}).status, 401u) << "a tab after the scheme";
-    EXPECT_EQ(call(verb::post, "/api/clients", browser, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "x"})", bearer("not-a-token")).status, 401u);
+    EXPECT_EQ(call(verb::post, "/api/clients", browser, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "x"})", bearer("not-a-token")).status, 401u);
     EXPECT_TRUE(json(call(verb::get, "/api/session", browser, {}, bearer(token))).at("csrf_token").is_null())
         << "a good token beside a good cookie: the session is the token's";
 
@@ -504,10 +504,10 @@ TEST_F(AppSignIn, ADisabledUserIsLockedOutOfTheAppAtOnce) {
 
 TEST_F(AppSignIn, ABearerRequestNeedsNoCsrfTokenAndGetsNoOriginCheck) {
     const auto token = app_sign_in();
-    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Client A"})").status, 201u);
-    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Client B"})", {{"origin", "https://elsewhere.example"}}).status, 201u)
+    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Client A"})").status, 201u);
+    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Client B"})", {{"origin", "https://elsewhere.example"}}).status, 201u)
         << "the Origin check guards the cookie; no browser sends this token by itself";
-    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Client C"})", {{"x-csrf-token", "anything"}}).status, 201u);
+    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Client C"})", {{"x-csrf-token", "anything"}}).status, 201u);
 
     // The cookie keeps both checks.
     const auto browser = sign_in();
@@ -530,7 +530,7 @@ TEST_F(AppSignIn, DevelopmentSignInGivesTheAppATokenInsteadOfTheCookie) {
     EXPECT_EQ(json(on).at("expires_at").as_string(), "2027-02-08T12:00:00.000000Z");
     EXPECT_EQ(json(on).at("session").at("user").at("email").as_string(), "dev@localhost");
     EXPECT_TRUE(json(on).at("session").at("csrf_token").is_null());
-    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Made in development"})").status, 201u);
+    EXPECT_EQ(as_app(verb::post, "/api/clients", token, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Made in development"})").status, 201u);
     EXPECT_EQ(count("sessions WHERE kind = 'app'"), 1);
     EXPECT_EQ(count("audit_log WHERE action = 'session.login' AND actor = 'dev@localhost' AND after->>'kind' = 'app'"), 1);
 
@@ -709,7 +709,7 @@ TEST_F(AppSignIn, NoTokenCodeOrVerifierIsLoggedOrAudited) {
     exchange(spent);
     const auto code = app_code(app_sign_in_response(staff()));
     const auto token = std::string(json(exchange(code)).at("token").as_string());
-    as_app(verb::post, "/api/clients", token, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Made in the app"})");
+    as_app(verb::post, "/api/clients", token, R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Made in the app"})");
     as_app(verb::get, "/api/clients", "a-token-nobody-was-given");
     as_app(verb::post, "/api/auth/logout", token);
 

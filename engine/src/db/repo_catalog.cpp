@@ -43,7 +43,7 @@ std::string trimmed(std::string_view s) {
 
 std::string client_select() {
     return std::format(R"sql(
-        SELECT c.id, c.name, c.email, c.additional_emails, c.account_manager_email, c.account_manager_name, c.notes, c.archived,
+        SELECT c.id, c.name, c.contact_name, c.email, c.additional_emails, c.account_manager_email, c.account_manager_name, c.notes, c.archived,
                (SELECT count(*) FROM locations l WHERE l.client_id = c.id) AS location_count,
                (SELECT coalesce(jsonb_agg(l.id ORDER BY l.id), '[]') FROM locations l WHERE l.client_id = c.id) AS location_ids,
                {} AS created_at, {} AS updated_at
@@ -55,7 +55,7 @@ bool client_name_taken(pqxx::transaction_base& tx, const std::string& name, std:
     return !tx.exec("SELECT 1 FROM clients WHERE lower(name) = lower($1) AND id <> $2", pqxx::params{name, except_id}).empty();
 }
 
-constexpr std::string_view kClientLimits = "A client needs a name of 1 to 200 characters; notes may be up to 5000 characters.";
+constexpr std::string_view kClientLimits = "A client needs a name and a contact name of 1 to 200 characters each; notes may be up to 5000 characters.";
 constexpr std::string_view kClientEmails = "A client needs a valid \"email\"; \"additional_emails\" may hold up to 20 more valid addresses.";
 
 struct ClientEmails {
@@ -181,17 +181,18 @@ std::optional<model::Client> get_client(pqxx::transaction_base& tx, std::int64_t
 
 Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& audit, const NewClient& client, const AccountManager& manager) {
     const auto clean = trimmed(client.name);
+    const auto contact = trimmed(client.contact_name);
     const auto notes = client.notes.value_or("");
-    if (clean.empty() || clean.size() > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
+    if (clean.empty() || text::length(clean) > 200 || contact.empty() || text::length(contact) > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
     const auto emails = clean_client_emails(client.email, client.additional_emails.value_or(std::vector<std::string>{}));
     if (!emails) return invalid(std::string(kClientEmails));
     if (client_name_taken(tx, clean, 0)) return conflict("name_taken", "Another client already has this name.");
 
     const auto id = tx.query_value<std::int64_t>(
         std::format("INSERT INTO clients (name, email, additional_emails, notes, created_at, updated_at, account_manager_email, "
-                    "account_manager_name) VALUES ($1, $2, {}, $4, $5::timestamptz, $5::timestamptz, $6, $7) RETURNING id",
+                    "account_manager_name, contact_name) VALUES ($1, $2, {}, $4, $5::timestamptz, $5::timestamptz, $6, $7, $8) RETURNING id",
                     db::text_array("$3")),
-        pqxx::params{clean, emails->email, db::json_list(emails->additional), notes, to_timestamptz(audit.now()), manager.email, manager.name});
+        pqxx::params{clean, emails->email, db::json_list(emails->additional), notes, to_timestamptz(audit.now()), manager.email, manager.name, contact});
     auto created = *get_client(tx, id);
     audit.record("client.create", "client", id, {.after = editable(created)});
     return created;
@@ -203,15 +204,16 @@ Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& a
     const auto old = *get_client(tx, id);
 
     const auto name = patch.name ? trimmed(*patch.name) : old.name;
+    const auto contact = patch.contact_name ? trimmed(*patch.contact_name) : old.contact_name;
     const auto notes = patch.notes.value_or(old.notes);
     const auto archived = patch.archived.value_or(old.archived);
-    if (name.empty() || name.size() > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
+    if (name.empty() || text::length(name) > 200 || contact.empty() || text::length(contact) > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
     const auto emails = clean_client_emails(patch.email.value_or(old.email), patch.additional_emails.value_or(old.additional_emails));
     if (!emails) return invalid(std::string(kClientEmails));
     if (name != old.name && client_name_taken(tx, name, id)) return conflict("name_taken", "Another client already has this name.");
     const auto manager = new_manager.value_or(AccountManager{old.account_manager_email, old.account_manager_name});
 
-    if (name == old.name && notes == old.notes && archived == old.archived && emails->email == old.email &&
+    if (name == old.name && contact == old.contact_name && notes == old.notes && archived == old.archived && emails->email == old.email &&
         emails->additional == old.additional_emails && manager.email == old.account_manager_email &&
         manager.name == old.account_manager_name) {
         audit.nothing_changed();
@@ -219,10 +221,10 @@ Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& a
     }
     // Archiving changes the grouping only: its locations keep everything (D-102).
     tx.exec(std::format("UPDATE clients SET name = $2, email = $3, additional_emails = {}, notes = $5, archived = $6, "
-                        "updated_at = $7::timestamptz, account_manager_email = $8, account_manager_name = $9 WHERE id = $1",
+                        "updated_at = $7::timestamptz, account_manager_email = $8, account_manager_name = $9, contact_name = $10 WHERE id = $1",
                         db::text_array("$4")),
             pqxx::params{id, name, emails->email, db::json_list(emails->additional), notes, archived, to_timestamptz(audit.now()),
-                         manager.email, manager.name})
+                         manager.email, manager.name, contact})
         .no_rows();
     auto updated = *get_client(tx, id);
     audit.record(archived != old.archived ? (archived ? "client.archive" : "client.restore") : "client.update", "client", id,
@@ -232,6 +234,7 @@ Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& a
 
 boost::json::object editable(const model::Client& client) {
     return {{"name", client.name},
+            {"contact_name", client.contact_name},
             {"email", client.email},
             {"additional_emails", boost::json::value_from(client.additional_emails)},
             {"account_manager_email", client.account_manager_email},

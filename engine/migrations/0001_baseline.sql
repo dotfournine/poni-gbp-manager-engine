@@ -215,6 +215,7 @@ CREATE UNIQUE INDEX jobs_idempotency_key_idx ON jobs (kind, idempotency_key) WHE
 CREATE TABLE clients (
     id                    bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name                  text        NOT NULL CHECK (btrim(name) <> ''),
+    contact_name          text        NOT NULL CHECK (btrim(contact_name) <> ''),
     email                 text        NOT NULL CHECK (email <> ''),
     additional_emails     text_list   NOT NULL DEFAULT '{}' CHECK (cardinality(additional_emails) <= 20),
     account_manager_email text        NOT NULL CHECK (account_manager_email <> ''),

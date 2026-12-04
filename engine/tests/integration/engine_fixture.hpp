@@ -92,7 +92,7 @@ protected:
 
     std::int64_t make_client(const std::string& name) {
         return as_test([&](pqxx::work& tx, audit::Writer& audit) {
-            return repo::create_client(tx, audit, {.name = name, .email = "owner@example.com", .account_manager_email = "manager@heyponi.com"},
+            return repo::create_client(tx, audit, {.name = name, .contact_name = "Pat Owner", .email = "owner@example.com", .account_manager_email = "manager@heyponi.com"},
                                        {.email = "manager@heyponi.com", .name = "Morgan Manager"})
                 .value()
                 .id;

@@ -34,12 +34,13 @@ struct ClientFilter {
 // The bodies of POST /api/clients and PATCH /api/clients/{id}, member for member.
 struct NewClient {
     std::string name;
+    std::string contact_name;
     std::string email;
     std::optional<std::vector<std::string>> additional_emails;
     std::string account_manager_email;
     std::optional<std::string> notes;
 };
-BOOST_DESCRIBE_STRUCT(NewClient, (), (name, email, additional_emails, account_manager_email, notes))
+BOOST_DESCRIBE_STRUCT(NewClient, (), (name, contact_name, email, additional_emails, account_manager_email, notes))
 
 // A client's account manager as the Workspace directory names them; the route finds them there (D-102 point 12).
 struct AccountManager {
@@ -49,13 +50,14 @@ struct AccountManager {
 
 struct ClientPatch {
     std::optional<std::string> name;
+    std::optional<std::string> contact_name;
     std::optional<std::string> email;
     std::optional<std::vector<std::string>> additional_emails;
     std::optional<std::string> account_manager_email;
     std::optional<std::string> notes;
     std::optional<bool> archived;
 };
-BOOST_DESCRIBE_STRUCT(ClientPatch, (), (name, email, additional_emails, account_manager_email, notes, archived))
+BOOST_DESCRIBE_STRUCT(ClientPatch, (), (name, contact_name, email, additional_emails, account_manager_email, notes, archived))
 
 model::ClientList list_clients(pqxx::transaction_base& tx, const ClientFilter& filter);
 std::optional<model::Client> get_client(pqxx::transaction_base& tx, std::int64_t id);
