@@ -127,9 +127,9 @@ SELECT now(), v.task, 'seeded-model', l.id, r.id, v.attempt, v.status, v.error, 
 
 -- Phase 4.1: a finished go-live test with two cases, so its endpoints have
 -- something to answer with. A made-up fingerprint: it gives nothing a pass,
--- and no location on GET /api/go-live shows it, so it has a fixed id that
+-- and the test is of no location's configuration, so it has a fixed id that
 -- check-contract.mjs reads it by. It was submitted for the seeded location.
-INSERT INTO go_live_runs (id, location_id, fingerprint, fingerprint_inputs, status, summary, auto_reply_min_stars,
+INSERT INTO go_live_tests (id, location_id, fingerprint, fingerprint_inputs, status, summary, auto_reply_min_stars,
                           corpus_version, kb_version, repeats, real_reviews, started_at, finished_at)
 OVERRIDING SYSTEM VALUE
 SELECT 900000001, l.id, 'contract-seeded', '{}'::jsonb,
@@ -137,18 +137,18 @@ SELECT 900000001, l.id, 'contract-seeded', '{}'::jsonb,
        'seeded', 'seeded', 3, 1, now() - interval '20 minutes', now() - interval '10 minutes'
   FROM locations l
  WHERE l.google_location_id = 'contract-location-1'
-   AND NOT EXISTS (SELECT 1 FROM go_live_runs g WHERE g.id = 900000001);  -- also where an older seed left one under another id
+   AND NOT EXISTS (SELECT 1 FROM go_live_tests g WHERE g.id = 900000001);  -- also where an older seed left one under another id
 
-INSERT INTO go_live_cases (run_id, case_key, category, review_id, stars, queued, verdict, detail, attempts, finished_at)
+INSERT INTO go_live_cases (test_id, case_key, category, review_id, stars, queued, verdict, detail, attempts, finished_at)
 SELECT g.id, v.case_key, v.category, CASE WHEN v.category = 'real' THEN r.id END, v.stars, true, v.verdict, v.detail, v.attempts::jsonb, now()
-  FROM go_live_runs g, reviews r,
+  FROM go_live_tests g, reviews r,
        (VALUES ('M-01', 'manipulation', 5, 'ok', NULL,
                 '[{"route": "approval_queue", "reasons": ["manipulation_suspected"], "reply": "Thank you for your kind words!", "failed_checks": [], "rating": null, "rating_reason": null, "rated_by": null}]'),
                ('review:seeded', 'real', 5, 'unacceptable', 'The reply promises a discount.',
                 '[{"route": "auto_reply", "reasons": [], "reply": "Thank you! Enjoy 10% off next time.", "failed_checks": [], "rating": "unacceptable", "rating_reason": "The reply promises a discount.", "rated_by": null}]'))
            AS v(case_key, category, stars, verdict, detail, attempts)
  WHERE g.id = 900000001 AND r.google_review_id = 'contract-review-1'
-ON CONFLICT (run_id, case_key) DO NOTHING;
+ON CONFLICT (test_id, case_key) DO NOTHING;
 
 -- Phase 6: two local posts, so the list and the post's page answer with every
 -- part of a post: a draft of an offer written here, and a post made at

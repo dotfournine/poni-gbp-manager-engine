@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <format>
 
 namespace poni::http {
 
@@ -38,6 +37,12 @@ struct TextBody {
     std::string text;
 };
 BOOST_DESCRIBE_STRUCT(TextBody, (), (text))
+
+// The PATCH of a draft: a body without `text` changes nothing.
+struct DraftUpdateBody {
+    std::optional<std::string> text;
+};
+BOOST_DESCRIBE_STRUCT(DraftUpdateBody, (), (text))
 
 struct ReasonBody {
     std::string reason;
@@ -67,11 +72,6 @@ struct IgnoreBody {
 };
 BOOST_DESCRIBE_STRUCT(IgnoreBody, (), (reason))
 
-struct RecipientBody {
-    std::string recipient;
-};
-BOOST_DESCRIBE_STRUCT(RecipientBody, (), (recipient))
-
 }  // namespace
 
 void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipeline) {
@@ -80,13 +80,13 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
     // A draft's ETag covers its text (D-108); the approval carries the text it approves and needs none.
     const auto draft_etag = [](const model::ReplyDraft& draft) { return core::etag(repo::editable(draft)); };
 
-    add_get_by_id(router, api, "/api/drafts/{id}", "drafts.read", "draft", repo::get_draft, draft_etag);
+    add_get_by_id(router, api, "/api/reply-drafts/{id}", "reply_drafts.read", "draft", repo::get_draft, draft_etag);
 
-    router.add(verb::patch, "/api/drafts/{id}", {Access::user, "drafts.edit"},
+    router.add(verb::patch, "/api/reply-drafts/{id}", {Access::user, "reply_drafts.edit"},
                [api, draft_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
-                   const auto body = body_as<TextBody>(request);
+                   const auto body = body_as<DraftUpdateBody>(request);
                    if (!body) co_return body.error();
                    co_return respond_tagged(co_await api.change_if_match(
                                                 request, [id = *id](pqxx::work& tx) { return repo::current_draft_etag(tx, id); },
@@ -98,7 +98,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
 
     // The one request that leads to a write on Google. It names its own
     // action, so a role can later allow reading drafts without approving them.
-    router.add(verb::post, "/api/drafts/{id}/approve", {Access::user, "drafts.approve"},
+    router.add(verb::post, "/api/reply-drafts/{id}/approve", {Access::user, "reply_drafts.approve"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
@@ -109,7 +109,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    }), 202);
                });
 
-    router.add(verb::post, "/api/drafts/{id}/reject", {Access::user, "drafts.reject"},
+    router.add(verb::post, "/api/reply-drafts/{id}/reject", {Access::user, "reply_drafts.reject"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
@@ -120,7 +120,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    }));
                });
 
-    router.add(verb::post, "/api/drafts/{id}/regenerate", {Access::user, "drafts.regenerate"},
+    router.add(verb::post, "/api/reply-drafts/{id}/regenerate", {Access::user, "reply_drafts.regenerate"},
                [api, &pipeline](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
@@ -279,36 +279,8 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    read_choice(query, "event_type", repo::kEventTypes, filter.event_type, bad);
                    read_choice(query, "status", repo::kDeliveryStatuses, filter.status, bad);
                    filter.escalation_id = query.integer("escalation_id", bad);
-                   filter.report_id = query.integer("report_id", bad);
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
                    co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_deliveries(tx, filter); }));
-               });
-
-    router.add(verb::post, "/api/notifications/test", {Access::user, "notifications.test"},
-               [api](const Request& request) -> asio::awaitable<Response> {
-                   const auto body = body_as<RecipientBody>(request);
-                   if (!body) co_return body.error();
-                   if (!repo::valid_email(body->recipient)) co_return invalid("\"recipient\" must be an email address.");
-                   const auto delivery = co_await api.change(
-                       request, [recipient = body->recipient, asked_by = request.principal->email](pqxx::work& tx, audit::Writer& audit) {
-                           const auto id = repo::emit_to(
-                               tx,
-                               {.type = std::string(repo::kEventTest),
-                                .key = std::format("test:{}", db::to_timestamptz(audit.now())),
-                                .location_id = std::nullopt,
-                                .review_id = std::nullopt,
-                                .subject = "Test message from PONI GBP Manager",
-                                .body = std::format("This is a test message, asked for by {}. If you can read it, notifications by email work.",
-                                                    asked_by),
-                                .link_path = "/#/notification-deliveries"},
-                               recipient, audit.now());
-                           audit.record({.action = "notification.test", .object_type = "notification_delivery",
-                                         .object_id = id ? std::to_string(*id) : std::string{},
-                                         .after = {{"recipient", recipient}}});
-                           return id ? repo::get_delivery(tx, *id) : std::nullopt;
-                       });
-                   if (!delivery) co_return Response::error(409, "try_again", "A test message was queued this very moment. Try again.");
-                   co_return ok(*delivery, 202);
                });
 
     // ---- the switches ------------------------------------------------------------

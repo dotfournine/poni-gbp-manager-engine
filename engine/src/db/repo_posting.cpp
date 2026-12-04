@@ -163,11 +163,16 @@ void set_draft(pqxx::transaction_base& tx, std::int64_t draft_id, std::string_vi
 
 // ---- the approval queue ----------------------------------------------------------
 
-Result<model::ReplyDraft> edit_draft(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t draft_id, const std::string& text) {
+Result<model::ReplyDraft> edit_draft(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t draft_id,
+                                     const std::optional<std::string>& text) {
     const auto state = lock_draft(tx, draft_id);
     if (!state) return not_found("draft");
     if (state->status != "draft") return conflict("draft_not_open", "The draft is no longer waiting, so its text can't be changed.");
-    const std::string cleaned(text::trim(text));
+    if (!text) {
+        audit.nothing_changed();
+        return *get_draft(tx, draft_id);
+    }
+    const std::string cleaned(text::trim(*text));
     if (cleaned.empty()) return invalid("\"text\" must not be empty.");
     if (cleaned.size() > kMaxReplyBytes) return invalid("\"text\" is longer than Google allows for a reply (4096 bytes).");
     if (cleaned == state->text) {
@@ -376,7 +381,9 @@ AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, core
     // 5. The go-live test (D-074): this location's configuration, as it is
     // now, has passed one that covers what its policy auto replies. A setting
     // changed since the pass, at scheduling or between then and the claim,
-    // stops the post until a person has run the test again.
+    // stops the post until a person has run the test again. The gate recomputes
+    // and stores the location's go-live status, and passes only at `passed`
+    // (D-126): not while a newer test of the same configuration runs.
     const auto go_live = go_live_gate(tx, verdict.location_id);
     if (!go_live.passed) return no(std::move(verdict), go_live.reason);
 
@@ -431,7 +438,7 @@ void emit_approval_needed(pqxx::transaction_base& tx, std::int64_t draft_id, con
                               "Rating: {}\n\nReview:\n{}\n\nDraft:\n{}\n\nNothing is posted until a person approves it.",
                               place, why, stars > 0 ? std::format("{} of 5 stars", stars) : std::string("none"),
                               comment.empty() ? std::string("(no text)") : comment, row[5].as<std::string>()),
-          .link_path = std::format("/#/drafts/{}/show", row[0].as<std::int64_t>())},
+          .link_path = std::format("/#/approvals/{}", row[0].as<std::int64_t>())},
          now);
 }
 
@@ -863,11 +870,9 @@ model::PostingStatus posting_status(pqxx::transaction_base& tx) {
         SELECT (SELECT posting_enabled FROM system_settings) AS enabled,
                (SELECT count(*) FROM locations l
                  WHERE l.enabled AND l.access_status = 'active' AND NOT l.posting_enabled) AS paused_locations,
-               (SELECT count(*) FROM reply_drafts WHERE status = 'draft') AS drafts_waiting,
                (SELECT count(*) FROM reply_drafts WHERE status IN ('approved', 'posting', 'posted')) AS in_flight,
                (SELECT count(*) FROM reply_posts WHERE status = 'published') AS published,
-               (SELECT {} FROM reply_posts) AS last_posted_at,
-               (SELECT count(*) FROM escalations WHERE status = 'open') AS open_escalations)sql",
+               (SELECT {} FROM reply_posts) AS last_posted_at)sql",
                                                             iso("max(posted_at)")));
 }
 

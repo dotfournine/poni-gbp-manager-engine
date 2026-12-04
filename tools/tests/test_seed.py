@@ -295,20 +295,31 @@ def location(conn, title, industry, enabled=True):
     )
 
 
+def go_live_statuses(conn):
+    """Each location's stored go-live status, by title; the engine's own, which a seed only ever sets to pending."""
+    return dict(conn.execute("SELECT title, go_live_status FROM locations").fetchall())
+
+
 def test_a_version_that_changes_what_the_analyzer_is_told_names_the_locations_to_test_again(migrated, kb, capsys):
-    seed.seed(migrated, knowledge.load(kb.root), T1)
     location(migrated, "Willow - Midtown", "wellness")
     location(migrated, "Willow - Chelsea", "wellness")
     location(migrated, "Switched Off", "wellness", enabled=False)
     location(migrated, "Harbor", "food_beverage")
     location(migrated, "No Industry Yet", None)
+    # As if each had passed its go-live test: the engine's recompute, which the seed cannot make.
+    migrated.execute("UPDATE locations SET go_live_status = 'passed'")
+    everyone_passed = {title: "passed" for title in go_live_statuses(migrated)}
+    seed.seed(migrated, knowledge.load(kb.root), T1)
+    assert go_live_statuses(migrated) == everyone_passed, "a first seed marks nothing"
 
-    # Prices, a template, new corpus cases and a topic's label: nothing the analyzer is told.
+    # Prices, a template, a corpus case and a topic's label: nothing the analyzer is told.
     kb.set_version("20270101")
     kb.edit("models.json", lambda m: m["prices"].update({"new-model": {"input_per_mtok": 1, "output_per_mtok": 2}}))
     kb.edit("industries/wellness/profile.json", lambda p: p["topics"][0].update(label="Reworded for the dashboard"))
+    kb.edit("industries/wellness/corpus.json", lambda c: c["cases"][0].update(text=c["cases"][0]["text"] + " Again."))
     quiet = seed.seed(migrated, knowledge.load(kb.root), T2)
     assert quiet.changed and quiet.retest == [] and quiet.stranded == []
+    assert go_live_statuses(migrated) == everyone_passed, "a version that changes no fingerprint marks nothing"
 
     # Whether an item type is a person is for the report; the analyzer is not told it.
     kb.set_version("20270101-2")
@@ -325,6 +336,11 @@ def test_a_version_that_changes_what_the_analyzer_is_told_names_the_locations_to
         ("Willow - Midtown", "wellness"),
     ]
     assert changed.stranded == []
+    # Those, in the same transaction; not the one that is switched off, nor another industry's.
+    assert go_live_statuses(migrated) == everyone_passed | {
+        "Willow - Chelsea": "pending",
+        "Willow - Midtown": "pending",
+    }
 
     # A flag every industry shares: every industry's locations.
     kb.set_version("20270103")
@@ -342,6 +358,8 @@ def test_the_command_prints_whom_a_version_changes(db_url, db, kb, tmp_path, mon
     assert cli.main(["seed"]) == 0
     location(db, "Willow - Midtown", "wellness")
     location(db, "Harbor", "food_beverage")
+    location(db, "Not Touched", None)
+    db.execute("UPDATE locations SET go_live_status = 'passed'")
     capsys.readouterr()
 
     kb.set_version("20270101")
@@ -355,6 +373,9 @@ def test_the_command_prints_whom_a_version_changes(db_url, db, kb, tmp_path, mon
     assert "  - Harbor (food_beverage)" in out
     assert "no longer has the industry of these locations" in out
     assert "  - Willow - Midtown (wellness)" in out
+    assert "Their go-live status is now pending." in out
+    # The changed industry's and the stranded one's.
+    assert go_live_statuses(db) == {"Harbor": "pending", "Willow - Midtown": "pending", "Not Touched": "passed"}
 
     kb.set_version("20270102")
     kb.edit("models.json", lambda m: m["prices"].update({"new-model": {"input_per_mtok": 1, "output_per_mtok": 2}}))

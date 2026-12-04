@@ -4,6 +4,7 @@
 #include "core/json.hpp"
 #include "core/text.hpp"
 #include "db/database.hpp"
+#include "db/repo_go_live.hpp"
 #include "db/sql.hpp"
 #include "domain/posting_schedule.hpp"
 #include "domain/prompts.hpp"
@@ -154,10 +155,6 @@ Result<std::string> current_reply_settings_etag(pqxx::transaction_base& tx, std:
     return current_etag<domain::ReplySettings>(tx, kReply, location_id);
 }
 
-Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id) {
-    return current_etag<domain::ReportSettings>(tx, kReport, location_id);
-}
-
 Result<domain::ContentSettings> replace_content_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                          const domain::ContentSettings& body) {
     // The location's row is the lock, as auto_verdict's is: a save and a verdict don't interleave.
@@ -166,11 +163,14 @@ Result<domain::ContentSettings> replace_content_settings(pqxx::transaction_base&
     settings.audience = std::string(text::trim(settings.audience));
     if (auto problem = domain::check_content_settings(settings)) return invalid(std::move(*problem));
     const auto values = std::format("$2, $3, $4, $5, {}, {}, {}, $9, $10, $11", text_array("$6"), text_array("$7"), text_array("$8"));
-    return replace_bundle(tx, audit, kContent, kContentColumns, values, location_id, settings,
-                          pqxx::params{location_id, settings.business_facts, settings.base_style, settings.emoji_allowed, settings.emoji_max,
-                                       db::json_list(settings.emoji_preferred), db::json_list(settings.words_to_avoid),
-                                       db::json_list(settings.style_notes), settings.chinese_variant, settings.english_variant,
-                                       settings.audience});
+    auto saved = replace_bundle(tx, audit, kContent, kContentColumns, values, location_id, settings,
+                                pqxx::params{location_id, settings.business_facts, settings.base_style, settings.emoji_allowed,
+                                             settings.emoji_max, db::json_list(settings.emoji_preferred), db::json_list(settings.words_to_avoid),
+                                             db::json_list(settings.style_notes), settings.chinese_variant, settings.english_variant,
+                                             settings.audience});
+    // Also when nothing changed, which corrects a stale value; a save starts and cancels no test (D-126).
+    if (saved) refresh_go_live_status(tx, location_id);
+    return saved;
 }
 
 Result<domain::ReplySettings> replace_reply_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
@@ -209,12 +209,13 @@ Result<domain::ReplySettings> replace_reply_settings(pqxx::transaction_base& tx,
         audit.record(settings.auto_reply_enabled ? "location.auto_reply_enabled" : "location.auto_reply_disabled", "location", location_id,
                      {.before = {{"auto_reply_enabled", was_enabled}}, .after = {{"auto_reply_enabled", settings.auto_reply_enabled}}});
     }
+    // Also when nothing changed, which corrects a stale value; a save starts and cancels no test (D-126).
+    if (saved) refresh_go_live_status(tx, location_id);
     return saved;
 }
 
-Result<domain::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
-                                                       const domain::ReportSettings& settings) {
-    if (!lock_location(tx, location_id)) return not_found("location");
+Result<domain::ReportSettings> write_report_bundle(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
+                                                   const domain::ReportSettings& settings) {
     if (auto problem = domain::check_report_settings(settings)) return invalid(std::move(*problem));
     return replace_bundle(tx, audit, kReport, kReportColumns, std::format("$2, {}", text_array("$3")), location_id, settings,
                           pqxx::params{location_id, settings.format, db::json_list(settings.sections)});
@@ -386,6 +387,8 @@ Result<model::AiSettings> update_ai_settings(pqxx::transaction_base& tx, audit::
                   .object_id = "1",
                   .before = before_json,
                   .after = boost::json::value_from(stored)});
+    // The models are in every location's fingerprint (D-126). The AI settings' row first, then the locations in id order.
+    refresh_go_live_statuses(tx);
     return stored;
 }
 

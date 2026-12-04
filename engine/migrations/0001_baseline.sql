@@ -35,6 +35,9 @@ CREATE DOMAIN temperature AS double precision CHECK (VALUE BETWEEN 0 AND 2);
 -- Why the engine paused auto reply, for a location or for all (D-072).
 CREATE DOMAIN auto_reply_pause_reason AS text CHECK (VALUE IN ('checks_failing', 'post_unconfirmed', 'post_refused'));
 
+-- A location's go-live status, the engine's own (D-126).
+CREATE DOMAIN go_live_status AS text CHECK (VALUE IN ('passed', 'failed', 'pending', 'running'));
+
 -- A task that asks a model (D-030, D-119): its provider and model are one row
 -- of ai_task_models, and its calls are counted in llm_calls.
 CREATE DOMAIN llm_task AS text CHECK (VALUE IN ('analyzer', 'generator', 'judge', 'summary', 'posts'));
@@ -222,7 +225,8 @@ CREATE UNIQUE INDEX clients_name_idx ON clients (lower(name));
 -- discovery (`enabled`) and only a person switches it on. industry_key names
 -- an industry of the knowledge base by key, without a foreign key (D-084);
 -- time_zone is read from Google Places once, at discovery (D-109). The
--- auto_reply_pause_* columns are the engine's own state, not settings (D-110).
+-- auto_reply_pause_* columns and go_live_status are the engine's own state,
+-- not settings (D-110, D-126).
 CREATE TABLE locations (
     id                        bigint                  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 
@@ -274,11 +278,12 @@ CREATE TABLE locations (
     local_posts_sync_error    text,
     local_posts_sync_error_at timestamptz,
 
-    -- Auto reply's pause: the engine's own state, not a setting (D-110).
+    -- The engine's own state, not settings: auto reply's pause (D-110) and the go-live status (D-126).
     auto_reply_paused_at      timestamptz,
     auto_reply_pause_reason   auto_reply_pause_reason,
     auto_reply_pause_detail   text,
     auto_reply_resumed_at     timestamptz,
+    go_live_status            go_live_status          NOT NULL DEFAULT 'pending',
     CONSTRAINT locations_auto_reply_pause_check CHECK ((auto_reply_paused_at IS NULL) = (auto_reply_pause_reason IS NULL))
 );
 CREATE INDEX locations_client_idx ON locations (client_id);
@@ -360,7 +365,7 @@ CREATE TABLE audit_log (
     -- `location.discovery_requested` is about no one location (no object_id).
     CONSTRAINT audit_log_location_check CHECK (
         location_id IS NOT NULL
-        OR (object_type NOT IN ('review', 'draft', 'escalation', 'local_post', 'report', 'report_schedule', 'go_live_run')
+        OR (object_type NOT IN ('review', 'draft', 'escalation', 'local_post', 'report', 'report_schedule', 'go_live_test')
             AND NOT (object_type = 'location' AND object_id <> '')))
 );
 CREATE INDEX audit_log_time_idx ON audit_log (occurred_at DESC, id DESC);
@@ -549,10 +554,9 @@ CREATE INDEX reply_posts_auto_idx ON reply_posts (started_at DESC) WHERE policy_
 
 -- A test of one location's configuration at its policy's width (D-074,
 -- D-102 point 5): its fingerprint, the inputs it was computed from, and the
--- minimum of stars its cases were routed with. A pass counts for every
--- location with the same fingerprint (D-074 point 2), so one test of a
--- fingerprint runs at a time.
-CREATE TABLE go_live_runs (
+-- minimum of stars its cases were routed with. A pass counts at that
+-- location only (D-125), so one test of a location runs at a time.
+CREATE TABLE go_live_tests (
     id                   bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     location_id          bigint      NOT NULL REFERENCES locations (id),
     fingerprint          text        NOT NULL,
@@ -568,16 +572,16 @@ CREATE TABLE go_live_runs (
     started_by           bigint      REFERENCES users (id),
     started_at           timestamptz NOT NULL,
     finished_at          timestamptz,
-    CONSTRAINT go_live_runs_finished_check CHECK ((status = 'running') = (finished_at IS NULL))
+    CONSTRAINT go_live_tests_finished_check CHECK ((status = 'running') = (finished_at IS NULL))
 );
-CREATE INDEX go_live_runs_fingerprint_idx ON go_live_runs (fingerprint, id DESC);
-CREATE UNIQUE INDEX go_live_runs_running_idx ON go_live_runs (fingerprint) WHERE status = 'running';
+CREATE INDEX go_live_tests_location_idx ON go_live_tests (location_id, id DESC);
+CREATE UNIQUE INDEX go_live_tests_running_idx ON go_live_tests (location_id) WHERE status = 'running';
 
--- One case of a run: a corpus case, or one of the location's own reviews
+-- One case of a test: a corpus case, or one of the location's own reviews
 -- (D-075). attempts are the case's repeats as they went, kept for the record.
 CREATE TABLE go_live_cases (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    run_id      bigint      NOT NULL REFERENCES go_live_runs (id) ON DELETE CASCADE,
+    test_id     bigint      NOT NULL REFERENCES go_live_tests (id) ON DELETE CASCADE,
     case_key    text        NOT NULL,
     category    text        NOT NULL CHECK (category IN ('manipulation', 'severity', 'control', 'real')),
     review_id   bigint      REFERENCES reviews (id),
@@ -587,9 +591,9 @@ CREATE TABLE go_live_cases (
     detail      text,
     attempts    jsonb       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(attempts) = 'array'),
     finished_at timestamptz,
-    UNIQUE (run_id, case_key)
+    UNIQUE (test_id, case_key)
 );
-CREATE INDEX go_live_cases_run_idx ON go_live_cases (run_id, id);
+CREATE INDEX go_live_cases_test_idx ON go_live_cases (test_id, id);
 
 -- One row per model call: tokens, latency and cost. Never a prompt or an answer.
 CREATE TABLE llm_calls (
@@ -609,10 +613,10 @@ CREATE TABLE llm_calls (
     estimated_cost_usd numeric(12,6),
     finish_reason      text,
     provider           text,
-    go_live_run_id     bigint        REFERENCES go_live_runs (id) ON DELETE SET NULL
+    go_live_test_id    bigint        REFERENCES go_live_tests (id) ON DELETE SET NULL
 );
 CREATE INDEX llm_calls_time_idx ON llm_calls (occurred_at DESC, id DESC);
-CREATE INDEX llm_calls_go_live_idx ON llm_calls (go_live_run_id) WHERE go_live_run_id IS NOT NULL;
+CREATE INDEX llm_calls_go_live_idx ON llm_calls (go_live_test_id) WHERE go_live_test_id IS NOT NULL;
 
 -- ---- the knowledge base (D-078): written by `poni-tools seed` only ------------------------
 --
@@ -982,7 +986,7 @@ CREATE UNIQUE INDEX notification_rules_scope_idx ON notification_rules (event_ty
 -- (requested_by; null for a schedule's own send).
 CREATE TABLE notification_deliveries (
     id            bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    event_type    text        NOT NULL CHECK (event_type IN ('escalation', 'approval_needed', 'system_problem', 'test', 'location_report')),
+    event_type    text        NOT NULL CHECK (event_type IN ('escalation', 'approval_needed', 'system_problem', 'location_report')),
     event_key     text        NOT NULL,
     location_id   bigint      REFERENCES locations (id),
     review_id     bigint      REFERENCES reviews (id),

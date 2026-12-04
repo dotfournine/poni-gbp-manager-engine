@@ -11,7 +11,10 @@ nothing (D-084): the next read finds the new version. A version that changes
 what the analyzer is told about an industry changes the fingerprint of that
 industry's locations, so none of them auto replies until a new go-live test
 passes. The seed is where that is said: it returns those locations, and the
-command prints them for the person who seeds.
+command prints them for the person who seeds. It also marks their go-live
+status, and that of the locations whose industry is gone, `pending` (D-126):
+apart from the kb_* tables and a new installation's AI settings, the only
+write it makes outside them.
 """
 
 from __future__ import annotations
@@ -92,6 +95,20 @@ def _locations(conn: psycopg.Connection, industries: list[str]) -> list[Location
         (industries,),
     ).fetchall()
     return [Location(title, industry) for title, industry in rows]
+
+
+def _mark_pending(conn: psycopg.Connection, industries: list[str]) -> None:
+    """The go-live status of these industries' enabled locations, whose fingerprint changed or is gone: only the
+    engine can compute it, so they show pending until its next recompute (D-126). Last in the transaction, and in id
+    order, so the locations are held briefly and never in another order than the engine takes them."""
+    rows = conn.execute(
+        "SELECT id FROM locations WHERE enabled AND industry_key = ANY(%s) ORDER BY id FOR NO KEY UPDATE",
+        (industries,),
+    ).fetchall()
+    conn.execute(
+        "UPDATE locations SET go_live_status = 'pending' WHERE id = ANY(%s) AND go_live_status <> 'pending'",
+        ([location_id for (location_id,) in rows],),
+    )
 
 
 def corpus_version(corpus: dict) -> str:
@@ -203,8 +220,10 @@ def seed(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime | None 
             )
             for key, pack in kb.industries.items()
         }
-        retest = _locations(conn, sorted(key for key in before if key in now_told and before[key] != now_told[key]))
-        stranded = _locations(conn, sorted(key for key in before if key not in now_told))
+        retest_keys = sorted(key for key in before if key in now_told and before[key] != now_told[key])
+        stranded_keys = sorted(key for key in before if key not in now_told)
+        retest = _locations(conn, retest_keys)
+        stranded = _locations(conn, stranded_keys)
 
         for table in TABLES:
             conn.execute(f"DELETE FROM {table}")  # the names are the constants above
@@ -250,4 +269,5 @@ def seed(conn: psycopg.Connection, kb: Knowledge, now: datetime.datetime | None 
             "INSERT INTO kb_meta (version, content_hash, format, seeded_at) VALUES (%s, %s, %s, %s)",
             (version, content_hash, kb.manifest["format"], now),
         )
+        _mark_pending(conn, retest_keys + stranded_keys)
     return Seeded(version, previous, changed=True, retest=retest, stranded=stranded, ai_settings=ai_settings)

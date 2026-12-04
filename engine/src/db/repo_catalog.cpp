@@ -5,17 +5,23 @@
 #include "db/database.hpp"
 #include "db/repo_analysis.hpp"
 #include "db/repo_auth.hpp"
+#include "db/repo_auto_reply.hpp"
+#include "db/repo_go_live.hpp"
 #include "db/repo_knowledge.hpp"
 #include "db/repo_notifications.hpp"
 #include "db/repo_posting.hpp"
 #include "db/repo_settings.hpp"
 #include "domain/dates.hpp"
+#include "domain/posting_schedule.hpp"
 #include "jobs/queue.hpp"
 
 #include <boost/json/serialize.hpp>
 #include <boost/json/value_from.hpp>
 
 #include <format>
+#include <map>
+#include <span>
+#include <vector>
 
 namespace poni::repo {
 
@@ -69,7 +75,13 @@ std::optional<ClientEmails> clean_client_emails(std::string_view email, const st
 
 // ---- locations -------------------------------------------------------------
 
-std::string location_select() {
+// A location's auto reply state: the person's switch, then its own pause (the global one is not counted).
+// A missing reply settings row is off, as auto_verdict decides.
+constexpr std::string_view kAutoReplyState =
+    "CASE WHEN NOT coalesce(rs.auto_reply_enabled, false) THEN 'off' WHEN l.auto_reply_paused_at IS NOT NULL THEN 'paused' ELSE 'on' END";
+
+// `since`: the placeholder of the start of the daily cap's window. auto_reply.timing_problem is filled in after the read.
+std::string location_select(std::string_view since) {
     return std::format(R"sql(
         SELECT l.id, l.google_location_id, l.google_account_id, l.client_id, c.name AS client_name, l.enabled, l.industry_key,
                to_char(l.analyze_from, 'YYYY-MM-DD') AS analyze_from, l.title, l.store_code,
@@ -80,11 +92,52 @@ std::string location_select() {
                    AS unreplied_count,
                (SELECT avg(r.rating)::float8 FROM reviews r WHERE r.location_id = l.id AND r.removed_at IS NULL) AS average_rating,
                {} AS reviews_polled_at, {} AS reviews_full_synced_at, l.last_sync_error, {} AS last_sync_error_at, l.posting_enabled,
-               {} AS local_posts_synced_at, l.local_posts_sync_error, {} AS local_posts_sync_error_at, l.time_zone
-          FROM locations l LEFT JOIN clients c ON c.id = l.client_id)sql",
+               {} AS local_posts_synced_at, l.local_posts_sync_error, {} AS local_posts_sync_error_at, l.time_zone, l.go_live_status,
+               jsonb_build_object(
+                   'state', {}, 'pause_reason', l.auto_reply_pause_reason, 'pause_detail', l.auto_reply_pause_detail,
+                   'paused_at', {}, 'resumed_at', {}, 'posted_last_24h', {},
+                   'scheduled', (SELECT count(*) FROM reply_drafts d JOIN reviews r ON r.id = d.review_id
+                                  WHERE r.location_id = l.id AND d.status = 'scheduled'),
+                   'timing_problem', NULL, 'min_stars', rs.auto_reply_min_stars, 'daily_cap', rs.auto_reply_daily_cap,
+                   'pause_after_failures', rs.auto_reply_pause_after_failures) AS auto_reply
+          FROM locations l LEFT JOIN clients c ON c.id = l.client_id LEFT JOIN reply_settings rs ON rs.location_id = l.id)sql",
                        iso("l.access_lost_at"), iso("l.first_seen_at"), iso("l.last_seen_at"), iso("l.reviews_polled_at"),
                        iso("l.reviews_full_synced_at"), iso("l.last_sync_error_at"), iso("l.local_posts_synced_at"),
-                       iso("l.local_posts_sync_error_at"));
+                       iso("l.local_posts_sync_error_at"), kAutoReplyState, iso("l.auto_reply_paused_at"), iso("l.auto_reply_resumed_at"),
+                       auto_replies_since("l.id", since));
+}
+
+// Why auto reply can't use the reply settings' timing at a location in `zone`, if it can't. Reported, not
+// thrown, so the dashboard can say what to fix.
+std::optional<std::string> timing_problem(const domain::ReplySettings& settings, const std::string& zone) {
+    const auto timing = domain::posting_timing(settings);
+    if (!timing) return std::format("The reply policy's timing can't be used: {}.", timing.error());
+    if (timing->window && !domain::known_time_zone(zone)) return std::format("The time zone '{}' is not known on this server.", zone);
+    return std::nullopt;
+}
+
+// Fills in auto_reply.timing_problem from one read of the locations' reply settings, never one per location.
+// A location without its reply settings row has its settings shown as null and says so here (D-121).
+void fill_timing_problems(pqxx::transaction_base& tx, std::span<model::Location> locations) {
+    if (locations.empty()) return;
+    std::vector<std::int64_t> ids;
+    for (const auto& location : locations) ids.push_back(location.id);
+    std::map<std::int64_t, domain::ReplySettings> timings;
+    for (const auto& row : tx.exec("SELECT location_id, auto_reply_delay_min_minutes, auto_reply_delay_max_minutes, auto_reply_window_start, "
+                                   "auto_reply_window_end FROM reply_settings "
+                                   "WHERE location_id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint)",
+                                   pqxx::params{db::json_list(ids)})) {
+        auto& settings = timings[row["location_id"].as<std::int64_t>()];
+        settings.auto_reply_delay_min_minutes = row["auto_reply_delay_min_minutes"].as<std::int64_t>();
+        settings.auto_reply_delay_max_minutes = row["auto_reply_delay_max_minutes"].as<std::int64_t>();
+        settings.auto_reply_window_start = row["auto_reply_window_start"].as<std::string>();
+        settings.auto_reply_window_end = row["auto_reply_window_end"].as<std::string>();
+    }
+    for (auto& location : locations) {
+        const auto found = timings.find(location.id);
+        location.auto_reply.timing_problem = found == timings.end() ? std::optional<std::string>("The location's reply settings can't be read.")
+                                                                    : timing_problem(found->second, location.time_zone);
+    }
 }
 
 boost::json::value optional_json(const OptString& s) { return s ? boost::json::value(*s) : boost::json::value(nullptr); }
@@ -201,18 +254,24 @@ Result<void> delete_client(pqxx::transaction_base& tx, audit::Writer& audit, std
 
 // ---- locations -----------------------------------------------------------------
 
-model::LocationList list_locations(pqxx::transaction_base& tx, const LocationFilter& filter) {
+model::LocationList list_locations(pqxx::transaction_base& tx, const LocationFilter& filter, core::TimePoint now) {
     db::Conditions where;
+    const auto since = where.bind(to_timestamptz(now - kAutoReplyCapWindow));
     if (filter.client_id) where.add(std::format("l.client_id = {}", where.bind(*filter.client_id)));
-    if (filter.linked) where.add(*filter.linked ? "l.client_id IS NOT NULL" : "l.client_id IS NULL");
     if (filter.enabled) where.add(std::format("l.enabled = {}", where.bind(*filter.enabled)));
-    if (filter.access_status) where.add(std::format("l.access_status = {}", where.bind(*filter.access_status)));
+    if (filter.auto_reply) where.add(std::format("{} = {}", kAutoReplyState, where.bind(*filter.auto_reply)));
+    if (filter.go_live_status) where.add(std::format("l.go_live_status = {}", where.bind(*filter.go_live_status)));
     if (!filter.q.empty()) where.add(std::format("position(lower({}) in lower(l.title)) > 0", where.bind(filter.q)));
-    return db::page<model::Location>(tx, location_select(), where, "lower(l.title), l.id", filter.page);
+    auto out = db::page<model::Location>(tx, location_select(since), where, "lower(l.title), l.id", filter.page);
+    fill_timing_problems(tx, out.items);
+    return out;
 }
 
-std::optional<model::Location> get_location(pqxx::transaction_base& tx, std::int64_t id) {
-    return db::row_as<model::Location>(tx, location_select() + " WHERE l.id = $1", pqxx::params{id});
+std::optional<model::Location> get_location(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now) {
+    auto location = db::row_as<model::Location>(tx, location_select("$2") + " WHERE l.id = $1",
+                                                pqxx::params{id, to_timestamptz(now - kAutoReplyCapWindow)});
+    if (location) fill_timing_problems(tx, std::span(&*location, 1));
+    return location;
 }
 
 Result<model::Location> update_location(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const LocationPatch& patch) {
@@ -307,7 +366,9 @@ Result<model::Location> update_location(pqxx::transaction_base& tx, audit::Write
     }
 
     if (!new_fields && !new_client && !new_enabled && !new_posting) audit.nothing_changed();
-    return *get_location(tx, id);
+    // An industry or the switch may change it; a switch-off stores pending (D-126).
+    refresh_go_live_status(tx, id);
+    return *get_location(tx, id, audit.now());
 }
 
 boost::json::object editable(const model::Location& location) {
@@ -320,7 +381,8 @@ boost::json::object editable(const model::Location& location) {
 
 Result<std::string> current_location_etag(pqxx::transaction_base& tx, std::int64_t id) {
     if (tx.exec("SELECT 1 FROM locations WHERE id = $1 FOR UPDATE", pqxx::params{id}).empty()) return not_found("location");
-    return core::etag(editable(*get_location(tx, id)));
+    // Any time: the tag does not read auto_reply.
+    return core::etag(editable(*get_location(tx, id, core::TimePoint{})));
 }
 
 // ---- location discovery --------------------------------------------------------
@@ -395,7 +457,7 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         };
 
         const auto existing = tx.exec(
-            "SELECT id, access_status, google_account_id FROM locations WHERE google_location_id = $1 FOR UPDATE",
+            "SELECT id, access_status, google_account_id, title FROM locations WHERE google_location_id = $1 FOR UPDATE",
             pqxx::params{*location_id});
         if (existing.empty()) {
             const auto id = tx.query_value<std::int64_t>(
@@ -432,6 +494,8 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
              WHERE google_location_id = $1)sql",
               fields)
             .no_rows();
+        // The title is the business's name in the prompts, so a new one is another configuration (D-126).
+        if (existing[0][3].as<std::string>() != title) refresh_go_live_status(tx, id);
         if (was_lost) {
             log.record("location.access_restored", "location", id, {.before = {{"access_status", "lost"}}, .after = {{"access_status", "active"}}});
             ++outcome.restored;

@@ -85,7 +85,7 @@ std::string draft_select(std::string_view inputs) {
                        iso("d.post_at"), iso("d.created_at"), iso("d.updated_at"));
 }
 
-// The sums of one grouping, as model::LlmUsageRow; `key` and `label` are SQL
+// The sums of one grouping, as model::AiUsageRow; `key` and `label` are SQL
 // expressions, and `order` counts the columns (7 is the cost).
 std::string usage_query(std::string_view key, std::string_view label, std::string_view order) {
     return std::format(R"sql(
@@ -305,7 +305,7 @@ void record_llm_call(pqxx::transaction_base& tx, const llm::CallRecord& call) {
     tx.exec(R"sql(
         INSERT INTO llm_calls (occurred_at, task, model, location_id, review_id, attempt, status, error,
                                http_status, prompt_tokens, completion_tokens, latency_ms, finish_reason, provider,
-                               go_live_run_id, estimated_cost_usd)
+                               go_live_test_id, estimated_cost_usd)
         SELECT $1::timestamptz, $2, $3, $4, $5, $6, $7, $8, $9, $10::integer, $11::integer, $12, $13, $14, $15,
                round(($10::integer * (p.price->>'input_per_mtok')::numeric
                       + $11::integer * (p.price->>'output_per_mtok')::numeric) / 1000000, 6)
@@ -325,20 +325,20 @@ void record_llm_call(pqxx::transaction_base& tx, const llm::CallRecord& call) {
                          call.latency_ms,
                          call.finish_reason.empty() ? OptString{} : OptString{call.finish_reason},
                          call.provider.empty() ? OptString{} : OptString{call.provider},
-                         call.go_live_run_id})
+                         call.go_live_test_id})
         .no_rows();
 }
 
-model::LlmUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core::TimePoint to) {
+model::AiUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core::TimePoint to) {
     const pqxx::params range{to_timestamptz(from), to_timestamptz(to)};
     const auto rows = [&](std::string_view key, std::string_view label, std::string_view order) {
-        return db::rows_as<model::LlmUsageRow>(tx, usage_query(key, label, order), range);
+        return db::rows_as<model::AiUsageRow>(tx, usage_query(key, label, order), range);
     };
-    model::LlmUsage usage;
+    model::AiUsage usage;
     usage.from = std::format("{:%FT%T}Z", std::chrono::floor<std::chrono::seconds>(from));
     usage.to = std::format("{:%FT%T}Z", std::chrono::floor<std::chrono::seconds>(to));
-    usage.total = db::row_as<model::LlmUsageRow>(tx, usage_query("'total'::text", "'Total'::text", "1"), range)
-                      .value_or(model::LlmUsageRow{.key = "total", .label = "Total"});
+    usage.total = db::row_as<model::AiUsageRow>(tx, usage_query("'total'::text", "'Total'::text", "1"), range)
+                      .value_or(model::AiUsageRow{.key = "total", .label = "Total"});
     constexpr std::string_view day = "to_char(k.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')";
     usage.by_day = rows(day, day, "1");
     usage.by_model = rows("k.model", "k.model", "7 DESC, 1");
@@ -349,8 +349,8 @@ model::LlmUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core
     return usage;
 }
 
-model::LlmCallList list_llm_calls(pqxx::transaction_base& tx, const db::Page& page) {
-    return db::page<model::LlmCall>(
+model::AiCallList list_llm_calls(pqxx::transaction_base& tx, const db::Page& page) {
+    return db::page<model::AiCall>(
         tx,
         std::format("SELECT k.id, {} AS occurred_at, k.task, k.provider, k.model, k.location_id, "
                     "k.review_id, k.attempt, k.status, k.error, k.http_status, k.prompt_tokens, k.completion_tokens, k.latency_ms, "

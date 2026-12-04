@@ -81,6 +81,33 @@ BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, notes, ar
 
 using ClientList = Paged<Client>;
 
+// Auto reply at one location as the engine keeps it (D-072, D-110): the
+// person's switch and the location's own pause as one state (the global pause
+// is not counted), the pause as stored, what it posted and has scheduled,
+// whether its timing can be used, and read-only copies of three of the
+// location's reply settings (D-121), null only when those can't be read.
+struct LocationAutoReply {
+    // "off", "on" or "paused"
+    std::string state = "off";
+    // "checks_failing", "post_unconfirmed" or "post_refused"
+    std::optional<std::string> pause_reason;
+    std::optional<std::string> pause_detail;
+    std::optional<std::string> paused_at;
+    // When a person last lifted the location's pause.
+    std::optional<std::string> resumed_at;
+    std::int64_t posted_last_24h = 0;
+    std::int64_t scheduled = 0;
+    // Why the reply settings' timing can't be used, or that they can't be read.
+    // While this is set nothing is posted by auto reply here.
+    std::optional<std::string> timing_problem;
+    std::optional<std::int64_t> min_stars;
+    std::optional<std::int64_t> daily_cap;
+    std::optional<std::int64_t> pause_after_failures;
+};
+BOOST_DESCRIBE_STRUCT(LocationAutoReply, (),
+                      (state, pause_reason, pause_detail, paused_at, resumed_at, posted_last_24h, scheduled, timing_problem, min_stars,
+                       daily_cap, pause_after_failures))
+
 struct Location {
     std::int64_t id = 0;
     std::string google_location_id;
@@ -126,6 +153,9 @@ struct Location {
     std::optional<std::string> local_posts_sync_error_at;
     // The one time zone of the location, for every purpose, read from Google Places at discovery and never changed (D-109).
     std::string time_zone;
+    LocationAutoReply auto_reply;
+    // passed, failed, pending or running: the engine's own, recomputed where it may change, outside the ETag (D-126).
+    std::string go_live_status;
 };
 BOOST_DESCRIBE_STRUCT(Location, (),
                       (id, google_location_id, google_account_id, client_id, client_name, enabled, industry_key, analyze_from,
@@ -135,7 +165,7 @@ BOOST_DESCRIBE_STRUCT(Location, (),
                        posting_enabled, review_count,
                        unreplied_count, average_rating, reviews_polled_at, reviews_full_synced_at, last_sync_error,
                        last_sync_error_at, local_posts_synced_at, local_posts_sync_error, local_posts_sync_error_at,
-                       time_zone))
+                       time_zone, auto_reply, go_live_status))
 
 using LocationList = Paged<Location>;
 
@@ -442,15 +472,12 @@ BOOST_DESCRIBE_STRUCT(AiStatus, (),
 struct PostingStatus {
     bool enabled = false;
     std::int64_t paused_locations = 0;
-    std::int64_t drafts_waiting = 0;
     // Approved or sent, and not yet seen on Google.
     std::int64_t in_flight = 0;
     std::int64_t published = 0;
     std::optional<std::string> last_posted_at;
-    std::int64_t open_escalations = 0;
 };
-BOOST_DESCRIBE_STRUCT(PostingStatus, (),
-                      (enabled, paused_locations, drafts_waiting, in_flight, published, last_posted_at, open_escalations))
+BOOST_DESCRIBE_STRUCT(PostingStatus, (), (enabled, paused_locations, in_flight, published, last_posted_at))
 
 // The email channel, for the status page.
 struct EmailStatus {
@@ -613,7 +640,7 @@ BOOST_DESCRIBE_STRUCT(AiSettings, (),
 
 // ---- LLM usage -------------------------------------------------------------------
 
-struct LlmUsageRow {
+struct AiUsageRow {
     // The day ("2026-11-11"), the model, the task, the provider or the location's id, by grouping.
     std::string key;
     std::string label;
@@ -627,23 +654,23 @@ struct LlmUsageRow {
     std::int64_t unpriced_calls = 0;
     std::int64_t average_latency_ms = 0;
 };
-BOOST_DESCRIBE_STRUCT(LlmUsageRow, (),
+BOOST_DESCRIBE_STRUCT(AiUsageRow, (),
                       (key, label, calls, errors, prompt_tokens, completion_tokens, cost_usd, unpriced_calls,
                        average_latency_ms))
 
-struct LlmUsage {
+struct AiUsage {
     std::string from;
     std::string to;
-    LlmUsageRow total;
-    std::vector<LlmUsageRow> by_day;
-    std::vector<LlmUsageRow> by_model;
-    std::vector<LlmUsageRow> by_task;
-    std::vector<LlmUsageRow> by_location;
-    std::vector<LlmUsageRow> by_provider;
+    AiUsageRow total;
+    std::vector<AiUsageRow> by_day;
+    std::vector<AiUsageRow> by_model;
+    std::vector<AiUsageRow> by_task;
+    std::vector<AiUsageRow> by_location;
+    std::vector<AiUsageRow> by_provider;
 };
-BOOST_DESCRIBE_STRUCT(LlmUsage, (), (from, to, total, by_day, by_model, by_task, by_location, by_provider))
+BOOST_DESCRIBE_STRUCT(AiUsage, (), (from, to, total, by_day, by_model, by_task, by_location, by_provider))
 
-struct LlmCall {
+struct AiCall {
     std::int64_t id = 0;
     std::string occurred_at;
     std::string task;
@@ -661,11 +688,11 @@ struct LlmCall {
     std::int64_t latency_ms = 0;
     std::optional<double> estimated_cost_usd;
 };
-BOOST_DESCRIBE_STRUCT(LlmCall, (),
+BOOST_DESCRIBE_STRUCT(AiCall, (),
                       (id, occurred_at, task, provider, model, location_id, review_id, attempt, status, error,
                        http_status, prompt_tokens, completion_tokens, latency_ms, estimated_cost_usd))
 
-using LlmCallList = Paged<LlmCall>;
+using AiCallList = Paged<AiCall>;
 
 // ---- escalations, notifications, the switches ----------------------------
 
@@ -770,43 +797,7 @@ struct SystemSettings {
 };
 BOOST_DESCRIBE_STRUCT(SystemSettings, (), (posting_enabled, email_sending_enabled, updated_at))
 
-// Auto reply at one location as the engine keeps it (D-072, D-110): its
-// pause, what it posted and has scheduled, and whether its settings can be
-// used, with a read-only copy of auto reply's settings from the location's
-// reply settings (D-121), where they are changed.
-struct AutoReplyLocation {
-    std::int64_t location_id = 0;
-    std::string location_title;
-    // The location's posting switch (D-063), which auto reply needs too.
-    bool posting_enabled = false;
-    bool paused = false;
-    std::optional<std::string> paused_at;
-    // "checks_failing", "post_unconfirmed" or "post_refused"
-    std::optional<std::string> pause_reason;
-    std::optional<std::string> pause_detail;
-    // When a person last lifted the location's pause.
-    std::optional<std::string> resumed_at;
-    std::int64_t posted_last_24h = 0;
-    std::int64_t scheduled = 0;
-    // Why the reply settings' timing can't be used (a window without a time
-    // zone, a zone this server does not know). While this is set nothing is
-    // posted by auto reply here.
-    std::optional<std::string> timing_problem;
-    // The go-live test of the location's configuration as it is now (D-074):
-    // "passed", "not_tested", "running", "failed", "inconclusive" or
-    // "cancelled". Nothing is posted by auto reply here unless it is "passed".
-    std::string go_live_state;
-    // As in the location's reply settings; all null when they can't be read.
-    std::optional<bool> auto_reply_enabled;
-    std::optional<std::int64_t> auto_reply_min_stars;
-    std::optional<std::int64_t> auto_reply_daily_cap;
-    std::optional<std::int64_t> auto_reply_pause_after_failures;
-};
-BOOST_DESCRIBE_STRUCT(AutoReplyLocation, (),
-                      (location_id, location_title, posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at,
-                       posted_last_24h, scheduled, timing_problem, go_live_state, auto_reply_enabled, auto_reply_min_stars,
-                       auto_reply_daily_cap, auto_reply_pause_after_failures))
-
+// Auto reply's global state (D-072, D-110); a location's own is Location::auto_reply.
 struct AutoReplyStatus {
     // The global posting switch (D-063).
     bool posting_enabled = false;
@@ -816,10 +807,8 @@ struct AutoReplyStatus {
     std::optional<std::string> pause_reason;
     std::optional<std::string> pause_detail;
     std::optional<std::string> resumed_at;
-    // Every location that is switched on.
-    std::vector<AutoReplyLocation> locations;
 };
-BOOST_DESCRIBE_STRUCT(AutoReplyStatus, (), (posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at, locations))
+BOOST_DESCRIBE_STRUCT(AutoReplyStatus, (), (posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at))
 
 // One reply the engine posted without a person.
 struct AutoReply {
@@ -881,9 +870,9 @@ struct GoLiveCase {
 };
 BOOST_DESCRIBE_STRUCT(GoLiveCase, (), (id, case_key, category, review_id, stars, text, verdict, detail, attempts, finished_at))
 
-struct GoLiveRun {
+struct GoLiveTest {
     std::int64_t id = 0;
-    // The location the run was submitted for (D-102).
+    // The location the test was submitted for (D-102).
     std::int64_t location_id = 0;
     std::string location_title;
     std::string fingerprint;
@@ -892,10 +881,10 @@ struct GoLiveRun {
     std::optional<std::string> summary;
     // How wide the policy was that the cases were routed with: its minimum of stars (D-110).
     std::int64_t auto_reply_min_stars = 0;
-    // The industry's corpus the run used, and whether it is the one seeded now.
+    // The industry's corpus the test used, and whether it is the one seeded now.
     std::string corpus_version;
     bool corpus_current = false;
-    // The knowledge base the run started against; nothing for a run from before there was one.
+    // The knowledge base the test started against; nothing for a test from before there was one.
     std::optional<std::string> kb_version;
     std::int64_t repeats = 0;
     // How many of the location's own reviews were among the cases (D-075).
@@ -908,66 +897,15 @@ struct GoLiveRun {
     std::optional<std::string> started_by;
     std::string started_at;
     std::optional<std::string> finished_at;
-    // Only when one run is read.
+    // Only when one test is read.
     std::optional<std::vector<GoLiveCase>> cases;
 };
-BOOST_DESCRIBE_STRUCT(GoLiveRun, (),
+BOOST_DESCRIBE_STRUCT(GoLiveTest, (),
                       (id, location_id, location_title, fingerprint, status, summary, auto_reply_min_stars, corpus_version, corpus_current,
                        kb_version, repeats, real_reviews, cases_total, cases_done, model_calls, spent_usd, started_by, started_at, finished_at, cases))
 
-// What a test of one configuration would take, from the number of cases and
-// repeats, the price settings and the recent model calls.
-struct GoLiveEstimate {
-    std::int64_t cases = 0;
-    std::int64_t real_reviews = 0;
-    // Requests to the analyzer and the writer, and at most this many to the judge.
-    std::int64_t model_calls = 0;
-    std::int64_t judge_calls = 0;
-    // Nothing when there are no recent calls to measure.
-    std::optional<std::int64_t> seconds;
-    std::optional<double> cost_usd;
-    // What the numbers leave out ("no price is set for ...").
-    std::vector<std::string> notes;
-};
-BOOST_DESCRIBE_STRUCT(GoLiveEstimate, (), (cases, real_reviews, model_calls, judge_calls, seconds, cost_usd, notes))
-
-// Where one location's configuration stands (D-102). Locations with the same
-// fingerprint share their runs and their pass, but each is submitted on its own.
-struct GoLiveLocation {
-    std::int64_t location_id = 0;
-    std::string location_title;
-    // The client it is grouped under, for display only.
-    std::optional<std::int64_t> client_id;
-    std::optional<std::string> client_name;
-    // Why this location can't be tested (no industry profile); nothing when it can.
-    std::optional<std::string> problem;
-    // Nothing when the location can't be tested.
-    std::optional<std::string> fingerprint;
-    // "not_tested", "running", "passed", "failed", "inconclusive" or "cancelled".
-    std::string state;
-    // Why, where the state alone doesn't say ("the policy auto replies more than the last pass covered").
-    std::optional<std::string> state_detail;
-    // The pass that lets this location auto reply, if there is one.
-    std::optional<GoLiveRun> pass;
-    // The newest run of its fingerprint.
-    std::optional<GoLiveRun> latest_run;
-    // Nothing when the location can't be tested.
-    std::optional<GoLiveEstimate> estimate;
-};
-BOOST_DESCRIBE_STRUCT(GoLiveLocation, (),
-                      (location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_run,
-                       estimate))
-
-struct GoLiveOverview {
-    std::int64_t repeats = 0;
-    std::string judge_provider;
-    std::string judge_model;
-    // Every provider the three tasks name has an address and a key; filled in by the API.
-    bool providers_configured = false;
-    // Every enabled location, by title.
-    std::vector<GoLiveLocation> locations;
-};
-BOOST_DESCRIBE_STRUCT(GoLiveOverview, (), (repeats, judge_provider, judge_model, providers_configured, locations))
+// A location's tests, newest first, each without its cases (D-125).
+using GoLiveTestList = Paged<GoLiveTest>;
 
 // ---- reports (FR-8, D-085, D-104) --------------------------------------------------
 
@@ -1027,7 +965,7 @@ struct ReportSchedule {
     bool auto_send = false;
     std::vector<std::string> recipients;                // in the order given
     std::optional<std::vector<std::string>> sections;  // nothing: the location's report settings decide (D-111)
-    std::optional<std::string> last_run_on;             // the engine's, not in the ETag
+    std::optional<std::string> last_run_on;             // the engine's, not in the report settings' ETag
     std::string created_at;
     std::string updated_at;
 };
@@ -1035,7 +973,14 @@ BOOST_DESCRIBE_STRUCT(ReportSchedule, (),
                       (id, location_id, location_title, frequency, weekday, month_day, time, enabled, auto_send, recipients, sections,
                        last_run_on, created_at, updated_at))
 
-using ReportScheduleList = Paged<ReportSchedule>;
+// A location's report settings as the API serves them (D-111, D-124): the stored bundle's format and sections, and
+// every schedule of the location, oldest first. domain::ReportSettings is the bundle alone.
+struct ReportSettings {
+    std::string format;
+    std::vector<std::string> sections;
+    std::vector<ReportSchedule> schedules;
+};
+BOOST_DESCRIBE_STRUCT(ReportSettings, (), (format, sections, schedules))
 
 // ---- local posts (FR-14, D-088) ------------------------------------------------------
 

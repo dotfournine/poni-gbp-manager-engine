@@ -35,7 +35,7 @@ asio::awaitable<NetClient::Attempt> NetClient::attempt(const ChatRequest& reques
                            .model = request.model,
                            .location_id = request.location_id,
                            .review_id = request.review_id,
-                           .go_live_run_id = request.go_live_run_id,
+                           .go_live_test_id = request.go_live_test_id,
                            .attempt = number}};
 
     const auto& provider = options_.providers.at(request.provider);  // chat_json checked that it exists

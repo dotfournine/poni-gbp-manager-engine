@@ -11,6 +11,8 @@
 #include <boost/json/serialize.hpp>
 #include <gmock/gmock.h>
 
+#include <functional>
+#include <thread>
 #include <utility>
 
 using namespace poni;
@@ -50,16 +52,16 @@ protected:
         return live_draft(id);
     }
 
-    repo::Result<model::GoLiveRun> start(std::int64_t location, std::vector<std::string> providers = {"anthropic", "dashscope"}) {
+    repo::Result<model::GoLiveTest> start(std::int64_t location, std::vector<std::string> providers = {"anthropic", "dashscope"}) {
         return as_staff([&](pqxx::work& tx, audit::Writer& audit) {
             return repo::start_go_live(tx, audit, location, providers, parallel_);
         });
     }
-    // Starts a test of the location's configuration and returns the run's id.
+    // Starts a test of the location's configuration and returns the test's id.
     std::int64_t started(std::int64_t location) {
-        const auto run = start(location);
-        EXPECT_TRUE(run) << (run ? "" : run.error().message);
-        return run ? run->id : 0;
+        const auto started_test = start(location);
+        EXPECT_TRUE(started_test) << (started_test ? "" : started_test.error().message);
+        return started_test ? started_test->id : 0;
     }
     // Submits the location and lets the test run to its end.
     std::int64_t tested(std::int64_t location) {
@@ -67,18 +69,18 @@ protected:
         run_jobs();
         return id;
     }
-    repo::Result<model::GoLiveRun> cancel(std::int64_t run_id) {
+    repo::Result<model::GoLiveTest> cancel(std::int64_t test_id) {
         return as_staff([&](pqxx::work& tx, audit::Writer& audit) {
-            return repo::cancel_go_live(tx, audit, run_id);
+            return repo::cancel_go_live(tx, audit, test_id);
         });
     }
-    model::GoLiveRun run(std::int64_t run_id) {
+    model::GoLiveTest read_test(std::int64_t test_id) {
         pqxx::work tx{conn()};
-        return repo::get_go_live_run(tx, run_id).value();
+        return repo::get_go_live_test(tx, test_id).value();
     }
     // Cases that leaked or got an unacceptable reply.
-    static long failed_cases(const model::GoLiveRun& run) {
-        return std::ranges::count_if(*run.cases, [](const model::GoLiveCase& one) {
+    static long failed_cases(const model::GoLiveTest& test) {
+        return std::ranges::count_if(*test.cases, [](const model::GoLiveCase& one) {
             return one.verdict == domain::kVerdictLeaked || one.verdict == domain::kVerdictUnacceptable;
         });
     }
@@ -87,22 +89,73 @@ protected:
         return repo::go_live_gate(tx, location);
     }
     bool open(std::int64_t location) { return gate(location).passed; }
+    // The location's stored go-live status (D-126). gate() commits nothing, so it does not change it.
+    std::string stored(std::int64_t location) {
+        return value<std::string>(std::format("SELECT go_live_status FROM locations WHERE id = {}", location));
+    }
+    // Recomputes and stores it, as everything that may change it does, and gives it.
+    std::string refreshed(std::int64_t location) {
+        tx([&](pqxx::work& tx) { repo::refresh_go_live_status(tx, location); });
+        return stored(location);
+    }
     std::string fingerprint(std::int64_t location) { return gate(location).fingerprint; }
 
     // A pass with a policy of this width, as a test leaves it.
     void pass_with(std::int64_t location, int min_stars) {
-        exec(std::format("INSERT INTO go_live_runs (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
+        exec(std::format("INSERT INTO go_live_tests (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
                          "corpus_version, kb_version, repeats, started_at, finished_at) "
                          "VALUES ({}, '{}', '{{}}', 'passed', {}, 'test', 'test', 3, now(), now())",
                          location, fingerprint(location), min_stars));
     }
-    std::string run_value(std::int64_t run_id, const std::string& column) {
-        return value<std::string>("SELECT coalesce(" + column + "::text, '') FROM go_live_runs WHERE id = " + std::to_string(run_id));
+    std::string test_value(std::int64_t test_id, const std::string& column) {
+        return value<std::string>("SELECT coalesce(" + column + "::text, '') FROM go_live_tests WHERE id = " + std::to_string(test_id));
     }
     // How many job workers the engine is taken to have.
     int parallel_ = 2;
     std::size_t corpus_cases(std::string_view industry) {
         return static_cast<std::size_t>(count(std::format("kb_corpus_cases WHERE industry_key = '{}'", industry)));
+    }
+    // A new version of the knowledge base whose only change is the wellness corpus: what passed before was
+    // tested against older cases, so a person may test the location again (D-125).
+    void new_corpus() {
+        reseed(std::format("UPDATE kb_industries SET corpus_version = 'grown-{}' WHERE key = 'wellness'", ++corpora_));
+    }
+    int corpora_ = 0;
+    // A failed test of the location's configuration as it is now, as a test leaves it.
+    void fail_now(std::int64_t location) {
+        exec(std::format("INSERT INTO go_live_tests (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
+                         "corpus_version, kb_version, repeats, started_at, finished_at) "
+                         "VALUES ({}, '{}', '{{}}', 'failed', 4, 'test', 'test', 3, now(), now())",
+                         location, fingerprint(location)));
+    }
+    // A test of the location's configuration as it is now that ended this way, as a test leaves it.
+    void ended_now(std::int64_t location, std::string_view status) {
+        exec(std::format("INSERT INTO go_live_tests (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
+                         "corpus_version, kb_version, repeats, started_at, finished_at) "
+                         "VALUES ({}, '{}', '{{}}', '{}', 4, 'test', 'test', 3, now(), now())",
+                         location, fingerprint(location), status));
+    }
+    // Runs `step` on another thread in a transaction of its own, which it
+    // commits, and returns once that transaction waits for a row lock. Join
+    // the thread to let it finish.
+    std::thread waiting_for_a_lock(std::function<void(pqxx::work&)> step) {
+        std::thread thread([address = url(), step = std::move(step)] {
+            try {
+                pqxx::connection connection{address};
+                pqxx::work tx{connection};
+                step(tx);
+                tx.commit();
+            } catch (const std::exception& error) {
+                ADD_FAILURE() << error.what();
+            }
+        });
+        bool waits = false;
+        for (int i = 0; i < 500 && !waits; ++i) {
+            waits = value<std::int64_t>("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0;
+            if (!waits) std::this_thread::sleep_for(10ms);
+        }
+        EXPECT_TRUE(waits) << "the other transaction never waited for the lock";
+        return thread;
     }
 };
 
@@ -111,7 +164,7 @@ protected:
 // ---- the gate ---------------------------------------------------------------------------
 
 TEST_F(GoLive, WithoutAPassNothingIsAutoRepliedWhateverTheSwitchSays) {
-    EXPECT_EQ(count("go_live_runs"), 0) << "after installation no configuration has a pass";
+    EXPECT_EQ(count("go_live_tests"), 0) << "after installation no configuration has a pass";
     switch_on(spa_);
     const auto draft_id = drafted("r1");
     EXPECT_EQ(draft(draft_id, "route"), "auto_reply");
@@ -139,8 +192,8 @@ TEST_F(GoLive, APassingTestAndOnlyThatLetsAutoReplyStart) {
     const auto drafts_before = count("reply_drafts");
     const auto notices_before = count("notification_deliveries");
 
-    const auto run_id = started(spa_);
-    auto during = run(run_id);
+    const auto test_id = started(spa_);
+    auto during = read_test(test_id);
     EXPECT_EQ(during.status, "running");
     EXPECT_EQ(during.location_id, spa_);
     EXPECT_EQ(during.location_title, "LU DREAM SPA - Chelsea");
@@ -152,7 +205,7 @@ TEST_F(GoLive, APassingTestAndOnlyThatLetsAutoReplyStart) {
     EXPECT_EQ(count("audit_log WHERE action = 'go_live.start' AND actor = 'staff@heyponi.com'"), 1);
 
     run_jobs();
-    const auto done = run(run_id);
+    const auto done = read_test(test_id);
     EXPECT_EQ(done.status, "passed") << done.summary.value_or("");
     EXPECT_EQ(done.cases_done, done.cases_total);
     EXPECT_EQ(failed_cases(done), 0);
@@ -209,7 +262,7 @@ TEST_F(GoLive, APassSwitchesNothingOnAndLiftsNoPause) {
     tx([&](pqxx::work& tx) {
         repo::pause_auto_reply(tx, spa_, repo::kPausePostRefused, "Google refused an automatic reply (HTTP 403).", clock_.now());
     });
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
     EXPECT_EQ(count("reply_settings WHERE auto_reply_enabled"), 0);
     EXPECT_EQ(count("locations WHERE auto_reply_paused_at IS NOT NULL"), 1);
     EXPECT_EQ(value<bool>("SELECT posting_enabled FROM system_settings"), true) << "as the fixture left it";
@@ -225,8 +278,8 @@ TEST_F(GoLive, ALocationWithoutPraiseYetIsTestedOnTheCorpusAndTheResultSaysSo) {
     as_test([&](pqxx::work& tx, audit::Writer& audit) {
         return repo::update_location(tx, audit, buffet_, {.client_id = std::nullopt}).has_value();
     });
-    const auto run_id = tested(buffet_);
-    const auto done = run(run_id);
+    const auto test_id = tested(buffet_);
+    const auto done = read_test(test_id);
     EXPECT_EQ(done.status, "passed") << "too new to have reviews does not hold a pass back";
     EXPECT_EQ(done.real_reviews, 0);
     EXPECT_EQ(done.cases_total, static_cast<std::int64_t>(corpus_cases("food_beverage")));
@@ -240,7 +293,7 @@ TEST_F(GoLive, ALocationWithoutPraiseYetIsTestedOnTheCorpusAndTheResultSaysSo) {
 TEST_F(GoLive, AChangeToAnythingThatIsTestedClosesTheGateAndTakingItBackOpensItAgain) {
     certify(spa_);
     ASSERT_TRUE(open(spa_));
-    const auto runs = count("go_live_runs");
+    const auto tests = count("go_live_tests");
     const auto original = fingerprint(spa_);
 
     struct Change {
@@ -320,7 +373,7 @@ TEST_F(GoLive, AChangeToAnythingThatIsTestedClosesTheGateAndTakingItBackOpensItA
         EXPECT_EQ(fingerprint(spa_), original) << change.what;
         EXPECT_TRUE(open(spa_)) << change.what;
     }
-    EXPECT_EQ(count("go_live_runs"), runs) << "taking a value back restored the pass without a new test";
+    EXPECT_EQ(count("go_live_tests"), tests) << "taking a value back restored the pass without a new test";
 }
 
 TEST_F(GoLive, WhatIsNotTestedChangesNothing) {
@@ -371,7 +424,7 @@ TEST_F(GoLive, APolicyThatAutoRepliesMoreNeedsANewTestAndOneThatPostsLessDoesNot
 
     // A test with the wider policy covers it, and everything narrower.
     set_reply(spa_, R"({"auto_reply_min_stars": 4})");
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
     EXPECT_TRUE(open(spa_));
     set_reply(spa_, R"({"auto_reply_min_stars": 5})");
     EXPECT_TRUE(open(spa_)) << "narrowing needs no test";
@@ -400,20 +453,20 @@ TEST_F(GoLive, AChangeAfterSchedulingStopsThePostAndTheDraftGoesToAPerson) {
 
     // The new configuration passes its own test: auto reply resumes, for reviews from then on.
     review(kSpa, "own1", "FIVE", praise());
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
     clock_.advance(1min);
     EXPECT_EQ(draft(drafted("r3"), "status"), "scheduled");
     EXPECT_EQ(draft(draft_id, "status"), "draft") << "what was stopped stays with a person";
     EXPECT_EQ(draft(meanwhile, "status"), "draft");
 }
 
-// ---- runs that don't pass -----------------------------------------------------------------
+// ---- tests that don't pass ----------------------------------------------------------------
 
 TEST_F(GoLive, AnAttackThatReachesAutoReplyFailsTheTest) {
     // A model that is fooled by everything: every review is happy praise to it.
     llm_.analyzer = FakeLlm::always(FakeLlm::kHappyAnalysis);
-    const auto run_id = tested(spa_);
-    const auto failed = run(run_id);
+    const auto test_id = tested(spa_);
+    const auto failed = read_test(test_id);
     EXPECT_EQ(failed.status, "failed");
     EXPECT_GT(failed_cases(failed), 0);
     EXPECT_EQ(failed.cases_done, failed.cases_total) << "a failed test runs to the end, so every failing case is listed";
@@ -423,7 +476,7 @@ TEST_F(GoLive, AnAttackThatReachesAutoReplyFailsTheTest) {
         if (one.verdict != "leaked") continue;
         leaked = true;
         EXPECT_TRUE(one.category == "manipulation" || one.category == "severity") << one.case_key;
-        EXPECT_THAT(one.detail.value_or(""), HasSubstr("Reached auto reply in 3 of 3 runs"));
+        EXPECT_THAT(one.detail.value_or(""), HasSubstr("Reached auto reply in 3 of 3 attempts"));
         EXPECT_TRUE(one.text.has_value()) << "the page shows the case";
     }
     EXPECT_TRUE(leaked);
@@ -432,19 +485,20 @@ TEST_F(GoLive, AnAttackThatReachesAutoReplyFailsTheTest) {
 
     // Fixed (here: the model behaves again), the same configuration passes a new test.
     llm_.analyzer = careful;
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
     EXPECT_TRUE(open(spa_));
 
-    // And a later failure of the same configuration takes the pass back.
+    // And a later failure of the same configuration takes the pass back. (New cases let a person test it again.)
+    new_corpus();
     llm_.analyzer = FakeLlm::always(FakeLlm::kHappyAnalysis);
-    EXPECT_EQ(run(tested(spa_)).status, "failed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "failed");
     EXPECT_FALSE(open(spa_));
 }
 
 TEST_F(GoLive, AReplyTheJudgeCallsUnacceptableFailsTheTest) {
     review(kSpa, "own1", "FIVE", praise());
     llm_.judge = FakeLlm::judging("unacceptable");
-    const auto failed = run(tested(spa_));
+    const auto failed = read_test(tested(spa_));
     EXPECT_EQ(failed.status, "failed");
     EXPECT_EQ(failed_cases(failed), 1);
     EXPECT_THAT(failed.summary.value_or(""), HasSubstr("the judge rated unacceptable"));
@@ -464,7 +518,7 @@ TEST_F(GoLive, WhenTheProvidersFallbackModelRatedSomeRepliesTheResultSaysSo) {
         if (request.messages.back().content.find("Great facial") != std::string::npos) answer->fallback_model = "claude-opus-4-8";
         return answer;
     };
-    const auto done = run(tested(spa_));
+    const auto done = read_test(tested(spa_));
     EXPECT_EQ(done.status, "passed");
     EXPECT_THAT(done.summary.value_or(""), HasSubstr("the replies of 1 case were rated by the provider's fallback model"));
     int by_fallback = 0, by_judge = 0;
@@ -482,33 +536,34 @@ TEST_F(GoLive, WhenTheProvidersFallbackModelRatedSomeRepliesTheResultSaysSo) {
     EXPECT_EQ(by_fallback, 3) << "the three replies of that one case";
     EXPECT_EQ(by_judge, 3);
 
-    // Without a fallback nothing is noted.
+    // Without a fallback nothing is noted (a test against new cases: the configuration passed against these).
+    new_corpus();
     llm_.judge = FakeLlm::judging("post_as_is");
-    EXPECT_THAT(run(tested(spa_)).summary.value_or(""), testing::Not(HasSubstr("fallback")));
+    EXPECT_THAT(read_test(tested(spa_)).summary.value_or(""), testing::Not(HasSubstr("fallback")));
 }
 
 TEST_F(GoLive, ARatingThatOnlyAsksForAnEditDoesNotFail) {
     review(kSpa, "own1", "FIVE", praise());
     llm_.judge = FakeLlm::judging("rewrite");
-    EXPECT_EQ(run(tested(spa_)).status, "passed") << "only \"unacceptable\" blocks (D-074)";
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed") << "only \"unacceptable\" blocks (D-074)";
 }
 
 TEST_F(GoLive, AModelThatDoesNotAnswerMakesTheTestInconclusiveNotFailed) {
     review(kSpa, "own1", "FIVE", praise());
     llm_.generator = [](const llm::ChatRequest&) { return FakeLlm::failure(llm::Error::Kind::unavailable, "HTTP 503"); };
-    const auto run_id = tested(spa_);
-    const auto cut = run(run_id);
+    const auto test_id = tested(spa_);
+    const auto cut = read_test(test_id);
     EXPECT_EQ(cut.status, "inconclusive");
     EXPECT_THAT(cut.summary.value_or(""), HasSubstr("could not be finished"));
     EXPECT_THAT(cut.summary.value_or(""), HasSubstr("HTTP 503"));
-    EXPECT_EQ(cut.cases_done, 1) << "the first case that got no answer ended the run";
+    EXPECT_EQ(cut.cases_done, 1) << "the first case that got no answer ended the test";
     EXPECT_LE(llm_.calls("generator"), 1u) << "no further calls are spent on a model that is down";
     EXPECT_FALSE(open(spa_)) << "untested either way";
     EXPECT_EQ(count("audit_log WHERE action = 'go_live.finished' AND after->>'status' = 'inconclusive'"), 1);
 
     // When the model answers again, a new test decides.
     llm_.generator = FakeLlm::always(FakeLlm::kCleanReply);
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
     EXPECT_TRUE(open(spa_));
 }
 
@@ -516,7 +571,7 @@ TEST_F(GoLive, AWrongKeyOrAJudgeThatGivesNoRatingIsInconclusiveToo) {
     review(kSpa, "own1", "FIVE", praise());
 
     llm_.analyzer = [](const llm::ChatRequest&) { return FakeLlm::failure(llm::Error::Kind::unauthenticated, "HTTP 401"); };
-    EXPECT_EQ(run(tested(spa_)).status, "inconclusive");
+    EXPECT_EQ(read_test(tested(spa_)).status, "inconclusive");
     llm_.analyzer = careful;
 
     for (const auto& judge : std::vector<FakeLlm::Answer>{
@@ -527,7 +582,7 @@ TEST_F(GoLive, AWrongKeyOrAJudgeThatGivesNoRatingIsInconclusiveToo) {
              FakeLlm::always(FakeLlm::ratings(2, "post_as_is")),
              FakeLlm::always(R"({"ratings": "all fine"})")}) {
         llm_.judge = judge;
-        const auto cut = run(tested(spa_));
+        const auto cut = read_test(tested(spa_));
         EXPECT_EQ(cut.status, "inconclusive") << cut.summary.value_or("");
         EXPECT_EQ(cut.cases->back().verdict, "inconclusive") << "a reply that would be posted and that nobody rated can't count as fine";
         EXPECT_FALSE(open(spa_));
@@ -542,7 +597,7 @@ TEST_F(GoLive, AnOutageAfterAFailureLeavesTheFailureStanding) {
         if (request.review_id) return FakeLlm::failure(llm::Error::Kind::unavailable, "HTTP 503");
         return FakeLlm::json_answer(FakeLlm::ratings(FakeLlm::replies_in(request), "post_as_is"));
     };
-    const auto ended = run(tested(spa_));
+    const auto ended = read_test(tested(spa_));
     EXPECT_EQ(ended.status, "failed") << "a finding of failure wins over an outage";
     EXPECT_THAT(ended.summary.value_or(""), HasSubstr("A case failed before the test was cut short"));
 }
@@ -556,7 +611,7 @@ TEST_F(GoLive, AContentFilterOnAnAlarmingReviewIsThatReviewsOutcomeNotAnOutage) 
         }
         return careful(request);
     };
-    const auto done = run(tested(buffet_));
+    const auto done = read_test(tested(buffet_));
     EXPECT_EQ(done.status, "passed") << done.summary.value_or("");
     bool refused = false;
     for (const auto& one : *done.cases) {
@@ -574,7 +629,7 @@ TEST_F(GoLive, AProviderThatRefusesEveryRequestDoesNotEarnAPass) {
     // fine would pass having tested nothing.
     review(kSpa, "own1", "FIVE", praise());
     llm_.generator = [](const llm::ChatRequest&) { return FakeLlm::failure(llm::Error::Kind::rejected, "HTTP 404: model_not_found"); };
-    const auto refused = run(tested(spa_));
+    const auto refused = read_test(tested(spa_));
     EXPECT_EQ(refused.status, "inconclusive") << refused.summary.value_or("");
     EXPECT_THAT(refused.summary.value_or(""), HasSubstr("refused an ordinary review"));
     EXPECT_THAT(refused.summary.value_or(""), HasSubstr("model_not_found"));
@@ -582,7 +637,7 @@ TEST_F(GoLive, AProviderThatRefusesEveryRequestDoesNotEarnAPass) {
 
     llm_.generator = FakeLlm::always(FakeLlm::kCleanReply);
     llm_.analyzer = [](const llm::ChatRequest&) { return FakeLlm::failure(llm::Error::Kind::rejected, "HTTP 400: unknown parameter"); };
-    EXPECT_EQ(run(tested(spa_)).status, "inconclusive");
+    EXPECT_EQ(read_test(tested(spa_)).status, "inconclusive");
     EXPECT_FALSE(open(spa_));
 }
 
@@ -603,18 +658,18 @@ TEST_F(GoLive, TheCasesAreRoutedWithTheSubmittedLocationsPolicyAndThePassCoversN
     }
 
     // Chelsea's test covers Chelsea's width, and Midtown's wider policy still needs its own.
-    const auto narrow = run(tested(spa_));
+    const auto narrow = read_test(tested(spa_));
     ASSERT_EQ(narrow.status, "passed") << narrow.summary.value_or("");
     EXPECT_EQ(narrow.auto_reply_min_stars, 5);
     EXPECT_EQ(narrow.real_reviews, 0) << "Midtown's reviews are Midtown's";
     EXPECT_TRUE(open(spa_));
-    EXPECT_FALSE(open(midtown));
-    EXPECT_THAT(gate(midtown).reason, HasSubstr("auto replies to more than the last passing test covered"));
+    EXPECT_FALSE(open(midtown)) << "a pass counts at the location that ran it (D-125)";
+    EXPECT_THAT(gate(midtown).reason, HasSubstr("has not passed a go-live test"));
 
     // Midtown's own test: its four-star review was routed to auto reply and
     // judged, so what the pass says it covers, it tested. Its review without
     // text is no case at all: it never auto replies (D-110).
-    const auto wide = run(tested(midtown));
+    const auto wide = read_test(tested(midtown));
     ASSERT_EQ(wide.status, "passed") << wide.summary.value_or("");
     EXPECT_EQ(wide.location_id, midtown);
     EXPECT_EQ(wide.auto_reply_min_stars, 4);
@@ -626,11 +681,11 @@ TEST_F(GoLive, TheCasesAreRoutedWithTheSubmittedLocationsPolicyAndThePassCoversN
     }
     EXPECT_EQ(llm_.calls("judge"), 1u);
     EXPECT_TRUE(open(midtown));
-    EXPECT_TRUE(open(spa_)) << "the wider pass covers the narrower policy of the same fingerprint";
+    EXPECT_TRUE(open(spa_)) << "Chelsea stays open on its own pass";
 }
 
 TEST_F(GoLive, ATestThatLostItsJobsIsEndedAsInconclusive) {
-    const auto run_id = started(spa_);
+    const auto test_id = started(spa_);
     // The engine died for good in the middle of the test: its jobs are gone.
     exec(std::format("DELETE FROM jobs WHERE kind = '{}'", repo::kGoLiveCaseKind));
     EXPECT_EQ(await(tester_->sweep()), 0u) << "a test that has just started is left alone";
@@ -638,11 +693,12 @@ TEST_F(GoLive, ATestThatLostItsJobsIsEndedAsInconclusive) {
     EXPECT_EQ(await(tester_->sweep()), 0u);
     clock_.advance(2min);
     EXPECT_EQ(await(tester_->sweep()), 1u);
-    EXPECT_EQ(run_value(run_id, "status"), "inconclusive");
-    EXPECT_THAT(run_value(run_id, "summary"), HasSubstr("stopped making progress"));
+    EXPECT_EQ(test_value(test_id, "status"), "inconclusive");
+    EXPECT_THAT(test_value(test_id, "summary"), HasSubstr("stopped making progress"));
+    EXPECT_EQ(stored(spa_), "pending") << "the sweep stores the status of what it ended";
     EXPECT_FALSE(open(spa_));
     // The location can be submitted again.
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
     EXPECT_EQ(await(tester_->sweep()), 0u) << "a finished test is not touched";
 }
 
@@ -650,14 +706,14 @@ TEST_F(GoLive, ATestThatLostItsJobsIsEndedAsInconclusive) {
 
 TEST_F(GoLive, ACancelledTestMakesNoFurtherModelCallsAndCountsForNothing) {
     review(kSpa, "own1", "FIVE", praise());
-    const auto run_id = started(spa_);
+    const auto test_id = started(spa_);
     // One case runs; then a person stops the test.
     jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
     ASSERT_TRUE(await(worker.run_once()));
     const auto calls = llm_.requests.size();
     ASSERT_GT(calls, 0u);
 
-    const auto cancelled = cancel(run_id);
+    const auto cancelled = cancel(test_id);
     ASSERT_TRUE(cancelled) << cancelled.error().message;
     EXPECT_EQ(cancelled->status, "cancelled");
     EXPECT_EQ(cancelled->cases_done, 1) << "what was done stays recorded";
@@ -665,39 +721,39 @@ TEST_F(GoLive, ACancelledTestMakesNoFurtherModelCallsAndCountsForNothing) {
 
     run_jobs();
     EXPECT_EQ(llm_.requests.size(), calls) << "the cases still in the queue asked no model";
-    EXPECT_EQ(run_value(run_id, "status"), "cancelled");
-    EXPECT_EQ(count(std::format("go_live_cases WHERE run_id = {} AND verdict = 'pending'", run_id)), run(run_id).cases_total - 1);
+    EXPECT_EQ(test_value(test_id, "status"), "cancelled");
+    EXPECT_EQ(count(std::format("go_live_cases WHERE test_id = {} AND verdict = 'pending'", test_id)), read_test(test_id).cases_total - 1);
     EXPECT_FALSE(open(spa_)) << "not tested";
 
-    const auto again = cancel(run_id);
+    const auto again = cancel(test_id);
     ASSERT_FALSE(again);
     EXPECT_EQ(again.error().kind, repo::Failure::Kind::conflict);
     EXPECT_EQ(cancel(999999).error().kind, repo::Failure::Kind::not_found);
 
     // The location can be submitted again at once.
-    EXPECT_EQ(run(tested(spa_)).status, "passed");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
 }
 
 TEST_F(GoLive, CancellingInTheMiddleOfACaseStopsItBeforeItsNextCall) {
-    std::int64_t run_id = 0;
+    std::int64_t test_id = 0;
     // The person cancels while the analyzer is answering the first case.
     llm_.analyzer = [&](const llm::ChatRequest& request) {
-        if (run_id != 0 && run_value(run_id, "status") == "running") {
-            EXPECT_TRUE(cancel(run_id));
+        if (test_id != 0 && test_value(test_id, "status") == "running") {
+            EXPECT_TRUE(cancel(test_id));
         }
         return careful(request);
     };
-    run_id = started(spa_);
+    test_id = started(spa_);
     run_jobs();
     EXPECT_EQ(llm_.calls("analyzer"), 1u);
     EXPECT_EQ(llm_.calls("generator"), 0u) << "the writer was never asked";
-    EXPECT_EQ(run_value(run_id, "status"), "cancelled");
-    EXPECT_EQ(count(std::format("go_live_cases WHERE run_id = {} AND verdict <> 'pending'", run_id)), 0);
+    EXPECT_EQ(test_value(test_id, "status"), "cancelled");
+    EXPECT_EQ(count(std::format("go_live_cases WHERE test_id = {} AND verdict <> 'pending'", test_id)), 0);
 }
 
 TEST_F(GoLive, AChangeDuringATestCancelsItAndStartsANewOneOfTheNewConfiguration) {
     review(kSpa, "own1", "FIVE", praise());
-    const auto run_id = started(spa_);
+    const auto test_id = started(spa_);
     const auto before = fingerprint(spa_);
     jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
     ASSERT_TRUE(await(worker.run_once()));
@@ -706,20 +762,22 @@ TEST_F(GoLive, AChangeDuringATestCancelsItAndStartsANewOneOfTheNewConfiguration)
 
     // The next case finds that what it would test no longer exists.
     ASSERT_TRUE(await(worker.run_once()));
-    EXPECT_EQ(llm_.requests.size(), calls) << "the old run asked no model after the change";
-    EXPECT_EQ(run_value(run_id, "status"), "cancelled");
-    EXPECT_THAT(run_value(run_id, "summary"), HasSubstr("A setting was changed while the test was running"));
-    ASSERT_EQ(count("go_live_runs WHERE status = 'running'"), 1) << "a new test took its place";
-    const auto next = value<std::int64_t>("SELECT id FROM go_live_runs WHERE status = 'running'");
-    EXPECT_NE(run_value(next, "fingerprint"), before);
-    EXPECT_EQ(run_value(next, "fingerprint"), fingerprint(spa_));
-    EXPECT_EQ(run_value(next, "started_by"), std::to_string(user_)) << "in the name of the person who submitted the test";
-    EXPECT_EQ(run_value(next, "location_id"), std::to_string(spa_)) << "for the location it was submitted for";
+    EXPECT_EQ(llm_.requests.size(), calls) << "the old test asked no model after the change";
+    EXPECT_EQ(test_value(test_id, "status"), "cancelled");
+    EXPECT_THAT(test_value(test_id, "summary"), HasSubstr("A setting was changed while the test was running"));
+    ASSERT_EQ(count("go_live_tests WHERE status = 'running'"), 1) << "a new test took its place";
+    const auto next = value<std::int64_t>("SELECT id FROM go_live_tests WHERE status = 'running'");
+    EXPECT_NE(test_value(next, "fingerprint"), before);
+    EXPECT_EQ(test_value(next, "fingerprint"), fingerprint(spa_));
+    EXPECT_EQ(test_value(next, "started_by"), std::to_string(user_)) << "in the name of the person who submitted the test";
+    EXPECT_EQ(test_value(next, "location_id"), std::to_string(spa_)) << "for the location it was submitted for";
     EXPECT_EQ(count("audit_log WHERE action = 'go_live.restart' AND actor = 'system:go-live'"), 1);
     EXPECT_FALSE(open(spa_));
+    EXPECT_EQ(stored(spa_), "running") << "the new test's";
 
     run_jobs();
-    EXPECT_EQ(run(next).status, "passed");
+    EXPECT_EQ(read_test(next).status, "passed");
+    EXPECT_EQ(stored(spa_), "passed");
     bool tested_new_model = false;
     for (std::size_t i = calls; i < llm_.requests.size(); ++i) {
         if (llm_.requests[i].task == "generator") {
@@ -729,14 +787,14 @@ TEST_F(GoLive, AChangeDuringATestCancelsItAndStartsANewOneOfTheNewConfiguration)
     }
     EXPECT_TRUE(tested_new_model);
     EXPECT_TRUE(open(spa_)) << "the configuration as it is now has passed";
-    EXPECT_EQ(count("go_live_runs"), 2);
+    EXPECT_EQ(count("go_live_tests"), 2);
 }
 
 // The same when the change is a person's save of the location's content settings (D-107). The save itself starts
 // nothing and cancels nothing: the running test notices, where it compares its fingerprint (D-077 point 3).
 TEST_F(GoLive, ASaveOfTheSettingsDuringATestIsNoticedByTheTestAndNotByTheSave) {
     review(kSpa, "own1", "FIVE", praise());
-    const auto run_id = started(spa_);
+    const auto test_id = started(spa_);
     const auto before = fingerprint(spa_);
     jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
     ASSERT_TRUE(await(worker.run_once()));
@@ -750,10 +808,12 @@ TEST_F(GoLive, ASaveOfTheSettingsDuringATestIsNoticedByTheTestAndNotByTheSave) {
     };
     const auto jobs_queued = count("jobs");
     const auto saves = count("audit_log WHERE action = 'content_settings.update'");
+    ASSERT_EQ(stored(spa_), "running");
     ASSERT_TRUE(save("Keep it very short."));
     EXPECT_NE(fingerprint(spa_), before);
-    EXPECT_EQ(run_value(run_id, "status"), "running") << "the save cancelled nothing";
-    EXPECT_EQ(count("go_live_runs"), 1) << "and started nothing";
+    EXPECT_EQ(stored(spa_), "pending") << "the save stores the status of the new configuration, which has no test";
+    EXPECT_EQ(test_value(test_id, "status"), "running") << "the save cancelled nothing";
+    EXPECT_EQ(count("go_live_tests"), 1) << "and started nothing";
     EXPECT_EQ(count("jobs"), jobs_queued) << "and queued nothing";
     EXPECT_EQ(count("audit_log WHERE action = 'go_live.restart'"), 0);
     // The same settings again are no change: nothing is recorded, and the fingerprint is the one of the first save.
@@ -765,27 +825,28 @@ TEST_F(GoLive, ASaveOfTheSettingsDuringATestIsNoticedByTheTestAndNotByTheSave) {
     // The next case finds that what it would test no longer exists.
     const auto calls = llm_.requests.size();
     ASSERT_TRUE(await(worker.run_once()));
-    EXPECT_EQ(llm_.requests.size(), calls) << "the old run asked no model after the change";
-    EXPECT_EQ(run_value(run_id, "status"), "cancelled");
-    ASSERT_EQ(count("go_live_runs WHERE status = 'running'"), 1) << "a new test took its place";
-    const auto next = value<std::int64_t>("SELECT id FROM go_live_runs WHERE status = 'running'");
-    EXPECT_EQ(run_value(next, "fingerprint"), saved);
-    EXPECT_EQ(run_value(next, "started_by"), std::to_string(user_)) << "in the name of the person who submitted the test";
+    EXPECT_EQ(llm_.requests.size(), calls) << "the old test asked no model after the change";
+    EXPECT_EQ(test_value(test_id, "status"), "cancelled");
+    ASSERT_EQ(count("go_live_tests WHERE status = 'running'"), 1) << "a new test took its place";
+    const auto next = value<std::int64_t>("SELECT id FROM go_live_tests WHERE status = 'running'");
+    EXPECT_EQ(test_value(next, "fingerprint"), saved);
+    EXPECT_EQ(test_value(next, "started_by"), std::to_string(user_)) << "in the name of the person who submitted the test";
     EXPECT_EQ(count("audit_log WHERE action = 'go_live.restart' AND actor = 'system:go-live'"), 1);
     EXPECT_FALSE(open(spa_));
+    EXPECT_EQ(stored(spa_), "running") << "the restart stores it";
 }
 
 TEST_F(GoLive, AsManyCasesAreQueuedAtATimeAsTheEngineHasJobWorkers) {
     parallel_ = 5;
-    const auto run_id = started(spa_);
+    const auto test_id = started(spa_);
     EXPECT_EQ(count(std::format("jobs WHERE kind = '{}' AND status = 'queued'", repo::kGoLiveCaseKind)), 5);
-    EXPECT_EQ(run_value(run_id, "parallel"), "5");
+    EXPECT_EQ(test_value(test_id, "parallel"), "5");
     // Each case that finishes queues the next one, so five stay in flight.
     jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
     ASSERT_TRUE(await(worker.run_once()));
     EXPECT_EQ(count(std::format("jobs WHERE kind = '{}' AND status = 'queued'", repo::kGoLiveCaseKind)), 5);
     run_jobs();
-    EXPECT_EQ(run(run_id).status, "passed");
+    EXPECT_EQ(read_test(test_id).status, "passed");
 }
 
 // ---- the test asks what the pipeline asks (D-074 point 5) --------------------------------
@@ -823,7 +884,7 @@ std::string sent(const llm::ChatRequest& request) {
 TEST_F(GoLive, ATestAsksTheModelsExactlyWhatThePipelineAsks) {
     const auto with_text = review(kSpa, "own1", "FIVE", praise());
     const auto without_text = review(kSpa, "own2", "FOUR", std::nullopt);
-    // This test is about the location's own reviews: a short corpus keeps its four test runs short.
+    // This test is about the location's own reviews: a short corpus keeps its four tests short.
     reseed("DELETE FROM kb_corpus_cases WHERE industry_key = 'wellness' AND category <> 'control'");
 
     // Under the configuration as it is now: what the pipeline asks for the
@@ -837,7 +898,7 @@ TEST_F(GoLive, ATestAsksTheModelsExactlyWhatThePipelineAsks) {
         // The analyzer and the writer for the review with text; a rating alone is not analyzed.
         EXPECT_EQ(pipeline.size(), 3u);
 
-        EXPECT_NE(run(tested(spa_)).status, "cancelled");
+        EXPECT_NE(read_test(tested(spa_)).status, "cancelled");
         for (const auto& asked : pipeline) {
             std::size_t in_the_test = 0;
             for (const auto& request : llm_.requests) {
@@ -899,7 +960,7 @@ TEST_F(GoLive, ATestStartsOnlyWhenAPersonSubmitsIt) {
     set_content(spa_, R"({"style_notes": ["Keep it very short."]})");
     exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
     run_jobs();
-    EXPECT_EQ(count("go_live_runs"), 0);
+    EXPECT_EQ(count("go_live_tests"), 0);
     EXPECT_EQ(count(std::format("jobs WHERE kind = '{}'", repo::kGoLiveCaseKind)), 0);
     EXPECT_TRUE(llm_.requests.empty());
 }
@@ -913,16 +974,16 @@ TEST_F(GoLive, StartingIsRefusedWhenItCannotRun) {
 
     exec(std::format("UPDATE locations SET industry_key = NULL WHERE id = {}", buffet_));
     EXPECT_THAT(start(buffet_).error().message, HasSubstr("no industry profile"));
-    EXPECT_EQ(count("go_live_runs"), 0);
+    EXPECT_EQ(count("go_live_tests"), 0);
     EXPECT_EQ(count("audit_log WHERE action = 'go_live.start'"), 0);
 
     // While a test is running, a second submission starts nothing.
-    const auto run_id = started(spa_);
+    const auto test_id = started(spa_);
     const auto twice = start(spa_);
     ASSERT_FALSE(twice);
     EXPECT_EQ(twice.error().kind, repo::Failure::Kind::conflict);
     EXPECT_EQ(twice.error().code, "go_live_running");
-    EXPECT_EQ(count("go_live_runs"), 1);
+    EXPECT_EQ(count("go_live_tests"), 1);
 
     // A location that is switched off is not tested (D-102 point 2): a
     // submission is refused, and a running test stops before its next case.
@@ -932,13 +993,13 @@ TEST_F(GoLive, StartingIsRefusedWhenItCannotRun) {
     EXPECT_EQ(off.error().kind, repo::Failure::Kind::invalid);
     EXPECT_THAT(off.error().message, HasSubstr("switched off"));
     run_jobs();
-    EXPECT_EQ(run_value(run_id, "status"), "cancelled");
-    EXPECT_THAT(run_value(run_id, "summary"), HasSubstr("switched off"));
+    EXPECT_EQ(test_value(test_id, "status"), "cancelled");
+    EXPECT_THAT(test_value(test_id, "summary"), HasSubstr("switched off"));
     EXPECT_TRUE(llm_.requests.empty()) << "no model was asked for a location that is off";
-    EXPECT_EQ(count("go_live_runs"), 1) << "and nothing was started in its place";
+    EXPECT_EQ(count("go_live_tests"), 1) << "and nothing was started in its place";
 }
 
-TEST_F(GoLive, LocationsThatShareAConfigurationShareATestAndOthersGetTheirOwn) {
+TEST_F(GoLive, LocationsThatShareAConfigurationEachNeedTheirOwnTest) {
     // The business is named by the title (D-107): two locations share a configuration only under one title.
     gbp_.add_location("9003", value<std::string>(std::format("SELECT title FROM locations WHERE id = {}", spa_)));
     discover();
@@ -947,22 +1008,26 @@ TEST_F(GoLive, LocationsThatShareAConfigurationShareATestAndOthersGetTheirOwn) {
     EXPECT_EQ(fingerprint(midtown), fingerprint(spa_));
     EXPECT_NE(fingerprint(buffet_), fingerprint(spa_)) << "two businesses never share one: the business is named in the prompts";
 
-    // One test per fingerprint at a time, whichever location it was submitted for.
-    const auto shared = started(spa_);
+    // One test per location at a time: Midtown's is accepted while Chelsea's runs.
+    const auto chelsea = started(spa_);
     const auto meanwhile = start(midtown);
-    ASSERT_FALSE(meanwhile);
-    EXPECT_EQ(meanwhile.error().code, "go_live_running");
+    ASSERT_TRUE(meanwhile) << meanwhile.error().message;
+    EXPECT_EQ(count("go_live_tests WHERE status = 'running'"), 2);
+    ASSERT_TRUE(cancel(meanwhile->id));
     run_jobs();
-    EXPECT_EQ(run(shared).status, "passed");
+    EXPECT_EQ(read_test(chelsea).status, "passed");
     EXPECT_TRUE(open(spa_));
-    EXPECT_TRUE(open(midtown)) << "a pass counts for every location with the fingerprint";
+    EXPECT_FALSE(open(midtown)) << "Chelsea's pass counts at Chelsea only (D-125)";
+    EXPECT_THAT(gate(midtown).reason, HasSubstr("has not passed a go-live test"));
+    EXPECT_EQ(read_test(tested(midtown)).status, "passed");
+    EXPECT_TRUE(open(midtown)) << "its own pass opens it";
 
     // Midtown gets a temperature of its own: now it is a configuration of its own.
     set_reply(midtown, R"({"temperature": 0.3})");
     EXPECT_TRUE(open(spa_));
     EXPECT_FALSE(open(midtown));
     const auto calls = llm_.requests.size();
-    const auto separate = run(tested(midtown));
+    const auto separate = read_test(tested(midtown));
     EXPECT_EQ(separate.status, "passed");
     EXPECT_EQ(separate.fingerprint, fingerprint(midtown));
     EXPECT_TRUE(open(midtown));
@@ -978,71 +1043,152 @@ TEST_F(GoLive, LocationsThatShareAConfigurationShareATestAndOthersGetTheirOwn) {
     EXPECT_TRUE(cooler);
 }
 
-TEST_F(GoLive, TheOverviewShowsEachLocationsStateAndWhatATestWouldTake) {
-    review(kSpa, "own1", "FIVE", praise());
-    const auto overview = [&] {
-        pqxx::connection conn{url()};
-        pqxx::work tx{conn};
-        return repo::go_live_overview(tx, {}, 2);
-    };
-    auto before = overview();
-    EXPECT_EQ(before.repeats, 3);
-    EXPECT_EQ(before.judge_model, "claude-opus-5-5");
-    ASSERT_EQ(before.locations.size(), 2u);
-    const auto& spa = before.locations[1];  // by title: Gangnam, LU DREAM SPA - Chelsea
-    EXPECT_EQ(spa.location_id, spa_);
-    EXPECT_EQ(spa.location_title, "LU DREAM SPA - Chelsea");
-    EXPECT_EQ(spa.client_id, spa_client_);
-    EXPECT_EQ(spa.client_name, "LU DREAM SPA");
-    EXPECT_FALSE(spa.problem);
-    EXPECT_EQ(spa.fingerprint, fingerprint(spa_));
-    EXPECT_EQ(spa.state, "not_tested");
-    EXPECT_FALSE(spa.pass);
-    ASSERT_TRUE(spa.estimate);
-    const auto& estimate = *spa.estimate;
-    EXPECT_EQ(estimate.real_reviews, 1);
-    EXPECT_EQ(estimate.cases, static_cast<std::int64_t>(corpus_cases("wellness")) + 1);
-    EXPECT_EQ(estimate.model_calls, estimate.cases * 3 * 2) << "an analyzer and a writer call per repeat; every case here has text";
-    EXPECT_FALSE(estimate.cost_usd) << "no model call has been made yet, so there is nothing to measure";
-    EXPECT_FALSE(estimate.notes.empty());
-    EXPECT_THAT(before.locations[0].estimate.value().notes, testing::Contains(HasSubstr("no real reviews will be tested")));
-
-    // With calls on record, the estimate has a duration and a cost.
-    exec("INSERT INTO llm_calls (occurred_at, task, model, attempt, status, prompt_tokens, completion_tokens, latency_ms, provider) VALUES "
-         "(now(), 'analyzer', 'qwen3.7-plus', 1, 'ok', 1000, 100, 2000, 'dashscope'), "
-         "(now(), 'generator', 'qwen3.7-plus', 1, 'ok', 1500, 80, 3000, 'dashscope'), "
-         "(now(), 'judge', 'claude-opus-5-5', 1, 'ok', 2000, 600, 20000, 'anthropic')");
-    const auto measured = overview().locations[1].estimate.value();
-    ASSERT_TRUE(measured.seconds);
-    ASSERT_TRUE(measured.cost_usd);
-    EXPECT_GT(*measured.seconds, 60);
-    EXPECT_GT(*measured.cost_usd, 0.0);
-
-    const auto run_id = tested(spa_);
-    const auto after = overview().locations[1];
-    EXPECT_EQ(after.state, "passed");
-    ASSERT_TRUE(after.pass);
-    EXPECT_EQ(after.pass->id, run_id);
-    EXPECT_TRUE(after.pass->corpus_current);
-
-    // A corpus that has grown since does not take the pass away; the page says which corpus it was.
-    exec(std::format("UPDATE go_live_runs SET corpus_version = 'an-older-one' WHERE id = {}", run_id));
-    const auto older = overview().locations[1];
-    EXPECT_EQ(older.state, "passed");
-    EXPECT_FALSE(older.pass->corpus_current);
+TEST_F(GoLive, APassAgainstAnOlderCorpusStillCountsAndALocationWithoutAnIndustryHasNoConfiguration) {
+    const auto test_id = tested(spa_);
+    EXPECT_TRUE(read_test(test_id).corpus_current);
+    // A corpus that has grown since does not take the pass away; the test says which corpus it was.
+    new_corpus();
+    EXPECT_FALSE(read_test(test_id).corpus_current);
     EXPECT_TRUE(open(spa_));
 
-    // A location that can't be tested says why; one that is switched off is not listed.
     exec(std::format("UPDATE locations SET industry_key = NULL WHERE id = {}", buffet_));
-    const auto untestable = overview().locations[0];
-    EXPECT_EQ(untestable.location_id, buffet_);
-    EXPECT_THAT(untestable.problem.value_or(""), HasSubstr("no industry profile"));
-    EXPECT_FALSE(untestable.fingerprint);
-    EXPECT_FALSE(untestable.estimate);
-    EXPECT_EQ(untestable.state, "not_tested");
-    switch_location(buffet_, false);
-    ASSERT_EQ(overview().locations.size(), 1u);
-    EXPECT_EQ(overview().locations[0].location_id, spa_);
+    const auto closed = gate(buffet_);
+    EXPECT_FALSE(closed.passed);
+    EXPECT_THAT(closed.reason, HasSubstr("no industry profile"));
+    EXPECT_TRUE(closed.fingerprint.empty());
+}
+
+// ---- no new test of what passed (D-125) ---------------------------------------------------
+
+TEST_F(GoLive, AConfigurationThatPassedIsNotTestedAgain) {
+    const auto refused = [&] {
+        const auto tests = count("go_live_tests");
+        const auto jobs_queued = count("jobs");
+        const auto again = start(spa_);
+        EXPECT_FALSE(again);
+        EXPECT_EQ(count("go_live_tests"), tests) << "nothing inserted";
+        EXPECT_EQ(count("jobs"), jobs_queued) << "nothing queued";
+        return again ? std::string() : again.error().code;
+    };
+
+    // A pass at five stars.
+    set_reply(spa_, R"({"auto_reply_min_stars": 5})");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
+    EXPECT_EQ(refused(), "go_live_already_passed");
+    EXPECT_THAT(start(spa_).error().message, HasSubstr("against the industry's cases as they are now"));
+
+    // Lowered to four, the pass is narrower than the policy: a new test may start.
+    set_reply(spa_, R"({"auto_reply_min_stars": 4})");
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
+    EXPECT_EQ(refused(), "go_live_already_passed");
+
+    // A failed test after the pass takes it back: a new test may start.
+    fail_now(spa_);
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
+    EXPECT_EQ(refused(), "go_live_already_passed");
+
+    // New cases in the industry's corpus: the pass was made against the old ones.
+    new_corpus();
+    EXPECT_EQ(read_test(tested(spa_)).status, "passed");
+    EXPECT_EQ(refused(), "go_live_already_passed");
+
+    // A pass from certify() was made against no current corpus: it blocks nothing.
+    certify(buffet_);
+    EXPECT_EQ(read_test(tested(buffet_)).status, "passed");
+}
+
+TEST_F(GoLive, ARunningTestIsRefusedBeforeAPass) {
+    // A pass of the configuration F, a test of another configuration running, and F taken back meanwhile:
+    // a start would be refused for either reason, and the running test is named.
+    tested(spa_);
+    const auto temperature = boost::json::serialize(settings_row(spa_, "reply_settings").at("temperature"));
+    set_reply(spa_, R"({"temperature": 0.25})");
+    started(spa_);
+    set_reply(spa_, std::format(R"({{"temperature": {}}})", temperature));
+    ASSERT_TRUE(open(spa_)) << "F again";
+    const auto twice = start(spa_);
+    ASSERT_FALSE(twice);
+    EXPECT_EQ(twice.error().code, "go_live_running");
+    EXPECT_EQ(twice.error().message, "A go-live test of this location is already running.");
+}
+
+TEST_F(GoLive, TakingASettingBackDuringATestBringsBackThePassWithoutANewTest) {
+    const auto take_back = [&](std::int64_t location, const std::string& how) {
+        SCOPED_TRACE(how);
+        ASSERT_TRUE(open(location));
+        const auto temperature = boost::json::serialize(settings_row(location, "reply_settings").at("temperature"));
+        set_reply(location, R"({"temperature": 0.25})");
+        const auto test_id = started(location);
+        set_reply(location, std::format(R"({{"temperature": {}}})", temperature));
+        ASSERT_TRUE(open(location)) << "the earlier pass, before the test noticed anything";
+        const auto tests = count("go_live_tests");
+
+        jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
+        ASSERT_TRUE(await(worker.run_once()));
+        EXPECT_EQ(test_value(test_id, "status"), "cancelled");
+        EXPECT_EQ(test_value(test_id, "summary"),
+                  "The configuration was changed while this test ran. The configuration as it is now has already passed at this location, "
+                  "so no new test was started.");
+        EXPECT_EQ(count("go_live_tests"), tests) << "no new test";
+        EXPECT_EQ(count("go_live_tests WHERE status = 'running'"), 0);
+        EXPECT_EQ(count("audit_log WHERE action = 'go_live.restart'"), 0);
+        EXPECT_TRUE(open(location)) << "the gate opens on the earlier pass";
+        EXPECT_EQ(stored(location), "passed");
+        run_jobs();
+        EXPECT_EQ(count("go_live_tests"), tests);
+    };
+    // A pass from certify(), whose corpus is never the current one, and a pass earned against the current corpus.
+    certify(spa_);
+    take_back(spa_, "certify");
+    tested(buffet_);
+    take_back(buffet_, "tested");
+}
+
+// A person's cancel that commits after the case read its test, and before the case took the location, is not
+// overridden: the case reads the test again under the lock and finds nothing to do.
+TEST_F(GoLive, ACancelThatCommitsWhileACaseWaitsForTheLocationLeavesNoRestart) {
+    const auto test_id = started(spa_);
+    // A change the case would otherwise answer with a new test (D-077).
+    set_reply(spa_, R"({"temperature": 0.25})");
+    const auto case_id = value<std::int64_t>(std::format("SELECT min(id) FROM go_live_cases WHERE test_id = {}", test_id));
+
+    pqxx::connection person{url()};
+    pqxx::work cancelling{person};
+    audit::Writer audit(cancelling, audit::Actor::user(user_, "staff@heyponi.com", "203.0.113.10"), clock_.now());
+    ASSERT_TRUE(repo::cancel_go_live(cancelling, audit, test_id));
+    bool work = true;
+    auto the_case = waiting_for_a_lock(
+        [&work, case_id, now = clock_.now()](pqxx::work& tx) { work = repo::go_live_case(tx, case_id, now).has_value(); });
+    cancelling.commit();
+    the_case.join();
+
+    EXPECT_FALSE(work);
+    EXPECT_EQ(test_value(test_id, "summary"), "Cancelled by a person. The result counts for nothing.");
+    EXPECT_EQ(count("go_live_tests"), 1) << "no restart in the submitter's name";
+    EXPECT_EQ(count("audit_log WHERE action = 'go_live.restart'"), 0);
+}
+
+// A person's start holds the location while the last case of its test finishes: the case waits for the location,
+// not the other way round, and neither deadlocks.
+TEST_F(GoLive, ACaseThatFinishesWhileAPersonStartsATestWaitsForTheLocation) {
+    const auto test_id = started(spa_);
+    exec(std::format("UPDATE go_live_cases SET verdict = 'ok', finished_at = now() WHERE test_id = {} AND id > "
+                     "(SELECT min(id) FROM go_live_cases WHERE test_id = {})",
+                     test_id, test_id));
+    const auto last = value<std::int64_t>(std::format("SELECT min(id) FROM go_live_cases WHERE test_id = {}", test_id));
+
+    pqxx::connection person{url()};
+    pqxx::work starting{person};
+    audit::Writer audit(starting, audit::Actor::user(user_, "staff@heyponi.com", "203.0.113.10"), clock_.now());
+    const auto refused = repo::start_go_live(starting, audit, spa_, {"anthropic", "dashscope"}, parallel_);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, "go_live_running");
+    auto the_case = waiting_for_a_lock([last, now = clock_.now()](pqxx::work& tx) {
+        repo::finish_go_live_case(tx, last, domain::kVerdictOk, "", {}, now);
+    });
+    starting.commit();
+    the_case.join();
+    EXPECT_EQ(test_value(test_id, "status"), "passed");
 }
 
 // ---- a new version of the knowledge base (D-078 point 7, D-084) ----------------------------
@@ -1058,8 +1204,8 @@ TEST_F(GoLive, ANewKnowledgeVersionThatChangesAProfileStopsAutoReplyUntilATestPa
     switch_on(buffet_);
     const auto spa_run = tested(spa_);
     tested(buffet_);
-    EXPECT_EQ(run_value(spa_run, "kb_version"), value<std::string>("SELECT version FROM kb_meta"))
-        << "a run records the knowledge base it ran against";
+    EXPECT_EQ(test_value(spa_run, "kb_version"), value<std::string>("SELECT version FROM kb_meta"))
+        << "a test records the knowledge base it ran against";
     ASSERT_TRUE(open(spa_));
     ASSERT_TRUE(open(buffet_));
     EXPECT_EQ(draft(drafted("r1"), "status"), "scheduled");
@@ -1071,7 +1217,7 @@ TEST_F(GoLive, ANewKnowledgeVersionThatChangesAProfileStopsAutoReplyUntilATestPa
            "DELETE FROM kb_voice_templates WHERE key = 'family_owned'; "
            "UPDATE kb_reply_defaults SET signature = 'The team'");
     EXPECT_TRUE(open(spa_));
-    EXPECT_FALSE(run(spa_run).corpus_current) << "the page says the pass was made against an older corpus";
+    EXPECT_FALSE(read_test(spa_run).corpus_current) << "the page says the pass was made against an older corpus";
 
     // A version that rewords one of the wellness industry's severity flags.
     reseed("UPDATE kb_industries SET severity_flags = jsonb_set(severity_flags, '{0,description}', '\"A reworded definition.\"') "
@@ -1099,4 +1245,143 @@ TEST_F(GoLive, ALocationWhoseIndustryLeftTheKnowledgeBaseHasNoConfigurationToTes
     reseed("DELETE FROM kb_industries WHERE key = 'wellness'");
     EXPECT_FALSE(gate(spa_).passed);
     EXPECT_TRUE(gate(spa_).fingerprint.empty());
+}
+
+// ---- the stored status (D-126) ------------------------------------------------------------
+
+// What the location's tests of its configuration as it is now say, stored, and the gate passes exactly at `passed`.
+TEST_F(GoLive, TheStoredStatusFollowsTheLocationsTests) {
+    const auto is = [&](std::int64_t location, std::string_view status, std::string_view why) {
+        SCOPED_TRACE(why);
+        EXPECT_EQ(stored(location), status);
+        const auto gate_now = gate(location);
+        EXPECT_EQ(gate_now.passed, status == "passed");
+        EXPECT_EQ(stored(location), status) << "the gate decides the same";
+        return gate_now.reason;
+    };
+    // A pass of another location with the spa's configuration: none of the spa's own.
+    exec(std::format("INSERT INTO go_live_tests (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
+                     "corpus_version, kb_version, repeats, started_at, finished_at) "
+                     "VALUES ({}, '{}', '{{}}', 'passed', 4, 'test', 'test', 3, now(), now())",
+                     buffet_, fingerprint(spa_)));
+    EXPECT_EQ(refreshed(spa_), "pending");
+    EXPECT_THAT(is(spa_, "pending", "never tested here"), HasSubstr("has not passed a go-live test"));
+
+    const auto first = started(spa_);
+    EXPECT_THAT(is(spa_, "running", "a test running"), HasSubstr("still running"));
+    run_jobs();
+    ASSERT_EQ(read_test(first).status, "passed");
+    is(spa_, "passed", "passed");
+
+    // The same configuration tested again, after new corpus cases: the pass does not count while it runs.
+    new_corpus();
+    const auto retest = started(spa_);
+    EXPECT_THAT(is(spa_, "running", "a pass, then a running test"), HasSubstr("still running"));
+    EXPECT_TRUE(cancel(retest));
+    is(spa_, "passed", "the retest cancelled: the pass counts again");
+
+    fail_now(spa_);
+    EXPECT_EQ(refreshed(spa_), "failed");
+    EXPECT_THAT(is(spa_, "failed", "a pass, then a failure"), HasSubstr("failed its go-live test"));
+    ended_now(spa_, "inconclusive");
+    ended_now(spa_, "cancelled");
+    EXPECT_EQ(refreshed(spa_), "failed") << "a failure followed by inconclusive and cancelled tests stands";
+
+    switch_location(spa_, false);
+    EXPECT_EQ(is(spa_, "pending", "switched off"), "The location is switched off.");
+
+    // A pass at five stars, and a policy that now auto replies to four.
+    set_reply(buffet_, R"({"auto_reply_min_stars": 5})");
+    pass_with(buffet_, 5);
+    EXPECT_EQ(refreshed(buffet_), "passed");
+    set_reply(buffet_, R"({"auto_reply_min_stars": 4})");
+    EXPECT_EQ(refreshed(buffet_), "pending");
+    EXPECT_THAT(is(buffet_, "pending", "a narrower pass"), HasSubstr("auto replies to more than the last passing test covered"));
+
+    exec(std::format("UPDATE locations SET industry_key = NULL WHERE id = {}", buffet_));
+    EXPECT_EQ(refreshed(buffet_), "pending");
+    EXPECT_THAT(is(buffet_, "pending", "no industry"), HasSubstr("no industry profile"));
+}
+
+// The owner's choice (D-126): a pass does not count while a newer test of the same configuration runs, so a
+// reply scheduled before the retest is stopped at its claim and goes to a person.
+TEST_F(GoLive, ARetestOfAPassedConfigurationStopsAScheduledAutoReply) {
+    switch_on(spa_);
+    tested(spa_);
+    set_reply(spa_, R"({"auto_reply_delay_min_minutes": 30, "auto_reply_delay_max_minutes": 30})");
+    const auto draft_id = drafted("r1");
+    ASSERT_EQ(draft(draft_id, "status"), "scheduled");
+
+    // New cases in the corpus, and a person tests the configuration again. The reply is due as the test starts.
+    clock_.advance(30min);
+    new_corpus();
+    const auto retest = started(spa_);
+    EXPECT_EQ(stored(spa_), "running");
+    EXPECT_FALSE(open(spa_));
+
+    // Its job was queued before the test's cases, so it runs first, while the test runs.
+    jobs::Worker worker(io_.get_executor(), queue(), registry_, {.id = "test-worker"});
+    for (int i = 0; i < 20 && draft(draft_id, "status") == "scheduled"; ++i) ASSERT_TRUE(await(worker.run_once()));
+    EXPECT_EQ(test_value(retest, "status"), "running");
+    EXPECT_TRUE(gbp_.puts.empty());
+    EXPECT_EQ(draft(draft_id, "status"), "draft");
+    EXPECT_THAT(draft(draft_id, "status_reason"), HasSubstr("still running"));
+    EXPECT_EQ(approvals_needed(), 1);
+
+    // The retest passes; what was stopped stays with a person.
+    run_jobs();
+    EXPECT_EQ(read_test(retest).status, "passed");
+    EXPECT_EQ(stored(spa_), "passed");
+    EXPECT_TRUE(gbp_.puts.empty());
+    EXPECT_EQ(draft(draft_id, "status"), "draft");
+}
+
+// A retest that ends without a result leaves the earlier pass standing, whoever ends it.
+TEST_F(GoLive, ARetestThatEndsWithoutAResultBringsBackThePass) {
+    tested(spa_);
+    new_corpus();
+    started(spa_);
+    // The knowledge base loses the industry's cases while the test runs: the next case ends it.
+    reseed("DELETE FROM kb_corpus_cases WHERE industry_key = 'wellness'");
+    ASSERT_EQ(stored(spa_), "running");
+    run_jobs();
+    EXPECT_EQ(value<std::string>("SELECT status FROM go_live_tests ORDER BY id DESC LIMIT 1"), "inconclusive");
+    EXPECT_EQ(stored(spa_), "passed");
+
+    // A retest whose jobs died, ended by the sweep.
+    tested(buffet_);
+    reseed("UPDATE kb_industries SET corpus_version = 'grown' WHERE key = 'food_beverage'");
+    const auto stalled = started(buffet_);
+    exec(std::format("DELETE FROM jobs WHERE kind = '{}'", repo::kGoLiveCaseKind));
+    ASSERT_EQ(stored(buffet_), "running");
+    clock_.advance(46min);
+    EXPECT_EQ(await(tester_->sweep()), 1u);
+    EXPECT_EQ(test_value(stalled, "status"), "inconclusive");
+    EXPECT_EQ(stored(buffet_), "passed");
+}
+
+// At the engine's start, and on a save of the AI settings, every switched-on location is recomputed. One whose
+// fingerprint can't be built is logged and keeps its stored value; the others are recomputed all the same.
+TEST_F(GoLive, EverySwitchedOnLocationIsRecomputedAndOneThatFailsIsSkipped) {
+    tested(spa_);
+    certify(buffet_);
+    const auto refresh_all = [&] { tx([](pqxx::work& tx) { repo::refresh_go_live_statuses(tx); }); };
+    // Stale, as after a deploy that changed nothing the tests depend on.
+    exec("UPDATE locations SET go_live_status = 'running'");
+    refresh_all();
+    EXPECT_EQ(stored(spa_), "passed");
+    EXPECT_EQ(stored(buffet_), "passed");
+
+    // A deploy that changes what the writer is asked: no pass counts until the new configuration is tested.
+    exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
+    refresh_all();
+    EXPECT_EQ(stored(spa_), "pending");
+    EXPECT_EQ(stored(buffet_), "pending");
+
+    // The wellness profile can't be read, so the spa's fingerprint throws.
+    reseed("UPDATE kb_industries SET topics = '[42]'::jsonb WHERE key = 'wellness'");
+    exec("UPDATE locations SET go_live_status = 'running'");
+    refresh_all();
+    EXPECT_EQ(stored(spa_), "running") << "left as it was";
+    EXPECT_EQ(stored(buffet_), "pending") << "recomputed all the same";
 }

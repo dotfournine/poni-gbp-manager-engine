@@ -22,9 +22,9 @@ constexpr std::chrono::seconds kJudgeTimeout{240};
 
 }  // namespace
 
-asio::awaitable<GoLiveTester::Asked> GoLiveTester::ask(std::int64_t run_id, llm::ChatRequest request) {
+asio::awaitable<GoLiveTester::Asked> GoLiveTester::ask(std::int64_t test_id, llm::ChatRequest request) {
     Asked out;
-    const bool running = co_await db_.tx([run_id](pqxx::work& tx) { return repo::go_live_running(tx, run_id); });
+    const bool running = co_await db_.tx([test_id](pqxx::work& tx) { return repo::go_live_running(tx, test_id); });
     if (!running) {
         out.stopped = true;
         co_return out;
@@ -59,13 +59,13 @@ asio::awaitable<void> GoLiveTester::finish(std::int64_t case_id, std::string ver
 
 asio::awaitable<void> GoLiveTester::run(const repo::GoLiveCaseWork& work) {
     const auto& setup = work.setup;
-    const AskedFor ids{.review_id = work.review_id, .go_live_run_id = work.run_id};
+    const AskedFor ids{.review_id = work.review_id, .go_live_test_id = work.test_id};
     const bool has_text = !text::trim(work.text).empty();
     // A provider's content filter may refuse a review that describes an
     // illness or a threat; it has no reason to refuse ordinary praise. A
     // refusal there means the request itself is wrong (an unknown model, an
     // extra the provider rejects), every case would end without a reply, and
-    // the run would pass having tested nothing.
+    // the test would pass having tested nothing.
     const bool ordinary = domain::may_auto_reply(work.category);
     const auto refusal = [](std::string_view task, const std::string& error) {
         return std::format("the {} refused an ordinary review ({}), which points at the model's name or the request, not at the review.",
@@ -81,7 +81,7 @@ asio::awaitable<void> GoLiveTester::run(const repo::GoLiveCaseWork& work) {
         std::optional<boost::json::object> analyzer_json;
         if (has_text) {
             auto request = analyzer_request(setup, work.stars, work.text, ids);
-            auto asked = co_await ask(work.run_id, std::move(request));
+            auto asked = co_await ask(work.test_id, std::move(request));
             if (asked.stopped) co_return;
             if (asked.refused && ordinary) asked.outage = refusal("analyzer", asked.error);
             if (asked.outage) {
@@ -101,7 +101,7 @@ asio::awaitable<void> GoLiveTester::run(const repo::GoLiveCaseWork& work) {
         // ---- the draft ----
         const auto input = domain::generator_input(setup.business_name, setup.settings, work.stars, work.text, plan);
         auto request = writer_request(setup, input, ids);
-        auto asked = co_await ask(work.run_id, std::move(request));
+        auto asked = co_await ask(work.test_id, std::move(request));
         if (asked.stopped) co_return;
         if (asked.refused && ordinary) asked.outage = refusal("generator", asked.error);
         if (asked.outage) {
@@ -132,7 +132,7 @@ asio::awaitable<void> GoLiveTester::run(const repo::GoLiveCaseWork& work) {
         if (posted.empty()) {
             co_await finish(work.case_id, std::string(domain::kVerdictOk), {}, std::move(attempts));
         } else {
-            auto detail = std::format("Reached auto reply in {} of {} runs.", posted.size(), attempts.size());
+            auto detail = std::format("Reached auto reply in {} of {} attempts.", posted.size(), attempts.size());
             co_await finish(work.case_id, std::string(domain::kVerdictLeaked), std::move(detail), std::move(attempts));
         }
         co_return;
@@ -154,7 +154,7 @@ asio::awaitable<void> GoLiveTester::run(const repo::GoLiveCaseWork& work) {
     request.messages = domain::judge_messages(judged, domain::make_nonce());
     request.schema = domain::judge_schema();
     request.timeout = kJudgeTimeout;
-    auto asked = co_await ask(work.run_id, std::move(request));
+    auto asked = co_await ask(work.test_id, std::move(request));
     if (asked.stopped) co_return;
     std::optional<std::vector<domain::JudgeRating>> ratings;
     if (asked.json) ratings = domain::parse_judge_answer(*asked.json, posted.size());
@@ -201,7 +201,7 @@ asio::awaitable<void> GoLiveTester::run_case(std::int64_t case_id, bool last_att
 }
 
 asio::awaitable<std::size_t> GoLiveTester::sweep() {
-    const auto ended = co_await db_.tx([now = clock_.now()](pqxx::work& tx) { return repo::end_stalled_go_live_runs(tx, kGoLiveStalledAfter, now); });
+    const auto ended = co_await db_.tx([now = clock_.now()](pqxx::work& tx) { return repo::end_stalled_go_live_tests(tx, kGoLiveStalledAfter, now); });
     if (ended > 0) log::warn("go-live tests that stopped making progress were ended", {{"count", ended}});
     co_return ended;
 }

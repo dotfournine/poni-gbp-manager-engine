@@ -64,14 +64,16 @@ Result<void> delete_client(pqxx::transaction_base& tx, audit::Writer& audit, std
 
 // ---- locations -----------------------------------------------------------------
 
-// The values of locations.access_status.
-inline constexpr std::array<std::string_view, 2> kAccessStatuses{"active", "lost"};
+// The values of Location::auto_reply.state.
+inline constexpr std::array<std::string_view, 3> kAutoReplyStates{"off", "on", "paused"};
+// The values of Location::go_live_status (D-126).
+inline constexpr std::array<std::string_view, 4> kGoLiveStatuses{"passed", "failed", "pending", "running"};
 
 struct LocationFilter {
     std::optional<std::int64_t> client_id;
-    std::optional<bool> linked;
     std::optional<bool> enabled;
-    std::optional<std::string> access_status;  // one of kAccessStatuses
+    std::optional<std::string> auto_reply;  // one of kAutoReplyStates
+    std::optional<std::string> go_live_status;  // one of kGoLiveStatuses
     std::string q;  // part of the title
     db::Page page;
 };
@@ -92,8 +94,9 @@ struct LocationPatch {
 BOOST_DESCRIBE_STRUCT(LocationPatch, (),
                       (client_id, enabled, industry_key, analyze_from, posting_enabled))
 
-model::LocationList list_locations(pqxx::transaction_base& tx, const LocationFilter& filter);
-std::optional<model::Location> get_location(pqxx::transaction_base& tx, std::int64_t id);
+// `now`: the end of the window auto_reply.posted_last_24h counts.
+model::LocationList list_locations(pqxx::transaction_base& tx, const LocationFilter& filter, core::TimePoint now);
+std::optional<model::Location> get_location(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now);
 // The one place that changes locations.client_id. The link is bookkeeping
 // and changes nothing else about the location (D-102). Switching the
 // location on needs access to it and makes its reviews due for a full sync

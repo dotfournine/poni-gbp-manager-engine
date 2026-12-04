@@ -54,7 +54,7 @@ inline constexpr std::string_view kAnalyzePendingKind = "reviews.analyze_pending
 // What a call is recorded under besides its location (llm_calls). Never sent.
 struct AskedFor {
     std::optional<std::int64_t> review_id;
-    std::optional<std::int64_t> go_live_run_id;
+    std::optional<std::int64_t> go_live_test_id;
 };
 
 // A request to one of the setup's models: its provider, its model name, its

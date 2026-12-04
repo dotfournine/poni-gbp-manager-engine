@@ -65,14 +65,13 @@ struct DraftRequestBody {
 };
 BOOST_DESCRIBE_STRUCT(DraftRequestBody, (), (topic_type, language_code, brief, summary, title))
 
-// LocalPostEditRequest: what the post should say, and the post's content as the person saw it.
+// LocalPostEditRequest: what the post should say. The post as the person saw it is the If-Match.
 struct EditRequestBody {
     domain::LocalPostContent content;
-    domain::LocalPostContent based_on;
 };
-BOOST_DESCRIBE_STRUCT(EditRequestBody, (), (content, based_on))
+BOOST_DESCRIBE_STRUCT(EditRequestBody, (), (content))
 
-// The limits of LocalPostDraftRequest, in code points.
+// The limits of LocalPostSuggestionRequest, in code points.
 constexpr std::size_t kBriefMax = 2000;
 constexpr std::size_t kCurrentTextMax = 6000;
 constexpr std::size_t kCurrentTitleMax = 200;
@@ -199,6 +198,10 @@ asio::awaitable<Response> copy_post(const Api& api, const Request& request, std:
     }), 201);
 }
 
+// A post's ETag covers its content, what its PUT sets (D-108), and is what an edit of a post at Google is
+// saved against: the refresh of one post answers with it too. The approvals need none.
+constexpr auto post_etag = [](const model::LocalPost& post) { return core::etag(repo::editable(post)); };
+
 // One post read from Google now, for a person (D-114 point 3): the target and the read outside any
 // transaction, then what the read proved stored in that person's name. Nothing is written to Google.
 asio::awaitable<Response> refresh_post(const Api& api, const Request& request, std::int64_t id, std::string media_base,
@@ -212,7 +215,7 @@ asio::awaitable<Response> refresh_post(const Api& api, const Request& request, s
     auto target = co_await api.query([id, media_base](pqxx::work& tx) { return repo::local_post_refresh_target(tx, id, media_base); });
     if (!target) co_return respond(target.error());
     // Removed already: Google is not asked again.
-    if (const auto* removed = std::get_if<model::LocalPost>(&*target)) co_return ok(*removed);
+    if (const auto* removed = std::get_if<model::LocalPost>(&*target)) co_return respond_tagged(repo::Result<model::LocalPost>(*removed), post_etag);
     auto read = co_await local_posts.read_one(std::get<gbp::LocalPostName>(*target));
     if (!read.error.empty()) {
         // Google's own words stay in the log.
@@ -222,9 +225,9 @@ asio::awaitable<Response> refresh_post(const Api& api, const Request& request, s
                                             "still there. Nothing was changed; try again.")
                               .error());
     }
-    co_return respond(co_await api.change(request, [id, read = std::move(read), media_base](pqxx::work& tx, audit::Writer& audit) {
+    co_return respond_tagged(co_await api.change(request, [id, read = std::move(read), media_base](pqxx::work& tx, audit::Writer& audit) {
         return repo::store_local_post_refresh(tx, audit, id, read.post, read.gone, media_base);
-    }));
+    }), post_etag);
 }
 
 }  // namespace
@@ -251,9 +254,6 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    co_return ok(co_await api.query([filter, media_base](pqxx::work& tx) { return repo::list_local_posts(tx, filter, media_base); }));
                });
 
-    // A post's ETag covers its content, what its PUT sets (D-108). The edit's routes and the approvals need none.
-    const auto post_etag = [](const model::LocalPost& post) { return core::etag(repo::editable(post)); };
-
     add_get_by_id(
         router, api, "/api/local-posts/{id}", "local_posts.read", "local post",
         [media_base](pqxx::work& tx, std::int64_t id) { return repo::get_local_post(tx, id, media_base); }, post_etag);
@@ -271,8 +271,8 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    }), 201);
                });
 
-    router.add(verb::put, "/api/local-posts/{id}", {Access::user, "local_posts.update"},
-               [api, media_base, post_etag](const Request& request) -> asio::awaitable<Response> {
+    router.add(verb::put, "/api/local-posts/{id}/content", {Access::user, "local_posts.update"},
+               [api, media_base](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("local post");
                    const auto body = body_as<domain::LocalPostContent>(request);
@@ -306,9 +306,12 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    if (api.options.google_mock) co_return unavailable();
                    const auto body = body_as<EditRequestBody>(request);
                    if (!body) co_return body.error();
-                   co_return respond(co_await api.change(request, [id = *id, edit = *body, media_base](pqxx::work& tx, audit::Writer& audit) {
-                       return repo::write_local_post_edit(tx, audit, id, edit.content, edit.based_on, media_base);
-                   }));
+                   co_return respond_tagged(co_await api.change_if_match(
+                                                request, [id = *id](pqxx::work& tx) { return repo::current_local_post_etag(tx, id); },
+                                                [id = *id, content = body->content, media_base](pqxx::work& tx, audit::Writer& audit) {
+                                                    return repo::write_local_post_edit(tx, audit, id, content, media_base);
+                                                }),
+                                            post_etag);
                });
 
     router.add(verb::delete_, "/api/local-posts/{id}/edit", {Access::user, "local_posts.discard_edit"},
@@ -454,7 +457,8 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    if (!id) co_return not_found("location");
                    if (api.options.google_mock) {
                        // Nothing is queued against the mock. A location that does not exist is a 404 all the same.
-                       const bool exists = co_await api.query([id = *id](pqxx::work& tx) { return repo::get_location(tx, id).has_value(); });
+                       const bool exists = co_await api.query(
+                           [id = *id, now = api.clock.now()](pqxx::work& tx) { return repo::get_location(tx, id, now).has_value(); });
                        if (!exists) co_return not_found("location");
                        co_return unavailable();
                    }
@@ -485,7 +489,7 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    co_return respond(co_await advisor.ideas(*id));
                });
 
-    router.add(verb::post, "/api/locations/{id}/local-post-drafts", {Access::user, "local_posts.suggest_draft"},
+    router.add(verb::post, "/api/locations/{id}/local-post-suggestions", {Access::user, "local_posts.suggest_text"},
                [api, &advisor](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("location");

@@ -346,7 +346,6 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     const auto target = "/api/locations/" + std::to_string(spa);
 
     EXPECT_EQ(read("/api/locations").at("total").as_int64(), 2);
-    EXPECT_EQ(read("/api/locations?linked=false").at("total").as_int64(), 2);
     // A location the engine works on, with settings and auto reply of its own.
     ASSERT_EQ(patch_current(target, R"({"enabled": true, "industry_key": "wellness"})").status, 200u);
     ASSERT_EQ(save_content_settings(spa, R"({"base_style": "Willow Moon house style", "audience": "Office workers"})").status, 200u);
@@ -366,7 +365,6 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     ASSERT_EQ(linked.status, 200u) << linked.body;
     EXPECT_EQ(json(linked).at("client_name").as_string(), "LU DREAM SPA");
     EXPECT_EQ(all_but_the_client(), before);
-    EXPECT_EQ(read("/api/locations?linked=true").at("items").as_array().size(), 1u);
     EXPECT_EQ(read(std::format("/api/locations?client_id={}", client)).at("total").as_int64(), 1);
     EXPECT_EQ(read("/api/locations?q=gangnam").at("items").at(0).at("title").as_string(), "Gangnam AYCE Buffet");
     const auto grouped = read(std::format("/api/clients/{}", client));
@@ -389,7 +387,84 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     EXPECT_EQ(read("/api/audit-log?action=location.unlink").at("total").as_int64(), 1);
     EXPECT_EQ(value<std::string>(std::format("SELECT concat(next_review_poll_at, next_full_sync_at) FROM locations WHERE id = {}", spa)), syncs)
         << "a link starts no sync";
-    EXPECT_EQ(count("go_live_runs"), 0);
+    EXPECT_EQ(count("go_live_tests"), 0);
+}
+
+// A location's auto reply state is its switch and its own pause; the global pause is not counted (D-110).
+TEST_F(Api, LocationsAreListedByTheirAutoReply) {
+    discover_spa_and_buffet();
+    const auto spa = location_id("9001");
+    const auto buffet = location_id("9002");
+    const auto total = [&](std::string_view state) {
+        return read(std::format("/api/locations?auto_reply={}&per_page=1", state)).at("total").as_int64();
+    };
+    // On and paused at the spa; off at the buffet, with a pause left on it.
+    set_reply(spa, R"({"auto_reply_enabled": true})");
+    exec(std::format("UPDATE locations SET auto_reply_paused_at = now(), auto_reply_pause_reason = 'post_refused' WHERE id IN ({}, {})", spa,
+                     buffet));
+    exec("UPDATE system_settings SET auto_reply_paused_at = now(), auto_reply_pause_reason = 'post_refused'");
+    EXPECT_EQ(total("paused"), 1);
+    EXPECT_EQ(total("on"), 0);
+    EXPECT_EQ(total("off"), 1);
+    const auto left = read("/api/locations/" + std::to_string(buffet)).at("auto_reply");
+    EXPECT_EQ(left.at("state").as_string(), "off");
+    EXPECT_EQ(left.at("pause_reason").as_string(), "post_refused") << "served as stored";
+
+    // The spa's own pause lifted: on, though the pause on every location is still set.
+    exec(std::format("UPDATE locations SET auto_reply_paused_at = NULL, auto_reply_pause_reason = NULL WHERE id = {}", spa));
+    EXPECT_EQ(total("on"), 1);
+    EXPECT_EQ(total("paused"), 0);
+    EXPECT_EQ(read("/api/locations?auto_reply=on").at("items").at(0).at("id").as_int64(), spa);
+
+    EXPECT_EQ(get("/api/locations?auto_reply=other", browser_).status, 400u);
+    // The filters that once were are unknown parameters now, and ignored like any other.
+    EXPECT_EQ(read("/api/locations?access_status=lost&linked=true").at("total").as_int64(), 2);
+}
+
+// A location's go-live status is served and filtered on, and is the engine's own, outside the location's ETag. A save
+// of the AI settings that changes a model recomputes every switched-on location (D-126).
+TEST_F(Api, LocationsAreListedByTheirGoLiveStatus) {
+    discover_spa_and_buffet();
+    link_spa_and_buffet();
+    become_test_clients();
+    const auto total = [&](std::string_view status) {
+        return read(std::format("/api/locations?go_live_status={}&per_page=1", status)).at("total").as_int64();
+    };
+    EXPECT_EQ(total("pending"), 2) << "never tested";
+    const auto path = "/api/locations/" + std::to_string(spa_);
+    EXPECT_EQ(read(path).at("go_live_status").as_string(), "pending");
+    const auto before = etag(path, browser_);
+
+    certify(spa_);
+    EXPECT_EQ(read(path).at("go_live_status").as_string(), "passed");
+    EXPECT_EQ(etag(path, browser_), before) << "outside the ETag";
+    EXPECT_EQ(total("passed"), 1);
+    EXPECT_EQ(total("pending"), 1);
+    EXPECT_EQ(total("running"), 0);
+    EXPECT_EQ(read("/api/locations?go_live_status=passed").at("items").at(0).at("id").as_int64(), spa_);
+    EXPECT_EQ(get("/api/locations?go_live_status=other", browser_).status, 400u);
+
+    certify(buffet_);
+    ASSERT_EQ(total("passed"), 2);
+    ASSERT_EQ(patch_current("/api/ai/settings", R"({"models": {"generator": {"provider": "dashscope", "model": "qwen3.8-flash"}}})").status,
+              200u);
+    EXPECT_EQ(total("pending"), 2) << "a new writer's model is a new configuration everywhere";
+}
+
+// A location whose go-live status can't be computed (its industry profile can't be read) is logged and keeps its
+// stored value: a person can still stop posting there. The gate still throws, so nothing is posted (D-126).
+TEST_F(Api, ALocationWhoseStatusCantBeComputedCanStillBeChangedAndTheGateFailsClosed) {
+    discover_spa_and_buffet();
+    link_spa_and_buffet();
+    become_test_clients();
+    certify(spa_);
+    reseed("UPDATE kb_industries SET topics = '[42]'::jsonb WHERE key = 'wellness'");
+    const auto path = "/api/locations/" + std::to_string(spa_);
+    const auto stopped = patch_current(path, R"({"posting_enabled": false})");
+    ASSERT_EQ(stopped.status, 200u) << stopped.body;
+    EXPECT_FALSE(read(path).at("posting_enabled").as_bool());
+    EXPECT_EQ(read(path).at("go_live_status").as_string(), "passed") << "left as it was";
+    EXPECT_ANY_THROW(tx([&](pqxx::work& tx) { return repo::go_live_gate(tx, spa_).passed; }));
 }
 
 // D-102 point 2: only a person switches a location on, and only one the managing account still sees.

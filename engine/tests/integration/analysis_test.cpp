@@ -144,7 +144,7 @@ TEST_F(Analysis, ADiscoveredLocationDoesNothingUntilAPersonSwitchesItOnAndNeedsN
     const auto soho = location_id("9003");
     {
         pqxx::work tx{conn()};
-        const auto listed = repo::list_locations(tx, {.enabled = false});
+        const auto listed = repo::list_locations(tx, {.enabled = false}, clock_.now());
         ASSERT_EQ(listed.total, 1);
         EXPECT_EQ(listed.items[0].id, soho);
         EXPECT_FALSE(listed.items[0].client_id);

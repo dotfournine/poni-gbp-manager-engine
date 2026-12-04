@@ -14,6 +14,7 @@
 
 #include <gmock/gmock.h>
 
+#include <functional>
 #include <regex>
 
 using namespace poni;
@@ -170,12 +171,10 @@ protected:
                          repo::kGmailCredential));
     }
 
-    static std::string schedules_path(std::int64_t location) { return std::format("/api/locations/{}/report-settings/schedules", location); }
-    static std::string schedule_path(std::int64_t location, std::int64_t id) { return std::format("{}/{}", schedules_path(location), id); }
-    // A whole schedule's body (D-111): a daily one at 09:00, on, to one recipient, with the location's sections,
-    // and `rest` ("member": value, ...) laid over it.
+    // A whole schedule's input (D-111, D-124): a new daily one at 09:00, on, to one recipient, with the location's
+    // sections, and `rest` ("member": value, ...) laid over it.
     static boost::json::object schedule_object(const std::string& rest) {
-        auto body = boost::json::parse(R"({"frequency": "daily", "weekday": null, "month_day": null, "time": "09:00", "enabled": true,
+        auto body = boost::json::parse(R"({"id": null, "frequency": "daily", "weekday": null, "month_day": null, "time": "09:00", "enabled": true,
                                            "auto_send": false, "recipients": ["owner@spa.example"], "sections": null})")
                         .as_object();
         if (!rest.empty()) {
@@ -183,29 +182,52 @@ protected:
         }
         return body;
     }
-    static std::string schedule_body(const std::string& rest) { return boost::json::serialize(schedule_object(rest)); }
-
-    std::int64_t schedule(std::int64_t location, const std::string& rest) {
-        const auto response = post(schedules_path(location), schedule_body(rest));
-        EXPECT_EQ(response.status, 201u) << response.body;
-        return response.status == 201 ? json(response).at("id").as_int64() : 0;
+    // A person's save of the location's schedules on its report settings page: the settings as read, `change` made to
+    // their list of schedules, and the whole sent with the ETag that was read.
+    http::Response save_schedules(std::int64_t location, const std::function<void(boost::json::array&)>& change) {
+        const auto path = report_settings_path(location);
+        const auto current = get(path, browser_);
+        EXPECT_EQ(current.status, 200u) << current.body;
+        auto body = report_settings_input(json(current).as_object());
+        change(body.at("schedules").as_array());
+        return put(path, boost::json::serialize(body), if_match(header(current, "ETag")));
     }
-    // A schedule as the dashboard reads it, from the location's list; null once it is gone.
-    boost::json::value listed_schedule(std::int64_t location, std::int64_t id) {
-        for (const auto& item : read(schedules_path(location)).at("items").as_array()) {
+    // A new schedule, saved beside the location's others.
+    http::Response add_schedule(std::int64_t location, const std::string& rest) {
+        return save_schedules(location, [&](boost::json::array& schedules) { schedules.push_back(schedule_object(rest)); });
+    }
+    // The same, which must be accepted; returns the new schedule's id.
+    std::int64_t schedule(std::int64_t location, const std::string& rest) {
+        const auto response = add_schedule(location, rest);
+        EXPECT_EQ(response.status, 200u) << response.body;
+        if (response.status != 200) return 0;
+        return json(response).at("schedules").as_array().back().at("id").as_int64();  // oldest first: the new one is last
+    }
+    // One schedule of report settings as served; null if they have none with that id.
+    static boost::json::value schedule_in(const boost::json::value& settings, std::int64_t id) {
+        for (const auto& item : settings.at("schedules").as_array()) {
             if (item.at("id").as_int64() == id) return item;
         }
         return nullptr;
     }
-    // A person's change: the schedule as it was read, with `rest` laid over it, saved whole with its ETag.
+    // A schedule as the dashboard reads it, from the location's report settings; null once it is gone.
+    boost::json::value listed_schedule(std::int64_t location, std::int64_t id) { return schedule_in(read(report_settings_path(location)), id); }
+    std::size_t schedule_count(std::int64_t location) { return read(report_settings_path(location)).at("schedules").as_array().size(); }
+    // A person's change of one schedule: `rest` laid over it as read, and the settings saved whole.
     http::Response change_schedule(std::int64_t location, std::int64_t id, const std::string& rest) {
-        const auto path = schedule_path(location, id);
-        const auto current = get(path, browser_);
-        EXPECT_EQ(current.status, 200u) << current.body;
-        auto body = json(current).as_object();
-        for (const auto* engines : {"id", "location_id", "location_title", "last_run_on", "created_at", "updated_at"}) body.erase(engines);
-        for (const auto& [key, value] : boost::json::parse("{" + rest + "}").as_object()) body[key] = value;
-        return put(path, boost::json::serialize(body), if_match(header(current, "ETag")));
+        return save_schedules(location, [&](boost::json::array& schedules) {
+            for (auto& item : schedules) {
+                if (item.at("id").as_int64() != id) continue;
+                for (const auto& [key, value] : boost::json::parse("{" + rest + "}").as_object()) item.as_object()[key] = value;
+            }
+        });
+    }
+    // A person's removal of one schedule: the settings saved without it.
+    http::Response remove_schedule(std::int64_t location, std::int64_t id) {
+        return save_schedules(location, [&](boost::json::array& schedules) {
+            const auto gone = std::ranges::find_if(schedules, [&](const boost::json::value& item) { return item.at("id").as_int64() == id; });
+            if (gone != schedules.end()) schedules.erase(gone);
+        });
     }
 
     FakeLlm llm_;
@@ -604,8 +626,9 @@ TEST_F(Reports, HostileReviewTextIsTextOnThePage) {
 TEST_F(Reports, NothingOfAReportIsServedWithoutASession) {
     add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
     generate(chelsea_);
-    // The routes of reports, from the router's table: the 8 there are (D-104) and every one added since.
-    EXPECT_GE(expect_session_and_csrf({"/reports", "/report-settings", "/report-schedules"}, R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})"), 8u);
+    // The routes of reports, from the router's table: the 7 there are since the schedules joined the settings (D-124),
+    // and every one added since.
+    EXPECT_GE(expect_session_and_csrf({"/reports", "/report-settings"}, R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})"), 7u);
     // There is no route for a token at all: the engine does not host reports' pages.
     EXPECT_EQ(get("/r/anything.html").status, 404u);
     // Nor for the page, its share links or rejecting it, even signed in.
@@ -852,8 +875,9 @@ TEST_F(Reports, ASwitchedOffLocationGetsNoReport) {
     const auto made = post(std::format("/api/locations/{}/reports", chelsea_), R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})");
     EXPECT_EQ(made.status, 400u);
     EXPECT_THAT(error_message(made), HasSubstr("switched off"));
-    const auto scheduled = post(schedules_path(chelsea_), schedule_body(""));
+    const auto scheduled = add_schedule(chelsea_, "");
     EXPECT_EQ(scheduled.status, 400u);
+    EXPECT_EQ(error_message(scheduled), "The location is switched off, so it gets no report.");
     // A report asked for before it was switched off is not built.
     run_jobs();
     EXPECT_EQ(status(building), "failed");
@@ -1135,7 +1159,7 @@ TEST_F(Reports, TheRecipientsAreTheUnionOfTheLocationsSchedules) {
     // A schedule's change shows at once.
     ASSERT_EQ(change_schedule(chelsea_, on, R"("recipients": ["deputy@spa.example"])").status, 200u);
     EXPECT_EQ(boost::json::serialize(report(id).at("recipients")), R"(["deputy@spa.example","manager@spa.example","owner@spa.example"])");
-    ASSERT_EQ(del_current(schedule_path(chelsea_, on)).status, 204u);
+    ASSERT_EQ(remove_schedule(chelsea_, on).status, 200u);
     EXPECT_EQ(boost::json::serialize(report(id).at("recipients")), R"(["manager@spa.example","owner@spa.example"])");
     ASSERT_EQ(change_schedule(chelsea_, off, R"("recipients": [])").status, 200u);
     EXPECT_TRUE(report(id).at("recipients").as_array().empty());
@@ -1160,14 +1184,18 @@ TEST_F(Reports, TheDeliveryLogShowsAReportsSends) {
     connect_mailbox();
     ASSERT_EQ(post(std::format("/api/reports/{}/send", id)).status, 200u);
     ASSERT_EQ(post(std::format("/api/reports/{}/send", other), R"({"recipients": ["owner@spa.example"]})").status, 200u);
-    const auto log = read(std::format("/api/notification-deliveries?report_id={}", id));
-    EXPECT_EQ(log.at("total").as_int64(), 2);
+    const auto log = read("/api/notification-deliveries?event_type=location_report");
+    EXPECT_EQ(log.at("total").as_int64(), 3);
+    int of_id = 0;
+    int of_other = 0;
     for (const auto& item : log.at("items").as_array()) {
-        EXPECT_EQ(item.at("report_id").as_int64(), id);
+        const auto report_id = item.at("report_id").as_int64();
+        of_id += report_id == id ? 1 : 0;
+        of_other += report_id == other ? 1 : 0;
         EXPECT_EQ(item.at("requested_by").as_string(), "staff@heyponi.com");
     }
-    EXPECT_EQ(read(std::format("/api/notification-deliveries?report_id={}", other)).at("total").as_int64(), 1);
-    EXPECT_EQ(get("/api/notification-deliveries?report_id=x", browser_).status, 400u);
+    EXPECT_EQ(of_id, 2);
+    EXPECT_EQ(of_other, 1);
 }
 
 // ---- discarding (D-104) ---------------------------------------------------------------
@@ -1679,7 +1707,7 @@ TEST_F(Reports, AScheduledReportWhoseScheduleWasDeletedWaitsForAPerson) {
     ASSERT_EQ(await(reporter_->start_due()), 1);
     const auto id = value<std::int64_t>("SELECT id FROM reports");
     EXPECT_EQ(status(id), "building");
-    ASSERT_EQ(del_current(schedule_path(chelsea_, gone)).status, 204u);
+    ASSERT_EQ(remove_schedule(chelsea_, gone).status, 200u);
     run_jobs();
 
     // Built, and not sent: its schedule's recipients went with it, and the location's others are not its schedule's.
@@ -1803,7 +1831,7 @@ TEST_F(Reports, ADisabledScheduleAndASwitchedOffLocationRunNothing) {
 }
 
 TEST_F(Reports, SchedulesAreMadeChangedAndDeletedByPeople) {
-    const auto bad = [&](const std::string& rest) { return post(schedules_path(chelsea_), schedule_body(rest)).status; };
+    const auto bad = [&](const std::string& rest) { return add_schedule(chelsea_, rest).status; };
     EXPECT_EQ(bad(R"("frequency": "hourly")"), 400u);
     EXPECT_EQ(bad(R"("frequency": "weekly")"), 400u);  // no weekday
     EXPECT_EQ(bad(R"("frequency": "monthly", "month_day": 31)"), 400u);
@@ -1814,7 +1842,9 @@ TEST_F(Reports, SchedulesAreMadeChangedAndDeletedByPeople) {
     EXPECT_EQ(bad(R"("frequency": "monthly", "month_day": -4294967295)"), 400u);
     EXPECT_EQ(bad(R"("time": "25:00")"), 400u);
     EXPECT_EQ(bad(R"("time_zone": "America/New_York")"), 400u);  // a schedule has no zone of its own (D-109)
-    EXPECT_EQ(post(schedules_path(999999), schedule_body("")).status, 404u);
+    const auto elsewhere = std::format(R"({{"format": "html", "sections": ["summary"], "schedules": [{}]}})", boost::json::serialize(schedule_object("")));
+    EXPECT_EQ(put(report_settings_path(999999), elsewhere, if_match(R"(")" + std::string(64, '0') + R"(")")).status, 404u);
+    EXPECT_EQ(schedule_count(chelsea_), 0u);
 
     const auto id = schedule(chelsea_, R"("frequency": "weekly", "weekday": 1, "time": "08:30")");
     auto made = listed_schedule(chelsea_, id);
@@ -1824,31 +1854,32 @@ TEST_F(Reports, SchedulesAreMadeChangedAndDeletedByPeople) {
     EXPECT_TRUE(made.at("enabled").as_bool());
     // A second schedule for the same location is fine.
     schedule(chelsea_, R"("frequency": "monthly", "month_day": 5)");
-    EXPECT_EQ(read(schedules_path(chelsea_)).at("total").as_int64(), 2);
+    EXPECT_EQ(schedule_count(chelsea_), 2u);
 
     // Weekly to monthly: the weekday goes, whatever was sent, and the day of the month is needed.
     EXPECT_EQ(change_schedule(chelsea_, id, R"("frequency": "monthly")").status, 400u);
     const auto changed = change_schedule(chelsea_, id, R"("frequency": "monthly", "month_day": 10, "auto_send": true)");
     ASSERT_EQ(changed.status, 200u) << changed.body;
-    EXPECT_TRUE(json(changed).at("weekday").is_null());
-    EXPECT_EQ(json(changed).at("month_day").as_int64(), 10);
+    EXPECT_TRUE(schedule_in(json(changed), id).at("weekday").is_null());
+    EXPECT_EQ(schedule_in(json(changed), id).at("month_day").as_int64(), 10);
     EXPECT_EQ(count("audit_log WHERE action = 'report_schedule.update'"), 1);
     // The same values again: nothing changed, nothing recorded.
     EXPECT_EQ(change_schedule(chelsea_, id, R"("auto_send": true)").status, 200u);
     EXPECT_EQ(count("audit_log WHERE action = 'report_schedule.update'"), 1);
 
-    const auto path = schedule_path(chelsea_, id);
-    const auto tag = etag(path, browser_);
-    EXPECT_EQ(del(path, if_match(tag)).status, 204u);
+    // Left out of the list, it is removed; the other stays as it was.
+    const auto other = read(report_settings_path(chelsea_)).at("schedules").at(1);
+    EXPECT_EQ(remove_schedule(chelsea_, id).status, 200u);
     EXPECT_TRUE(listed_schedule(chelsea_, id).is_null());
-    EXPECT_EQ(del(path, if_match(tag)).status, 404u);
+    EXPECT_EQ(boost::json::serialize(listed_schedule(chelsea_, other.at("id").as_int64())), boost::json::serialize(other));
     EXPECT_EQ(count("audit_log WHERE action = 'report_schedule.delete'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'report_schedule.create'"), 2);
 }
 
 // 4294967297 is 1 once cut to 32 bits: it must not pass the check as Monday and then break the smallint column.
 TEST_F(Reports, AScheduleDayOutOfRangeIsRefusedAndChangesNothing) {
     const auto refused_unchanged = [&](std::int64_t id, const std::string& rest, const std::string& member) {
-        const auto path = schedule_path(chelsea_, id);
+        const auto path = report_settings_path(chelsea_);
         const auto before = listed_schedule(chelsea_, id);
         const auto tag = etag(path, browser_);
         const auto response = change_schedule(chelsea_, id, rest);
@@ -1876,7 +1907,7 @@ TEST_F(Reports, ADeletedScheduleLeavesItsReports) {
     clock_.advance(2h);
     ASSERT_EQ(await(reporter_->start_due()), 1);
     run_jobs();
-    EXPECT_EQ(del_current(schedule_path(chelsea_, id)).status, 204u);
+    EXPECT_EQ(remove_schedule(chelsea_, id).status, 200u);
     const auto listed = read("/api/reports");
     ASSERT_EQ(listed.at("total").as_int64(), 1);
     EXPECT_TRUE(listed.at("items").at(0).at("schedule_id").is_null());
@@ -1914,7 +1945,7 @@ TEST_F(ReportSettings, ANewLocationHasTheDefaults) {
     const auto response = get(settings_path(soho), browser_);
     ASSERT_EQ(response.status, 200u) << response.body;
     EXPECT_EQ(boost::json::serialize(json(response)), boost::json::serialize(boost::json::parse(
-                                                          std::format(R"({{"format": "html", "sections": {}}})", kAllSections))));
+                                                          std::format(R"({{"format": "html", "sections": {}, "schedules": []}})", kAllSections))));
     EXPECT_THAT(header(response, "ETag"), testing::MatchesRegex(R"("[0-9a-f]{64}")"));
     EXPECT_EQ(get(settings_path(999999), browser_).status, 404u);
 }
@@ -1922,7 +1953,7 @@ TEST_F(ReportSettings, ANewLocationHasTheDefaults) {
 TEST_F(ReportSettings, APutReplacesThemWholeWithIfMatch) {
     const auto path = settings_path(chelsea_);
     const auto read_tag = etag(path, browser_);
-    const std::string body = R"({"format": "html", "sections": ["summary", "reviews"]})";
+    const std::string body = R"({"format": "html", "sections": ["summary", "reviews"], "schedules": []})";
     const auto entries = [&] { return count("audit_log WHERE action = 'report_settings.update'"); };
 
     EXPECT_EQ(put(path, body).status, 428u);
@@ -1954,10 +1985,10 @@ TEST_F(ReportSettings, APutReplacesThemWholeWithIfMatch) {
 // Each 400 carries a current If-Match: the header and the tag are checked before the change's own limits (D-108 point 3).
 TEST_F(ReportSettings, PdfIsRefusedUntilItExists) {
     const auto path = settings_path(chelsea_);
-    const auto pdf = put_current(path, std::format(R"({{"format": "pdf", "sections": {}}})", kAllSections));
+    const auto pdf = put_current(path, std::format(R"({{"format": "pdf", "sections": {}, "schedules": []}})", kAllSections));
     ASSERT_EQ(pdf.status, 400u) << pdf.body;
     EXPECT_THAT(error_message(pdf), HasSubstr("PDF reports are not supported yet"));
-    const auto other = put_current(path, std::format(R"({{"format": "docx", "sections": {}}})", kAllSections));
+    const auto other = put_current(path, std::format(R"({{"format": "docx", "sections": {}, "schedules": []}})", kAllSections));
     ASSERT_EQ(other.status, 400u) << other.body;
     EXPECT_THAT(error_message(other), HasSubstr("must be html or pdf"));
     EXPECT_EQ(read(path).at("format").as_string(), "html");
@@ -1967,7 +1998,7 @@ TEST_F(ReportSettings, PdfIsRefusedUntilItExists) {
 TEST_F(ReportSettings, SectionsAreRefusedWhenEmptyUnknownOrRepeated) {
     const auto path = settings_path(chelsea_);
     for (const auto* sections : {"[]", R"(["summary", "pictures"])", R"(["reviews", "summary", "reviews"])"}) {
-        const auto refused = put_current(path, std::format(R"({{"format": "html", "sections": {}}})", sections));
+        const auto refused = put_current(path, std::format(R"({{"format": "html", "sections": {}, "schedules": []}})", sections));
         ASSERT_EQ(refused.status, 400u) << sections << ": " << refused.body;
         EXPECT_THAT(error_message(refused), HasSubstr("\"sections\"")) << sections;
     }
@@ -2072,16 +2103,31 @@ TEST_F(Reports, AReportWithoutTheReviewsSectionShowsNoSeriousIssues) {
     EXPECT_EQ(report(id).at("new_reviews").as_int64(), 1);
 }
 
-// ---- a location's report schedules (D-111 point 3) -------------------------------------
+// ---- a location's report schedules, inside its report settings (D-111 point 3, D-124) ----------
 
 namespace {
 
-// The same fixture, for the schedules under their location.
+// The same fixture, for the schedules in their location's report settings.
 class ReportSchedules : public Reports {
 protected:
-    // One member of a schedule as the location's list shows it, as JSON text.
+    // One member of a schedule as the location's report settings show it, as JSON text.
     std::string listed_members(std::int64_t location, std::int64_t id, std::string_view member) {
         return boost::json::serialize(listed_schedule(location, id).at(member));
+    }
+    // Each of the location's schedules' updated_at and last_run_on, by id, as stored.
+    std::string times(std::int64_t location) {
+        return value<std::string>(std::format("SELECT coalesce(string_agg(id || ' ' || updated_at::text || ' ' || coalesce(last_run_on::text, '-'), "
+                                              "', ' ORDER BY id), '') FROM report_schedules WHERE location_id = {}",
+                                              location));
+    }
+    // The location's report settings as their PUT sends them now, and the ETag they were read with.
+    std::pair<boost::json::object, std::string> input(std::int64_t location) {
+        const auto response = get(report_settings_path(location), browser_);
+        EXPECT_EQ(response.status, 200u) << response.body;
+        return {report_settings_input(json(response).as_object()), header(response, "ETag")};
+    }
+    http::Response save(std::int64_t location, const boost::json::object& body, const std::string& tag) {
+        return put(report_settings_path(location), boost::json::serialize(body), if_match(tag));
     }
 };
 
@@ -2094,9 +2140,9 @@ TEST_F(ReportSchedules, ALocationHasManySchedulesEachWithItsOwnRecipientsAndSect
     const auto weekly = schedule(chelsea_, R"("frequency": "weekly", "weekday": 1, "recipients": ["manager@spa.example"])");
     const auto monthly = schedule(chelsea_, R"("frequency": "monthly", "month_day": 5, "recipients": ["owner@spa.example", "accounts@spa.example"],
                                              "sections": ["summary", "reviews", "visibility"])");
-    const auto listed = read(schedules_path(chelsea_));
-    ASSERT_EQ(listed.at("total").as_int64(), 2);
-    const auto& items = listed.at("items").as_array();
+    const auto settings = read(report_settings_path(chelsea_));
+    const auto& items = settings.at("schedules").as_array();
+    ASSERT_EQ(items.size(), 2u);
     EXPECT_EQ(items.at(0).at("id").as_int64(), weekly);
     EXPECT_EQ(boost::json::serialize(items.at(0).at("recipients")), R"(["manager@spa.example"])");
     EXPECT_TRUE(items.at(0).at("sections").is_null());
@@ -2108,8 +2154,7 @@ TEST_F(ReportSchedules, ALocationHasManySchedulesEachWithItsOwnRecipientsAndSect
         EXPECT_FALSE(item.as_object().contains("time_zone")) << "a schedule has no zone of its own";
     }
     // Under that location only.
-    EXPECT_EQ(read(schedules_path(uptown_)).at("total").as_int64(), 0);
-    EXPECT_EQ(get(schedules_path(999999), browser_).status, 404u);
+    EXPECT_EQ(schedule_count(uptown_), 0u);
 }
 
 TEST_F(ReportSchedules, RecipientsAndSectionsKeepTheirOrderAndRecipientsAreCleaned) {
@@ -2132,7 +2177,7 @@ TEST_F(ReportSchedules, RecipientsAndSectionsKeepTheirOrderAndRecipientsAreClean
     boost::json::array many;
     for (int i = 0; i < 21; ++i) many.emplace_back(std::format("person{}@spa.example", i));
     const auto refused = [&](const std::string& rest, std::string_view why) {
-        const auto response = post(schedules_path(chelsea_), schedule_body(rest));
+        const auto response = add_schedule(chelsea_, rest);
         EXPECT_EQ(response.status, 400u) << rest << ": " << response.body;
         if (response.status == 400) EXPECT_THAT(error_message(response), HasSubstr(std::string(why))) << rest;
     };
@@ -2141,11 +2186,11 @@ TEST_F(ReportSchedules, RecipientsAndSectionsKeepTheirOrderAndRecipientsAreClean
     refused(R"("sections": [])", "\"sections\"");
     refused(R"("sections": ["summary", "pictures"])", "\"sections\"");
     refused(R"("sections": ["summary", "summary"])", "\"sections\"");
-    EXPECT_EQ(read(schedules_path(chelsea_)).at("total").as_int64(), 1);
+    EXPECT_EQ(schedule_count(chelsea_), 1u);
 }
 
 TEST_F(ReportSchedules, AScheduleThatIsOnNeedsARecipient) {
-    const auto on = post(schedules_path(chelsea_), schedule_body(R"("recipients": [])"));
+    const auto on = add_schedule(chelsea_, R"("recipients": [])");
     ASSERT_EQ(on.status, 400u) << on.body;
     EXPECT_EQ(error_message(on), "A schedule that is on needs at least one recipient.");
     // Off, it may wait for its recipients; switched on without one, it is refused.
@@ -2158,145 +2203,197 @@ TEST_F(ReportSchedules, AScheduleThatIsOnNeedsARecipient) {
 
 TEST_F(ReportSchedules, APutReplacesItWholeWithIfMatch) {
     const auto id = schedule(chelsea_, "");
-    const auto path = schedule_path(chelsea_, id);
-    const auto read_tag = etag(path, browser_);
-    const auto body = schedule_body(R"("time": "10:00", "recipients": ["manager@spa.example"])");
+    auto [body, read_tag] = input(chelsea_);
+    body["schedules"].as_array().at(0) = schedule_object(std::format(R"("id": {}, "time": "10:00", "recipients": ["manager@spa.example"])", id));
+    const auto path = report_settings_path(chelsea_);
     const auto entries = [&] { return count("audit_log WHERE action = 'report_schedule.update'"); };
 
-    EXPECT_EQ(put(path, body).status, 428u);
-    EXPECT_EQ(put(path, body, if_match(R"(")" + std::string(64, '0') + R"(")")).status, 412u);
+    EXPECT_EQ(put(path, boost::json::serialize(body)).status, 428u);
+    EXPECT_EQ(save(chelsea_, body, R"(")" + std::string(64, '0') + R"(")").status, 412u);
     EXPECT_EQ(entries(), 0) << "neither changed anything";
 
-    const auto saved = put(path, body, if_match(read_tag));
+    const auto saved = save(chelsea_, body, read_tag);
     ASSERT_EQ(saved.status, 200u) << saved.body;
-    EXPECT_EQ(json(saved).at("time").as_string(), "10:00");
-    EXPECT_EQ(boost::json::serialize(json(saved).at("recipients")), R"(["manager@spa.example"])");
+    EXPECT_EQ(schedule_in(json(saved), id).at("time").as_string(), "10:00");
+    EXPECT_EQ(boost::json::serialize(schedule_in(json(saved), id).at("recipients")), R"(["manager@spa.example"])");
     const auto saved_tag = header(saved, "ETag");
     EXPECT_NE(saved_tag, read_tag);
     EXPECT_EQ(saved_tag, etag(path, browser_));
     EXPECT_EQ(entries(), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'report_settings.update'"), 0) << "the format and sections did not change";
     // The tag read before the save is stale now, even for the same body.
-    EXPECT_EQ(put(path, body, if_match(read_tag)).status, 412u);
+    EXPECT_EQ(save(chelsea_, body, read_tag).status, 412u);
 
-    // An equal save with the current tag changes nothing: the same tag, and no entry.
-    const auto again = put(path, body, if_match(saved_tag));
+    // An equal save with the current tag changes nothing: the same tag, no entry, and no new updated_at.
+    const auto stored = times(chelsea_);
+    const auto again = save(chelsea_, body, saved_tag);
     ASSERT_EQ(again.status, 200u) << again.body;
     EXPECT_EQ(header(again, "ETag"), saved_tag);
-    EXPECT_EQ(entries(), 1);
+    EXPECT_EQ(count("audit_log WHERE action IN ('report_schedule.create', 'report_schedule.update', 'report_schedule.delete', "
+                    "'report_settings.update')"),
+              2)
+        << "the create and the one update";
+    EXPECT_EQ(times(chelsea_), stored);
 
-    // A member left out is a 400 that names it, and changes nothing.
-    auto part = schedule_object(R"("time": "11:00")");
-    part.erase("sections");
-    const auto refused = put(path, boost::json::serialize(part), if_match(saved_tag));
-    ASSERT_EQ(refused.status, 400u) << refused.body;
-    EXPECT_THAT(error_message(refused), HasSubstr("sections"));
+    // A member left out is a 400 that names it, and changes nothing; the id among them, which a new schedule sends as null.
+    for (const auto* member : {"sections", "id"}) {
+        auto part = body;
+        part["schedules"].as_array().at(0).as_object().erase(member);
+        const auto refused = save(chelsea_, part, saved_tag);
+        ASSERT_EQ(refused.status, 400u) << refused.body;
+        EXPECT_THAT(error_message(refused), HasSubstr(std::format("schedules[0].{}", member)));
+    }
     EXPECT_EQ(etag(path, browser_), saved_tag);
 }
 
-TEST_F(ReportSchedules, ADeleteNeedsIfMatchAndItsReportsStay) {
-    const auto id = schedule(chelsea_, "");
-    clock_.advance(2h);
+TEST_F(ReportSchedules, OneSaveChangesOneScheduleRemovesAnotherAndAddsAThird) {
+    const auto changed = schedule(chelsea_, R"("recipients": ["manager@spa.example"])");
+    const auto removed = schedule(chelsea_, R"("time": "10:00")");
+    const auto kept = schedule(chelsea_, R"("time": "11:00")");
+    clock_.advance(2h);  // 09:00 in New York: the first runs
     ASSERT_EQ(await(reporter_->start_due()), 1);
-    const auto path = schedule_path(chelsea_, id);
-    EXPECT_EQ(del(path).status, 428u);
-    EXPECT_EQ(del(path, if_match(R"(")" + std::string(64, '0') + R"(")")).status, 412u);
-    EXPECT_FALSE(listed_schedule(chelsea_, id).is_null());
+    const auto built = value<std::int64_t>("SELECT id FROM reports");
+    exec(std::format("UPDATE reports SET schedule_id = {} WHERE id = {}", removed, built));  // as if the second had built it
+    const auto ran = listed_schedule(chelsea_, changed);
+    const auto untouched = listed_schedule(chelsea_, kept);
+    clock_.advance(1min);
 
-    EXPECT_EQ(del(path, if_match(etag(path, browser_))).status, 204u);
-    EXPECT_TRUE(listed_schedule(chelsea_, id).is_null());
-    EXPECT_EQ(count("reports WHERE schedule_id IS NULL"), 1);
-    EXPECT_EQ(count(std::format("audit_log WHERE action = 'report_schedule.delete' AND location_id = {}", chelsea_)), 1);
+    auto [body, tag] = input(chelsea_);
+    auto& schedules = body["schedules"].as_array();
+    ASSERT_EQ(schedules.size(), 3u);
+    schedules.at(0).as_object()["recipients"] = boost::json::array{"deputy@spa.example"};
+    schedules.erase(schedules.begin() + 1);
+    schedules.push_back(schedule_object(R"("frequency": "weekly", "weekday": 2)"));
+    const auto saved = save(chelsea_, body, tag);
+    ASSERT_EQ(saved.status, 200u) << saved.body;
+
+    const auto answer = json(saved);
+    const auto& now = answer.at("schedules").as_array();
+    ASSERT_EQ(now.size(), 3u);
+    // The first, in place: its id, its last run, and a new updated_at.
+    EXPECT_EQ(now.at(0).at("id").as_int64(), changed);
+    EXPECT_EQ(boost::json::serialize(now.at(0).at("recipients")), R"(["deputy@spa.example"])");
+    EXPECT_EQ(now.at(0).at("last_run_on"), ran.at("last_run_on"));
+    EXPECT_EQ(now.at(0).at("last_run_on").as_string(), "2026-11-10");
+    EXPECT_EQ(now.at(0).at("created_at"), ran.at("created_at"));
+    EXPECT_NE(now.at(0).at("updated_at"), ran.at("updated_at"));
+    // The one left alone, as it was; the new one last, with an id of its own.
+    EXPECT_EQ(now.at(1), untouched);
+    EXPECT_EQ(now.at(2).at("frequency").as_string(), "weekly");
+    EXPECT_GT(now.at(2).at("id").as_int64(), kept);
+    // The one left out is gone, and its report stays without it.
+    EXPECT_TRUE(schedule_in(json(saved), removed).is_null());
+    EXPECT_EQ(count(std::format("report_schedules WHERE id = {}", removed)), 0);
+    EXPECT_TRUE(report(built).at("schedule_id").is_null());
+    // One entry for each, with its location.
+    for (const auto& [action, id] : {std::pair{"update", changed}, std::pair{"delete", removed}, std::pair{"create", now.at(2).at("id").as_int64()}}) {
+        EXPECT_EQ(count(std::format("audit_log WHERE action = 'report_schedule.{}' AND object_id = '{}' AND location_id = {}", action, id, chelsea_)), 1)
+            << action;
+    }
+    EXPECT_EQ(count("audit_log WHERE action IN ('report_schedule.update', 'report_schedule.delete', 'report_settings.update')"), 2);
+    EXPECT_EQ(header(saved, "ETag"), etag(report_settings_path(chelsea_), browser_));
 }
 
-TEST_F(ReportSchedules, AScheduleOfAnotherLocationIsNotFound) {
-    const auto id = schedule(chelsea_, "");
-    const auto tag = etag(schedule_path(chelsea_, id), browser_);
-    const auto elsewhere = schedule_path(uptown_, id);
-    EXPECT_EQ(get(elsewhere, browser_).status, 404u);
-    const auto changed = put(elsewhere, schedule_body(R"("time": "10:00")"), if_match(tag));
-    EXPECT_EQ(changed.status, 404u);
-    EXPECT_EQ(error_code(changed), "not_found");
-    EXPECT_EQ(del(elsewhere, if_match(tag)).status, 404u);
-    EXPECT_EQ(get(schedule_path(999999, id), browser_).status, 404u);
-    // Nothing of it changed.
-    EXPECT_EQ(etag(schedule_path(chelsea_, id), browser_), tag);
+TEST_F(ReportSchedules, ChangingOnlyTheSectionsLeavesEverySchedule) {
+    schedule(chelsea_, "");
+    schedule(chelsea_, R"("frequency": "monthly", "month_day": 3)");
+    const auto stored = times(chelsea_);
+    clock_.advance(5min);
+    ASSERT_EQ(save_report_settings(chelsea_, R"({"sections": ["summary", "reviews"]})").status, 200u);
+    EXPECT_EQ(times(chelsea_), stored);
+    EXPECT_EQ(count("audit_log WHERE action = 'report_settings.update'"), 1);
     EXPECT_EQ(count("audit_log WHERE action IN ('report_schedule.update', 'report_schedule.delete')"), 0);
 }
 
+TEST_F(ReportSchedules, AnIdOfAnotherLocationOrSentTwiceIsRefusedAndChangesNothing) {
+    const auto mine = schedule(chelsea_, "");
+    const auto theirs = schedule(uptown_, "");
+    const auto refused = [&](const std::function<void(boost::json::array&)>& change, const std::string& why) {
+        const auto before = read(report_settings_path(chelsea_));
+        const auto tag = etag(report_settings_path(chelsea_), browser_);
+        const auto audited = count("audit_log");
+        const auto response = save_schedules(chelsea_, change);
+        ASSERT_EQ(response.status, 400u) << response.body;
+        EXPECT_EQ(error_code(response), "invalid_request");
+        EXPECT_EQ(error_message(response), why);
+        EXPECT_EQ(read(report_settings_path(chelsea_)), before);
+        EXPECT_EQ(etag(report_settings_path(chelsea_), browser_), tag);
+        EXPECT_EQ(count("audit_log"), audited);
+    };
+    // The other location's schedule, named under this one, beside a change that would otherwise be saved.
+    refused(
+        [&](boost::json::array& schedules) {
+            schedules.at(0).as_object()["time"] = "07:00";
+            schedules.push_back(schedule_object(std::format(R"("id": {})", theirs)));
+        },
+        std::format("Schedule {} is not one of this location's schedules.", theirs));
+    // An id nobody has.
+    refused([&](boost::json::array& schedules) { schedules.at(0).as_object()["id"] = 999999999; },
+            "Schedule 999999999 is not one of this location's schedules.");
+    // The same schedule twice.
+    refused(
+        [&](boost::json::array& schedules) {
+            const auto again = schedules.at(0);
+            schedules.push_back(again);
+        },
+            std::format("Schedule {} is sent more than once.", mine));
+    EXPECT_EQ(listed_schedule(uptown_, theirs).at("time").as_string(), "09:00");
+}
+
+TEST_F(ReportSchedules, ASwitchedOffLocationTakesNoNewScheduleAndKeepsItsOwn) {
+    const auto id = schedule(chelsea_, "");
+    switch_location(chelsea_, false);
+    const auto added = add_schedule(chelsea_, "");
+    ASSERT_EQ(added.status, 400u) << added.body;
+    EXPECT_EQ(error_message(added), "The location is switched off, so it gets no report.");
+    EXPECT_EQ(schedule_count(chelsea_), 1u);
+    // A change to the one it has is saved, and so is its removal.
+    ASSERT_EQ(change_schedule(chelsea_, id, R"("enabled": false)").status, 200u);
+    EXPECT_FALSE(listed_schedule(chelsea_, id).at("enabled").as_bool());
+    ASSERT_EQ(remove_schedule(chelsea_, id).status, 200u);
+    EXPECT_EQ(schedule_count(chelsea_), 0u);
+}
+
+TEST_F(ReportSchedules, TheTagHoldsTheIds) {
+    const auto first = schedule(chelsea_, "");
+    const auto [read_body, read_tag] = input(chelsea_);
+    // Removed and made again with the same members by someone else: equal but for the id.
+    ASSERT_EQ(remove_schedule(chelsea_, first).status, 200u);
+    const auto second = schedule(chelsea_, "");
+    ASSERT_NE(second, first);
+    EXPECT_NE(etag(report_settings_path(chelsea_), browser_), read_tag);
+    // The form read before is stale: its save would remove a schedule its author never saw.
+    auto body = read_body;
+    body["schedules"].as_array().at(0) = schedule_object(R"("time": "10:00")");
+    EXPECT_EQ(save(chelsea_, body, read_tag).status, 412u);
+    EXPECT_FALSE(listed_schedule(chelsea_, second).is_null());
+}
+
 TEST_F(ReportSchedules, TheOldRoutesAreGone) {
-    for (const auto& response : {patch("/api/report-schedules/1", R"({"enabled": false})"), del("/api/report-schedules/1")}) {
+    const auto id = schedule(chelsea_, "");
+    const auto schedules = std::format("{}/schedules", report_settings_path(chelsea_));
+    const auto one = std::format("{}/{}", schedules, id);
+    for (const auto& response : {get("/api/report-schedules", browser_), post("/api/report-schedules", "{}"), get(schedules, browser_),
+                                 post(schedules, boost::json::serialize(schedule_object(""))), get(one, browser_),
+                                 put(one, boost::json::serialize(schedule_object(""))), del(one), patch("/api/report-schedules/1", R"({"enabled": false})"),
+                                 del("/api/report-schedules/1")}) {
         EXPECT_EQ(response.status, 404u) << response.body;
         EXPECT_EQ(error_code(response), "not_found");
     }
-    // The list of every schedule is read-only (D-120): a schedule is made under its location.
-    EXPECT_EQ(post("/api/report-schedules", schedule_body("")).status, 405u);
-}
-
-// ---- every location's schedules in one list (D-120) --------------------------------------
-
-namespace {
-
-// The ids of one page of GET /api/report-schedules, and its total.
-std::pair<std::vector<std::int64_t>, std::int64_t> ids_of(const boost::json::value& list) {
-    std::vector<std::int64_t> ids;
-    for (const auto& item : list.at("items").as_array()) ids.push_back(item.at("id").as_int64());
-    return {ids, list.at("total").as_int64()};
-}
-
-}  // namespace
-
-TEST_F(ReportSchedules, TheListOfEveryScheduleIsEmptyWithoutAny) {
-    const auto list = read("/api/report-schedules");
-    EXPECT_EQ(list.at("total").as_int64(), 0);
-    EXPECT_TRUE(list.at("items").as_array().empty());
-}
-
-TEST_F(ReportSchedules, OneLocationsSchedulesAreListedAsItsOwnListShowsThem) {
-    schedule(chelsea_, R"("frequency": "weekly", "weekday": 1)");
-    schedule(chelsea_, R"("frequency": "monthly", "month_day": 5, "sections": ["summary"])");
-    EXPECT_EQ(read("/api/report-schedules"), read(schedules_path(chelsea_)));
-}
-
-TEST_F(ReportSchedules, EveryLocationsSchedulesArePagedByTitleIgnoringCaseThenId) {
-    // Lower case sorts first by lower(title); by bytes it would come last.
-    exec(std::format("UPDATE locations SET title = 'gangnam AYCE Buffet' WHERE id = {}", buffet_));
-    const auto uptown_1 = schedule(uptown_, "");
-    const auto chelsea_1 = schedule(chelsea_, "");
-    const auto buffet_1 = schedule(buffet_, "");
-    const auto chelsea_2 = schedule(chelsea_, "");
-    const auto uptown_2 = schedule(uptown_, "");
-
-    const auto first = read("/api/report-schedules?per_page=2");
-    EXPECT_EQ(ids_of(first), std::pair(std::vector{buffet_1, chelsea_1}, std::int64_t{5}));
-    EXPECT_EQ(first.at("items").as_array().at(0).at("location_title").as_string(), "gangnam AYCE Buffet");
-    EXPECT_EQ(ids_of(read("/api/report-schedules?per_page=2&page=2")), std::pair(std::vector{chelsea_2, uptown_1}, std::int64_t{5}));
-    EXPECT_EQ(ids_of(read("/api/report-schedules?per_page=2&page=3")), std::pair(std::vector{uptown_2}, std::int64_t{5}));
-    EXPECT_EQ(ids_of(read("/api/report-schedules?per_page=2&page=4")), std::pair(std::vector<std::int64_t>{}, std::int64_t{5}));
-    // The same limits as every list.
-    for (const auto* query : {"per_page=101", "per_page=0", "page=0", "page=x"}) {
-        EXPECT_EQ(get(std::format("/api/report-schedules?{}", query), browser_).status, 400u) << query;
-    }
-}
-
-TEST_F(ReportSchedules, TheListKeepsOnlyTheSchedulesOfLocationsThatAreOnWhenAsked) {
-    const auto chelsea = schedule(chelsea_, "");
-    const auto buffet = schedule(buffet_, "");
-    switch_location(buffet_, false);
-    EXPECT_EQ(ids_of(read("/api/report-schedules?location_enabled=true")), std::pair(std::vector{chelsea}, std::int64_t{1}));
-    EXPECT_EQ(ids_of(read("/api/report-schedules?location_enabled=false")), std::pair(std::vector{buffet}, std::int64_t{1}));
-    EXPECT_EQ(ids_of(read("/api/report-schedules")), std::pair(std::vector{buffet, chelsea}, std::int64_t{2}));
-    EXPECT_EQ(get("/api/report-schedules?location_enabled=yes", browser_).status, 400u);
+    EXPECT_FALSE(listed_schedule(chelsea_, id).is_null());
 }
 
 TEST_F(ReportSchedules, ARunDoesNotMakeAFormStale) {
     const auto id = schedule(chelsea_, "");
-    const auto path = schedule_path(chelsea_, id);
-    const auto before = etag(path, browser_);
+    const auto [body, before] = input(chelsea_);
     clock_.advance(2h);
     ASSERT_EQ(await(reporter_->start_due()), 1);
     EXPECT_EQ(listed_schedule(chelsea_, id).at("last_run_on").as_string(), "2026-11-10");
-    EXPECT_EQ(etag(path, browser_), before);
-    EXPECT_EQ(put(path, schedule_body(R"("time": "10:00")"), if_match(before)).status, 200u);
+    EXPECT_EQ(etag(report_settings_path(chelsea_), browser_), before);
+    auto changed = body;
+    changed["schedules"].as_array().at(0).as_object()["time"] = "10:00";
+    EXPECT_EQ(save(chelsea_, changed, before).status, 200u);
+    EXPECT_EQ(listed_schedule(chelsea_, id).at("last_run_on").as_string(), "2026-11-10") << "a save keeps the engine's last run";
 }
 
 TEST_F(ReportSchedules, SchedulesRunInTheirLocationsTimeZone) {

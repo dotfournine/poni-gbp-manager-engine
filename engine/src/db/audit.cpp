@@ -45,7 +45,7 @@ void record(pqxx::transaction_base& tx, const Actor& actor, const Entry& entry, 
                     WHEN 'local_post' THEN (SELECT location_id FROM local_posts WHERE id = $12::bigint)
                     WHEN 'report' THEN (SELECT location_id FROM reports WHERE id = $12::bigint)
                     WHEN 'report_schedule' THEN (SELECT location_id FROM report_schedules WHERE id = $12::bigint)
-                    WHEN 'go_live_run' THEN (SELECT location_id FROM go_live_runs WHERE id = $12::bigint)
+                    WHEN 'go_live_test' THEN (SELECT location_id FROM go_live_tests WHERE id = $12::bigint)
                     WHEN 'notification_rule' THEN (SELECT location_id FROM notification_rules WHERE id = $12::bigint)
                 END)))sql",
           pqxx::params{db::to_timestamptz(now), actor.type, actor.user_id, actor.label, entry.action, entry.object_type,

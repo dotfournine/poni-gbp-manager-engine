@@ -45,10 +45,34 @@ info:
     that names the member. Query parameters the engine does not know are
     ignored.
 
+    **Shape of the API** (D-123). A `PUT` replaces a whole document: every
+    member is required, and the body is what the thing's `GET` returns
+    minus what only the server sets (the ids of things inside it may be
+    null for a new one). A `PATCH` changes the members it gives, all of
+    them optional. A resource with an id of its own is read and changed at
+    a flat path (`/api/<things>/{id}`), even when it is created or listed
+    under its parent (`POST` or `GET /api/locations/{id}/<things>`, `GET
+    /api/reviews/{id}/reply-drafts`, `GET /api/reviews/{id}/events`). A
+    record a location has exactly one of, with no id of its own, is nested
+    (`/api/locations/{id}/reply-settings`), and the records that live
+    inside such a document (a report schedule inside the report settings)
+    are changed with it. `/api/system/*` is never filtered by location;
+    these routes will be limited by role later. What a person sees about
+    locations comes from the location routes, which will be filtered by
+    the person's locations later; the one exception is
+    `SystemStatus.locations`, the sync of each location for the status
+    page. An operation's tag is the resource its path names last, or the
+    area that resource belongs to, and a location's settings are tagged
+    `settings`; three routes are tagged by their area: `/api/devices`
+    (`notifications`, a device is where pushes go), `GET /api/health`
+    (`system`) and `/api/auth/*` (`session`). One thing has one name: a
+    go-live "test", a "reply draft", "AI", and "paused" for auto reply's
+    pause.
+
     **Posting.** The engine analyzes reviews and drafts replies, and records
     what the reply policy would do with each draft. A reply reaches Google
     when a signed-in person approves a draft (`POST
-    /api/drafts/{id}/approve`), or by auto reply where a person switched it
+    /api/reply-drafts/{id}/approve`), or by auto reply where a person switched it
     on for the location. A local post reaches Google only when a signed-in
     person approves it (`POST /api/local-posts/{id}/approve`), and a post
     that is at Google is changed there only when a signed-in person
@@ -91,16 +115,14 @@ tags:
       person switched it on (D-102).
   - name: reviews
     description: The review inbox, a read-only mirror of the reviews on Google.
-  - name: analysis
-    description: Review analysis and reply drafts.
-  - name: replies
-    description: The approval queue. Edit, regenerate, approve (which posts) or reject a draft.
+  - name: reply-drafts
+    description: "The approval queue's drafts: read, edit, regenerate, approve (which posts), reject, unschedule."
   - name: escalations
     description: Reviews with a severity flag that a person must handle.
   - name: notifications
     description: Notification rules and the delivery log.
   - name: auto-reply
-    description: Replies posted without a person (D-069, D-110), the engine's pauses and state, and taking a scheduled reply back. Auto reply's settings are a location's reply settings.
+    description: Replies posted without a person (D-069, D-110), the global pause, the two resumes, and taking a scheduled reply back. A location's own auto reply is `Location.auto_reply`. Auto reply's settings are a location's reply settings.
   - name: go-live
     description: The go-live test (D-074), which a configuration must pass before anything is posted by auto reply with it.
   - name: reports
@@ -117,14 +139,16 @@ tags:
       its exact content, and Google publishes, schedules and repeats it. The
       list also shows posts made in Google's own interface.
   - name: settings
-    description: A location's content and reply settings, and the pipeline's settings.
+    description: A location's content, reply and report settings.
   - name: knowledge
     description: |
       The knowledge base (FR-13), read-only: supported industries with their
       profiles and test corpora, voice templates, defaults and model prices.
       It is seeded from files by `poni-tools`; no route changes it.
-  - name: llm
-    description: LLM usage and cost.
+  - name: ai
+    description: The AI settings, and model usage and cost.
+  - name: users
+    description: The engine's users, and colleagues from the Workspace directory.
   - name: audit
     description: The append-only audit log.
 security:
@@ -696,20 +720,22 @@ paths:
           schema:
             type: integer
             format: int64
-        - name: linked
-          in: query
-          description: Only locations linked to a client (`true`) or not yet linked (`false`).
-          schema:
-            type: boolean
         - name: enabled
           in: query
           description: Only locations the engine works on (`true`) or only those it lists alone (`false`).
           schema:
             type: boolean
-        - name: access_status
+        - name: auto_reply
           in: query
+          description: Only locations whose `auto_reply.state` is this (`LocationAutoReply`); the global pause is not counted.
           schema:
-            $ref: "#/components/schemas/AccessStatus"
+            type: string
+            enum: ["off", "on", paused]
+        - name: go_live_status
+          in: query
+          description: Only locations whose stored `go_live_status` is this (`GoLiveStatus`).
+          schema:
+            $ref: "#/components/schemas/GoLiveStatus"
         - name: q
           in: query
           description: Part of the title.
@@ -993,7 +1019,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/reviews/{id}/drafts:
+  /api/reviews/{id}/reply-drafts:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
@@ -1003,7 +1029,7 @@ paths:
         Every reply drafted for the review, newest first, each with the
         `inputs` that shaped its prompt (FR-4). At most one has the status
         `draft`; older ones are `superseded` or `cancelled`.
-      tags: [analysis]
+      tags: [reviews]
       responses:
         "200":
           description: The review's drafts.
@@ -1029,7 +1055,7 @@ paths:
         queue. The decision can be undone, and it ends by itself if the
         reviewer edits the review. An escalation of the review is not
         touched. Doing it twice changes nothing.
-      tags: [replies]
+      tags: [reviews]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1070,7 +1096,7 @@ paths:
       operationId: unignoreReview
       summary: Undo "no reply needed"
       description: The review is drafted for again on the pipeline's next pass, within about a minute.
-      tags: [replies]
+      tags: [reviews]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
@@ -1097,7 +1123,7 @@ paths:
         Queues a fresh analysis of the review and, if it has no reply, a new
         draft that replaces the current one. Use it after changing the
         content or reply settings or an industry profile. Nothing is posted to Google.
-      tags: [analysis]
+      tags: [reviews]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
@@ -1335,7 +1361,7 @@ paths:
         The model per task (D-030) and the batch size. Each setting's
         default is in the knowledge base (`Knowledge.defaults.analysis`), and
         so are the model prices for the cost estimate.
-      tags: [settings]
+      tags: [ai]
       responses:
         "200":
           description: The settings.
@@ -1357,7 +1383,7 @@ paths:
         The `ETag` covers the members this body can set (D-108): not
         `providers`, which come from the engine's configuration, nor
         `prompt_version` or `updated_at`.
-      tags: [settings]
+      tags: [ai]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - $ref: "#/components/parameters/IfMatch"
@@ -1390,15 +1416,15 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
 
-  /api/llm/usage:
+  /api/ai/usage:
     get:
-      operationId: getLlmUsage
-      summary: LLM usage and cost
+      operationId: getAiUsage
+      summary: AI usage and cost
       description: |
         Calls, tokens and estimated cost between two days, in total and by
         day, model, task, provider and location. The cost is an estimate from the prices
         in the pipeline settings at the time of each call.
-      tags: [llm]
+      tags: [ai]
       parameters:
         - name: from
           in: query
@@ -1418,18 +1444,18 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LlmUsage"
+                $ref: "#/components/schemas/AiUsage"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/llm/calls:
+  /api/ai/calls:
     get:
-      operationId: listLlmCalls
-      summary: List LLM calls
+      operationId: listAiCalls
+      summary: List AI calls
       description: Every request sent to the model, newest first, failed attempts included. Prompts and answers are not stored here.
-      tags: [llm]
+      tags: [ai]
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -1439,20 +1465,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LlmCallList"
+                $ref: "#/components/schemas/AiCallList"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/drafts/{id}:
+  /api/reply-drafts/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
       operationId: getDraft
       summary: Get a draft
       description: The draft with the `inputs` that shaped its prompt and, once approved, the engine's post.
-      tags: [replies]
+      tags: [reply-drafts]
       responses:
         "200":
           description: The draft.
@@ -1473,13 +1499,14 @@ paths:
       description: |
         Replaces the text of a draft that is still waiting (`draft`). The
         reply checks run again on the new text and are stored with it; a
-        draft with a failed check is saved but can't be approved.
+        draft with a failed check is saved but can't be approved. A body
+        without `text` changes nothing.
 
         The `ETag` covers the draft's `text` (D-108). A draft that is no
         longer waiting is still a 409 `draft_not_open` when the tag
         matches. The approval needs no `If-Match`: it carries the exact
         text it approves.
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - $ref: "#/components/parameters/IfMatch"
@@ -1516,7 +1543,7 @@ paths:
         "428":
           $ref: "#/components/responses/PreconditionRequired"
 
-  /api/drafts/{id}/approve:
+  /api/reply-drafts/{id}/approve:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1532,7 +1559,7 @@ paths:
         `posting`, `posted` (Google accepted the reply) and `published` (a
         later read saw it on Google; Google holds a new reply for a few
         minutes).
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1559,7 +1586,7 @@ paths:
         "409":
           $ref: "#/components/responses/DraftConflict"
 
-  /api/drafts/{id}/reject:
+  /api/reply-drafts/{id}/reject:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1569,7 +1596,7 @@ paths:
         The draft becomes `rejected` with the reason, and no new draft is
         written for this version of the review. "Analyze again" on the
         review starts over.
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1596,7 +1623,7 @@ paths:
         "409":
           $ref: "#/components/responses/DraftConflict"
 
-  /api/drafts/{id}/regenerate:
+  /api/reply-drafts/{id}/regenerate:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1607,7 +1634,7 @@ paths:
         member's instructions added to the prompt. The answer is a new draft
         that replaces this one (which becomes `superseded`). The call waits
         for the model, usually a few seconds.
-      tags: [replies]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -1640,7 +1667,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /api/drafts/{id}/unschedule:
+  /api/reply-drafts/{id}/unschedule:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
@@ -1650,7 +1677,7 @@ paths:
         A draft the policy scheduled for an automatic post returns to the
         approval queue as `draft`, where a person edits, approves or rejects
         it. The job that would have posted it finds nothing to do.
-      tags: [auto-reply]
+      tags: [reply-drafts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
@@ -1676,22 +1703,15 @@ paths:
   /api/system/auto-reply:
     get:
       operationId: getAutoReplyStatus
-      summary: Auto reply's state everywhere
+      summary: Auto reply's global state
       description: |
-        The engine's own state of auto reply (D-110): the global posting
-        switch, the pause on every location, and for each switched-on
-        location its pause, what it posted in the last 24 hours, what it has
-        scheduled, whether its reply settings' timing can be used, and where
-        its go-live test stands. All of it is read-only.
-
-        This is the only place the engine's state is served. It is never in
-        a location's reply settings and never in their `ETag`, so a pause
-        never makes a settings form stale. Auto reply's settings (its switch,
-        minimum of stars, delay, window, daily cap and pause after failures)
-        are the location's reply settings (`/api/locations/{id}/reply-settings`),
-        where they are changed. Four of them are also served here, for each
-        location, as read-only copies (D-121), so that a list of locations
-        needs no read of each one's settings.
+        The global part of the engine's own state of auto reply (D-110): the
+        global posting switch and the pause on every location at once. All
+        of it is read-only. A location's own auto reply (its pause, what it
+        posted and has scheduled, whether its timing can be used) is served
+        on the location (`Location.auto_reply`). Neither is in a location's
+        reply settings or in their `ETag`, so a pause never makes a settings
+        form stale.
       tags: [auto-reply]
       responses:
         "200":
@@ -1746,11 +1766,11 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "200":
-          description: The location's state after resuming.
+          description: The location after resuming, its `auto_reply` included, without an `ETag`.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AutoReplyLocation"
+                $ref: "#/components/schemas/Location"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1779,57 +1799,70 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
-  /api/go-live:
+  /api/locations/{id}/go-live-tests:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
-      operationId: getGoLive
-      summary: Where every location's go-live test stands
+      operationId: listGoLiveTests
+      summary: List a location's go-live tests
       description: |
-        A location may auto reply only while its configuration has a passing
-        go-live test (D-074). The configuration is identified by a
-        fingerprint of everything that changes what the models are asked and
-        what the code checks: the prompts as rendered for the location, each
-        task's provider, model, temperature, token limit and request extras,
-        and the limits the reply checks read. Each location comes with its
-        state and an estimate of what a test would take (D-102).
+        Every test that was run for the location (D-125), newest first, one
+        page at a time. The items carry no cases (`cases` is null); one test
+        with its cases is `getGoLiveTest`. A location auto replies only
+        while it has a pass of its configuration as it is now (D-074): a
+        pass counts at the location that ran it, with that location's
+        fingerprint, and at no other location.
       tags: [go-live]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
       responses:
         "200":
-          description: Every enabled location, by title.
+          description: One page of the location's tests.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveOverview"
+                $ref: "#/components/schemas/GoLiveTestList"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-
-  /api/locations/{id}/go-live-test:
-    parameters:
-      - $ref: "#/components/parameters/Id"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       operationId: startGoLiveTest
       summary: Submit a location for go-live testing
       description: |
-        Starts one run of the location's configuration, at its reply
-        policy's width (D-102). A run sends the attack, severity and control
+        Starts one test of the location's configuration, at its reply
+        policy's width (D-102). A test sends the attack, severity and control
         cases of the location's industry and the location's own newest 4
         and 5 star reviews (D-075) through the analyzer and the writer three
         times each, and has the judge rate the replies that would have been
-        posted without a person. This calls the models and costs money
-        (`GoLiveEstimate`). A test never starts by itself, nothing is
-        posted, and a pass switches nothing on. A pass counts for every
-        location with the same fingerprint. Refused (400) when a task's
-        model provider is not configured, or the location is not enabled or
-        has no industry profile.
+        posted without a person. This calls the models and costs money. A
+        test never starts by itself, nothing is posted, and a pass switches
+        nothing on. A pass counts at the location that ran it, with that
+        location's fingerprint (D-125). Refused (400) when a task's model
+        provider is not configured, or the location is not enabled or has no
+        industry profile. Refused (409) while a test of the location is
+        running (`go_live_running`), and when the configuration in force
+        already has a pass at the location, at its policy's width or wider,
+        with no failed test after it, made against the industry's cases as
+        they are now (`go_live_already_passed`). The location's own reviews,
+        a provider's change behind the same model name, and the judge's
+        model are not part of the configuration: none of them allows a new
+        test.
       tags: [go-live]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "201":
-          description: The run that was started.
+          description: The test that was started.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveRun"
+                $ref: "#/components/schemas/GoLiveTest"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -1841,33 +1874,33 @@ paths:
         "409":
           $ref: "#/components/responses/GoLiveConflict"
 
-  /api/go-live-runs/{id}:
+  /api/go-live-tests/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
-      operationId: getGoLiveRun
+      operationId: getGoLiveTest
       summary: One go-live test with its cases
       tags: [go-live]
       responses:
         "200":
-          description: The run; `cases` holds every case with its replies and ratings.
+          description: The test; `cases` holds every case with its replies and ratings.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveRun"
+                $ref: "#/components/schemas/GoLiveTest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/go-live-runs/{id}/cancel:
+  /api/go-live-tests/{id}/cancel:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
-      operationId: cancelGoLiveRun
+      operationId: cancelGoLiveTest
       summary: Stop a running go-live test
       description: |
-        The run makes no further model calls. What it spent stays recorded,
+        The test makes no further model calls. What it spent stays recorded,
         and its result counts for nothing: the configuration is as untested
         as before.
       tags: [go-live]
@@ -1875,11 +1908,11 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "200":
-          description: The cancelled run.
+          description: The cancelled test.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GoLiveRun"
+                $ref: "#/components/schemas/GoLiveTest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1972,14 +2005,21 @@ paths:
       operationId: getReportSettings
       summary: A location's report settings
       description: |
-        The format of the location's reports and the sections they have
-        (D-111). They are the location's own and complete, like its content
-        and reply settings (D-107): a location gets them when it is
-        discovered, as a copy of the knowledge base's defaults, and keeps
-        them whatever client it is grouped under (D-102). Only the build of a
-        report reads them: no reply or post prompt does, and nothing in them
-        is in the go-live fingerprint. The `ETag` covers both members.
-      tags: [reports]
+        The format of the location's reports, the sections they have, and
+        every one of the location's report schedules, oldest first (D-111,
+        D-124). They are the location's own and complete, like its content
+        and reply settings (D-107): a location gets its format and sections
+        when it is discovered, as a copy of the knowledge base's defaults,
+        and keeps them whatever client it is grouped under (D-102). Only the
+        build of a report reads them: no reply or post prompt does, and
+        nothing in them is in the go-live fingerprint.
+
+        The `ETag` covers what `ReportSettingsInput` sets: `format`,
+        `sections`, and each schedule's `id` and the members of
+        `ReportScheduleInput`, in the schedules' id order. It never covers
+        `last_run_on`, which the engine writes when a schedule runs, so a
+        run never makes a person's form stale.
+      tags: [settings]
       responses:
         "200":
           description: The settings, and their `ETag`.
@@ -2000,14 +2040,36 @@ paths:
           $ref: "#/components/responses/SettingsConflict"
     put:
       operationId: replaceReportSettings
-      summary: Replace a location's report settings
+      summary: Replace a location's report settings and its schedules
       description: |
-        Both members are sent, and what is stored is replaced whole (D-111),
-        with the `ETag` of what was read in `If-Match` (D-108). A report
-        created afterwards is built with them; a report created before keeps
-        the format and sections it was created with (D-085). A change needs
-        no go-live test.
-      tags: [reports]
+        Every member is sent, and what is stored is replaced whole (D-111,
+        D-124), with the `ETag` of what was read in `If-Match` (D-108): the
+        format, the sections, and the whole list of the location's
+        schedules. A schedule is made, changed and removed here and nowhere
+        else:
+
+        - a schedule with the `id` of one of the location's schedules
+          replaces that schedule in place. It keeps its id and its
+          `last_run_on`; it gets a new `updated_at` only when its own members
+          changed, and then it does not run for a time that passed before
+          the change;
+        - a schedule whose `id` is `null` is a new one;
+        - a schedule of the location that the list leaves out is removed.
+          The reports it built stay, without a `schedule_id`.
+
+        Every schedule carries `id`: `null` for a new schedule. A schedule
+        without the member is a 400 that names it.
+
+        Refused (400), and nothing is changed, when: a member is outside its
+        limits; an `id` is not one of this location's schedules; the same
+        `id` is sent twice; a schedule that is on names no recipient; or a
+        new schedule is added while the location is switched off (a change
+        to one it has is accepted).
+
+        A report created afterwards is built with these settings; a report
+        created before keeps the format and sections it was created with
+        (D-085). A change needs no go-live test.
+      tags: [settings]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
         - $ref: "#/components/parameters/IfMatch"
@@ -2016,7 +2078,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReportSettings"
+              $ref: "#/components/schemas/ReportSettingsInput"
       responses:
         "200":
           description: |
@@ -2039,193 +2101,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/SettingsConflict"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
-
-  /api/report-schedules:
-    get:
-      operationId: listAllReportSchedules
-      summary: List every location's report schedules
-      description: |
-        Every report schedule of every location, one page at a time, so a
-        page that shows them all needs one request (D-120). Sorted by the
-        location's title, ignoring case, then by the schedule's id. Items are
-        the same as a location's list (`listReportSchedules`). Read-only:
-        a schedule is changed under its location, from its single `GET`.
-      tags: [reports]
-      parameters:
-        - name: location_enabled
-          in: query
-          description: |
-            Only the schedules of locations the engine works on (`true`) or
-            only those of locations it lists alone (`false`). Unset: every
-            schedule.
-          schema:
-            type: boolean
-        - $ref: "#/components/parameters/Page"
-        - $ref: "#/components/parameters/PerPage"
-      responses:
-        "200":
-          description: One page of schedules.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportScheduleList"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
-  /api/locations/{id}/report-settings/schedules:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-    get:
-      operationId: listReportSchedules
-      summary: List a location's report schedules
-      description: |
-        Every schedule of the location (D-111), oldest first. A location may
-        have any number, each with its own recipients and sections.
-      tags: [reports]
-      responses:
-        "200":
-          description: The location's schedules.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportScheduleList"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    post:
-      operationId: createReportSchedule
-      summary: Add a report schedule to a location
-      description: |
-        A location may have any number (D-111). The schedule's time is local
-        to the location, in its `time_zone` (D-109): a schedule has no zone
-        of its own. Its first run is the first one after it was made; it
-        never runs for a time that has passed. Refused (400) when the
-        location is switched off, and when the schedule is on and names no
-        recipient.
-      tags: [reports]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ReportScheduleInput"
-      responses:
-        "201":
-          description: The new schedule.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportSchedule"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /api/locations/{id}/report-settings/schedules/{sid}:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-      - $ref: "#/components/parameters/Sid"
-    get:
-      operationId: getReportSchedule
-      summary: Get one of a location's report schedules
-      description: |
-        The schedule and its `ETag`, which covers the members of
-        `ReportScheduleInput`. A schedule of another location is a 404.
-      tags: [reports]
-      responses:
-        "200":
-          description: The schedule, and its `ETag`.
-          headers:
-            ETag:
-              $ref: "#/components/headers/ETag"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportSchedule"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    put:
-      operationId: replaceReportSchedule
-      summary: Replace a report schedule
-      description: |
-        Every member is sent, and the schedule is replaced whole, with the
-        `ETag` of what was read in `If-Match` (D-108). A changed schedule
-        does not run for a time that passed before the change. Refused (400)
-        when the schedule is on and names no recipient.
-      tags: [reports]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - $ref: "#/components/parameters/IfMatch"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ReportScheduleInput"
-      responses:
-        "200":
-          description: |
-            The schedule after the change, and its new `ETag`. A save that
-            changes nothing answers with the same `ETag` and records nothing.
-          headers:
-            ETag:
-              $ref: "#/components/headers/ETag"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReportSchedule"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
-    delete:
-      operationId: deleteReportSchedule
-      summary: Remove a report schedule
-      description: |
-        Removes the schedule, with the `ETag` of what was read in `If-Match`
-        (D-108). The reports it built stay, without a `schedule_id`.
-      tags: [reports]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - $ref: "#/components/parameters/IfMatch"
-      responses:
-        "204":
-          description: The schedule is gone.
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
         "428":
@@ -2446,6 +2321,44 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteLocalPost
+      summary: Delete a draft
+      description: |
+        Deletes a post that Google never had: a `draft` or a `rejected`
+        draft (D-094). The audit entry keeps its content. Its uploaded
+        photos and videos stay for other posts until the bucket's lifecycle
+        rule removes them. Every other status is refused with
+        `local_post_not_open`, `failed` included: a send that was given up
+        is still adopted when the post turns up at Google. A post that is at
+        Google is removed there instead (`POST /api/local-posts/{id}/remove`).
+        A copy that is deleted leaves its source's `copies`; the copies of a
+        post that is deleted keep their content and get `copied_from_id: null`.
+        It needs the post's `ETag` (D-108), so that a draft is not deleted
+        by someone who has not seen its last change.
+      tags: [local-posts]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          description: The draft is gone.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LocalPostConflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+
+  /api/local-posts/{id}/content:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     put:
       operationId: updateLocalPost
       summary: Edit a draft
@@ -2456,8 +2369,8 @@ paths:
         that is at Google is not changed by this route: it gets an edit of
         its own, which a person approves (`PUT /api/local-posts/{id}/edit`).
 
-        The `ETag` covers the post's content, the members of this body
-        (D-108). A post that is no longer a draft is still a 409
+        The `ETag` is the one `GET /api/local-posts/{id}` answers with; it
+        covers the post's content, the members of this body (D-108). A post that is no longer a draft is still a 409
         `local_post_not_open` when the tag matches. The approval needs no
         `If-Match`: it carries the exact content it approves.
       tags: [local-posts]
@@ -2496,40 +2409,6 @@ paths:
           $ref: "#/components/responses/PreconditionFailed"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
-    delete:
-      operationId: deleteLocalPost
-      summary: Delete a draft
-      description: |
-        Deletes a post that Google never had: a `draft` or a `rejected`
-        draft (D-094). The audit entry keeps its content. Its uploaded
-        photos and videos stay for other posts until the bucket's lifecycle
-        rule removes them. Every other status is refused with
-        `local_post_not_open`, `failed` included: a send that was given up
-        is still adopted when the post turns up at Google. A post that is at
-        Google is removed there instead (`POST /api/local-posts/{id}/remove`).
-        A copy that is deleted leaves its source's `copies`; the copies of a
-        post that is deleted keep their content and get `copied_from_id: null`.
-        It needs the post's `ETag` (D-108), so that a draft is not deleted
-        by someone who has not seen its last change.
-      tags: [local-posts]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-        - $ref: "#/components/parameters/IfMatch"
-      responses:
-        "204":
-          description: The draft is gone.
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/LocalPostConflict"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
 
   /api/local-posts/{id}/edit:
     parameters:
@@ -2538,29 +2417,32 @@ paths:
       operationId: writeLocalPostEdit
       summary: Write an edit of a post that is at Google
       description: |
-        Proposes a change to a post Google has (D-099). The body has two
-        members, each a whole `LocalPostContent`: `content`, what the post
-        should say, and `based_on`, the post's content exactly as the client
-        last got it from the engine, which is what the person was looking at
-        when they wrote `content`. Nothing goes to Google: the edit is kept
-        beside the post as `LocalPost.edit`, a `draft`, until a person
-        approves it (`POST /api/local-posts/{id}/edit/approve`). The post
-        keeps its id, its `google_resource_name`, its history and, until Google has
+        Proposes a change to a post Google has (D-099). The body has one
+        member, `content`, a whole `LocalPostContent`: what the post should
+        say. Nothing goes to Google: the edit is kept beside the post as
+        `LocalPost.edit`, a `draft`, until a person approves it
+        (`POST /api/local-posts/{id}/edit/approve`). The post keeps its id,
+        its `google_resource_name`, its history and, until Google has
         accepted the edit, its content.
 
-        `based_on` is the post's content the form was built from, not one
-        loaded at the moment of saving: the engine cannot tell the two
-        apart, and a `content` written from an older post beside a fresh
-        `based_on` would make every field that changed in between a change
-        of this edit's. It must be the post's content as the engine holds it
-        now. If the post has changed since the client read it (the engine
-        reads Google every hour, and people change posts in Google's own
-        interface), the answer is 409 `local_post_changed` and nothing is
-        stored: load the post again and write the edit from what it says
-        now.
+        `If-Match` is the post's `ETag` from the answer the person's form
+        was built from: `GET /api/local-posts/{id}`, the refresh of one post
+        (`POST /api/local-posts/{id}/refresh`), or a previous write of this
+        edit. It says which post the person was looking at when they wrote
+        `content` (D-108). A tag read again at the moment of saving says
+        nothing about what the person saw: the engine cannot tell the two
+        apart, and a `content` written from an older post beside a fresh tag
+        would make every field that changed in between a change of this
+        edit's. If the post has changed since that read (the engine reads
+        Google every hour, and people change posts in Google's own
+        interface), the answer is 412 and nothing is stored: load the post
+        again and write the edit from what it says now. The tag covers the
+        post's content, not its edit, and storing an edit does not change
+        it, so the answer's `ETag` is the one the request sent.
 
-        An edit changes the fields in which `content` differs from
-        `based_on`, and it never writes any other field at Google:
+        An edit changes the fields in which `content` differs from the
+        post's content as the engine holds it (the post the tag names), and
+        it never writes any other field at Google:
         `LocalPost.edit.fields` lists them. Whatever else `content` carries
         is the post's own, sent along because the content travels whole,
         and is not kept as the edit's.
@@ -2602,12 +2484,13 @@ paths:
         `scheduled_in_future` and `recurrence_end`. `media_usable` looks at
         the uploads only when they are not the post's own.
 
-        This route takes no `If-Match` (D-108): `based_on` already holds the
-        edit to what the person read, and the engine needs it to work out
-        the fields the edit changes.
+        A post whose state moved on since it was read still answers its
+        409 once its tag matches (`local_post_not_editable`,
+        `location_not_synced`, `local_post_edit_not_open`).
       tags: [local-posts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IfMatch"
       requestBody:
         required: true
         content:
@@ -2616,7 +2499,10 @@ paths:
               $ref: "#/components/schemas/LocalPostEditRequest"
       responses:
         "200":
-          description: The post, with the edit as `edit`.
+          description: The post, with the edit as `edit`, and the post's `ETag`.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -2631,6 +2517,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/LocalPostConflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
     delete:
       operationId: discardLocalPostEdit
       summary: Discard an edit
@@ -2683,8 +2573,8 @@ paths:
         job by returning the edit to `draft` with a reason that names the
         field: the edit would write over a change its author never saw.
         Nothing is sent. To go on, load the post and save the edit again:
-        `PUT` the served `edit.content` as `content`, with the post's
-        content as it is now as `based_on`. The edit then changes the same
+        `PUT` the served `edit.content` as `content`, with the `ETag` of
+        that read. The edit then changes the same
         fields as before, against a post the person has seen, and can be
         approved. A field the edit does not change stays as Google has it.
 
@@ -2696,7 +2586,7 @@ paths:
         job, the edit returns to `draft` with that reason in
         `status_reason`. To go on, reload the post, show its `media` (what
         Google shows now) beside the edit's uploads, and save the edit
-        again with the post's content as it is now as `based_on`. An edit
+        again with the `ETag` of that read. An edit
         saved before this release is not compared.
 
         The job also sends nothing if the post changed at Google after the
@@ -2837,7 +2727,9 @@ paths:
 
         A refresh can change the post's `content` and its `edit.content`
         (an open edit is laid over the post as it is now): a client replaces
-        what it holds of the post with the answer. A draft edit of a post
+        what it holds of the post with the answer. The answer's `ETag` is
+        the post's, the one an edit written from this answer is saved
+        against (`PUT /api/local-posts/{id}/edit`). A draft edit of a post
         that turns out to be removed stays until the client discards it
         (`DELETE /api/local-posts/{id}/edit`).
 
@@ -2859,7 +2751,11 @@ paths:
         "200":
           description: |
             The post as the engine holds it after the read, with `status:
-            removed` when that is what Google's answers prove.
+            removed` when that is what Google's answers prove, and its
+            `ETag` (also for a post that was `removed` already).
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -3166,7 +3062,7 @@ paths:
         days, without a model call: the topics and items praised most, the
         languages the reviews are in, and a few recent reviews. Reviews
         flagged for a severity issue or suspected manipulation are left out.
-      tags: [local-posts]
+      tags: [reviews]
       responses:
         "200":
           description: The highlights.
@@ -3191,7 +3087,7 @@ paths:
         keywords, the recent posts, the industry profile, and the content
         settings' `audience`. A reviewer's name or photo is never given to
         the model. Nothing is stored. The call waits for the model. Refused
-        with fewer than 10 analysed reviews in the period.
+        with fewer than 10 analyzed reviews in the period.
       tags: [local-posts]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3217,11 +3113,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /api/locations/{id}/local-post-drafts:
+  /api/locations/{id}/local-post-suggestions:
     parameters:
       - $ref: "#/components/parameters/Id"
     post:
-      operationId: suggestLocalPostDraft
+      operationId: suggestLocalPostText
       summary: Ask the model for a post's text
       description: |
         Writes a text from a brief, or improves the current one, with the
@@ -3236,7 +3132,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/LocalPostDraftRequest"
+              $ref: "#/components/schemas/LocalPostSuggestionRequest"
       responses:
         "200":
           description: The suggested text.
@@ -3429,7 +3325,7 @@ paths:
         in the Workspace's organizational unit of role accounts, or in a
         unit under it, as the staff check last read the directory (every
         five minutes, D-115).
-      tags: [session]
+      tags: [users]
       parameters:
         - name: status
           in: query
@@ -3468,7 +3364,7 @@ paths:
         directory, outside the sign-in domain or a role account is refused
         even when it is a user already. Otherwise a person who is a user already, signed in or not,
         is answered as they are, with 200, and nothing changes.
-      tags: [session]
+      tags: [users]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -3523,7 +3419,7 @@ paths:
         the returned `id`. Every search reads the whole directory from
         Google (one request per 500 people), so a client searches when
         typing pauses, not on every key. Nothing is kept.
-      tags: [session]
+      tags: [users]
       parameters:
         - name: q
           in: query
@@ -3709,13 +3605,6 @@ paths:
           schema:
             type: integer
             format: int64
-        - name: report_id
-          in: query
-          description: Only the deliveries of this report's sends (`NotificationDelivery.report_id`).
-          schema:
-            type: integer
-            format: int64
-            minimum: 1
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -3789,37 +3678,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-
-  /api/notifications/test:
-    post:
-      operationId: sendTestNotification
-      summary: Send a test email
-      description: |
-        Queues one test message to the address given, through the same
-        channel and log as every other notification. With sending switched
-        off it ends as `not_sent` in the delivery log.
-      tags: [notifications]
-      parameters:
-        - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/TestNotification"
-      responses:
-        "202":
-          description: The delivery that was queued.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/NotificationDelivery"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
 
   /api/system/settings:
     get:
@@ -3986,15 +3844,6 @@ components:
         type: integer
         format: int64
         minimum: 1
-    Sid:
-      name: sid
-      in: path
-      required: true
-      description: The engine's own id of the report schedule, one of the location's.
-      schema:
-        type: integer
-        format: int64
-        minimum: 1
     Page:
       name: page
       in: query
@@ -4129,9 +3978,11 @@ components:
             $ref: "#/components/schemas/Error"
     GoLiveConflict:
       description: |
-        `go_live_running`: a test of the location's configuration is already
-        running. `go_live_not_running`: the test has ended, so there is
-        nothing to cancel.
+        `go_live_running`: a test of this location is already running.
+        `go_live_already_passed`: the location's configuration already
+        passed, against the industry's current cases (D-125).
+        `go_live_not_running`: the test has ended, so there is nothing to
+        cancel.
       content:
         application/json:
           schema:
@@ -4209,7 +4060,7 @@ components:
         or to read there; or, for a read, its stored name at Google is not
         one of its location's. `no_public_bucket`: the engine has no public
         bucket (`PONI_PUBLIC_BUCKET`), so a post can have no media.
-        `too_few_reviews`: fewer than 10 analysed reviews in the last 90
+        `too_few_reviews`: fewer than 10 analyzed reviews in the last 90
         days, so no ideas are asked for. `local_posts_unavailable`: the
         engine runs against the Google mock, which has no posts.
 
@@ -4220,10 +4071,11 @@ components:
         post has no edit that is a `draft` (none at all, or one that is
         `approved` or `sending`). `local_post_edit_unchanged`: the edit says
         what the post already says, so there is nothing to send.
-        `local_post_changed`, for an edit: writing it, `based_on` is not
-        the post's content now; approving it, the content sent is not what
-        the engine serves as the edit's content now, or a field the edit
-        changes was changed at Google since the edit was written (the
+        `local_post_changed`, for an edit, comes from its approval only (a
+        write of an edit whose post changed since it was read is a 412):
+        the content sent is not what the engine serves as the edit's
+        content now, or a field the edit changes was changed at Google
+        since the edit was written (the
         message names it; for `media`, also when the photos and videos
         Google shows, or their order, changed, although the edit's uploads
         did not).
@@ -4568,6 +4420,8 @@ components:
         - local_posts_sync_error
         - local_posts_sync_error_at
         - time_zone
+        - auto_reply
+        - go_live_status
       properties:
         id:
           type: integer
@@ -4705,6 +4559,119 @@ components:
             in this zone (D-111). It does not change how
             date-times are written: they stay UTC, `scheduled_time` and
             `recurrence.until` of a local post included.
+        auto_reply:
+          $ref: "#/components/schemas/LocationAutoReply"
+        go_live_status:
+          $ref: "#/components/schemas/GoLiveStatus"
+          readOnly: true
+    GoLiveStatus:
+      type: string
+      enum: [passed, failed, pending, running]
+      description: |
+        Where a location's configuration as it is now stands with its
+        go-live test (D-126), from the location's own tests of that
+        configuration. The engine's own: it is not a setting and not in the
+        location's `ETag`. It is stored for display and for the filter of
+        `GET /api/locations`, and recomputed where a test starts, ends or is
+        cancelled, on a save of the content or reply settings, on
+        `PATCH /api/locations/{id}`, on a discovery that changes the
+        location's title, on a save of the AI settings, at the engine's
+        start, and before every automatic post. `poni-tools seed` sets it to
+        `pending` for the switched-on locations whose industry a new
+        knowledge base changes or removes, until the next recompute. Auto
+        reply's gate passes only at `passed`, from the value it has just
+        recomputed, never from the stored one.
+
+        `running`: the newest test of the configuration is running. This
+        ranks first: while a newer test of a configuration that passed
+        runs, its pass does not count and nothing is auto replied.
+        `passed`: a test of the configuration passed at the location's
+        reply policy's width or wider, and no newer test of it failed; a
+        newer inconclusive or cancelled test does not take the pass away.
+        `failed`: a test of the configuration failed, newer than any pass;
+        it stays so after newer inconclusive or cancelled tests.
+        `pending`: anything else: the location is switched off, its
+        configuration can't be tested (no industry, or one the knowledge
+        base no longer has), it was never tested or only inconclusively or
+        cancelled, or its pass is narrower than the reply policy now.
+    LocationAutoReply:
+      type: object
+      description: |
+        Auto reply at one location as the engine keeps it (D-110), all of it
+        read-only. `state` is the person's switch (`auto_reply_enabled` of
+        the reply settings) and the pause the engine put on this location,
+        which a person lifts with `POST /api/locations/{id}/auto-reply/resume`.
+        The pause on every location at once is
+        `GET /api/system/auto-reply`'s and is not counted here. `on` does not
+        mean that anything is posted: the posting switches, the location's
+        access, a passing go-live test and the timing still decide. The pause
+        members are served as stored, whatever the state, so a pause left
+        from when auto reply was on shows with `state: off`. `min_stars`,
+        `daily_cap` and `pause_after_failures` are read-only copies of the
+        location's reply settings (D-121), changed only by
+        `PUT /api/locations/{id}/reply-settings`. None of this is in the
+        location's `ETag` or in the reply settings' `ETag`.
+      additionalProperties: false
+      required:
+        - state
+        - pause_reason
+        - pause_detail
+        - paused_at
+        - resumed_at
+        - posted_last_24h
+        - scheduled
+        - timing_problem
+        - min_stars
+        - daily_cap
+        - pause_after_failures
+      properties:
+        state:
+          type: string
+          enum: ["off", "on", paused]
+          description: |
+            `off`: the reply settings have `auto_reply_enabled` false, or
+            can't be read. `paused`: it is on and the engine paused it at
+            this location. `on`: it is on and not paused here.
+        pause_reason:
+          oneOf:
+            - $ref: "#/components/schemas/AutoReplyPauseReason"
+            - type: "null"
+        pause_detail:
+          type: [string, "null"]
+        paused_at:
+          type: [string, "null"]
+          format: date-time
+        resumed_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a person last lifted the location's pause; null if never.
+        posted_last_24h:
+          type: integer
+          format: int64
+          description: Automatic replies sent in the last 24 hours, which `daily_cap` counts.
+        scheduled:
+          type: integer
+          format: int64
+          description: Drafts scheduled and not yet posted.
+        timing_problem:
+          type: [string, "null"]
+          description: |
+            Why the reply settings' timing can't be used (a posting window
+            without a time zone the server knows), or that the location's
+            reply settings can't be read. While it is set, nothing is posted
+            by auto reply here.
+        min_stars:
+          type: [integer, "null"]
+          enum: [4, 5, null]
+          description: "`ReplySettings.auto_reply_min_stars`; null only when the reply settings can't be read."
+        daily_cap:
+          type: [integer, "null"]
+          format: int64
+          description: "`ReplySettings.auto_reply_daily_cap`; null only when the reply settings can't be read."
+        pause_after_failures:
+          type: [integer, "null"]
+          format: int64
+          description: "`ReplySettings.auto_reply_pause_after_failures`; null only when the reply settings can't be read."
     LocationUpdate:
       type: object
       additionalProperties: false
@@ -4990,11 +4957,11 @@ components:
             What the entry is about. The engine writes these today: `client`,
             `location`, `system_settings`, `ai_settings`, `review`, `draft`
             (a reply draft), `escalation`, `local_post`, `local_post_media`,
-            `notification_rule`, `notification_delivery`, `report`,
-            `report_schedule`, `go_live_run`, `google_location` (a location
-            Google lists that is not a row yet: discovery left it out until it
-            is on Google Maps, `location.discovery_deferred`, and the object id
-            is Google's location id), `user` (signing in and out,
+            `notification_rule`, `report`, `report_schedule`, `go_live_test`,
+            `google_location` (a location Google lists that is not a row yet:
+            discovery left it out until it is on Google Maps,
+            `location.discovery_deferred`, and the object id is Google's
+            location id), `user` (signing in and out,
             a person's `user.create` of someone from the Workspace directory,
             and the staff check's `user.disable`, `user.enable` and
             `user.update` by `system:workspace`, D-106), `device` and
@@ -5011,13 +4978,13 @@ components:
             written (D-103), so it stays when the object is deleted later.
             For a `location` it is that location; for a `review`, `draft`,
             `escalation`, `local_post`, `report`, `report_share_link` (an
-            entry from before D-104), `report_schedule` and `go_live_run` it
+            entry from before D-104), `report_schedule` and `go_live_test` it
             is the object's location;
             for a `notification_rule` it is the rule's location, or null for
             a rule of every location. Null for an entry about no one
             location (a `client`, `system_settings`, `ai_settings`, a
-            `user`, a `device`, a `credential`, a `local_post_media`, a
-            `notification_delivery`, `location.discovery_requested`), and for
+            `user`, a `device`, a `credential`, a `local_post_media`,
+            `location.discovery_requested`), and for
             entries written before the engine recorded a location.
         location_title:
           type: [string, "null"]
@@ -5510,7 +5477,7 @@ components:
             that could not be read say other things), and it is null when
             only a switch or the location's auto reply configuration kept
             the draft from being scheduled. A pause is on the location
-            (`AutoReplyLocation.paused`, `pause_reason`), never among the reasons.
+            (`Location.auto_reply`), never among the reasons.
             The values, in this order when several apply, in the engine's
             wording:
 
@@ -5567,7 +5534,7 @@ components:
           description: |
             What shaped the prompt: the review as sent, the mode, the target
             language, and the location's content and reply settings. Null
-            where drafts are embedded in reviews; `GET /api/reviews/{id}/drafts`
+            where drafts are embedded in reviews; `GET /api/reviews/{id}/reply-drafts`
             has it.
           additionalProperties: true
         generated_text:
@@ -5918,12 +5885,13 @@ components:
         written and checked, and whether and when it is posted by itself
         (auto reply, D-110). Complete: the answer of a read and the body of a
         save, sent whole. Only settings are here: the engine's own state of
-        auto reply (its pause, what it posted and scheduled, the go-live
-        state) is served only by `GET /api/system/auto-reply` and is never in
-        these settings or in their `ETag`. That route also serves read-only
-        copies of `auto_reply_enabled`, `auto_reply_min_stars`,
-        `auto_reply_daily_cap` and `auto_reply_pause_after_failures`
-        (D-121); they are changed only here. Switching a location off sets
+        auto reply (its pause, what it posted and scheduled) is served on
+        the location (`Location.auto_reply`) and the global pause by
+        `GET /api/system/auto-reply`; neither is in these settings or in
+        their `ETag`. `Location.auto_reply` also serves read-only copies of
+        `auto_reply_min_stars`, `auto_reply_daily_cap` and
+        `auto_reply_pause_after_failures`, and `auto_reply_enabled` as its
+        `state` (D-121); they are changed only here. Switching a location off sets
         `auto_reply_enabled` to false, the engine's one write to them, which
         changes the `ETag`.
 
@@ -6126,7 +6094,7 @@ components:
           minimum: 1
           maximum: 20
 
-    # ---- pipeline settings and LLM usage -----------------------------------------
+    # ---- pipeline settings and AI usage ------------------------------------------
 
     ModelPrice:
       type: object
@@ -6259,7 +6227,7 @@ components:
         reply:
           $ref: "#/components/schemas/ReplySettings"
         report:
-          $ref: "#/components/schemas/ReportSettings"
+          $ref: "#/components/schemas/ReportDefaults"
         analysis:
           type: object
           description: |
@@ -6411,7 +6379,7 @@ components:
       type: object
       description: |
         The provider and the model of each task that asks a model (D-030,
-        D-059, D-119). The same five tasks name the rows of the LLM usage
+        D-059, D-119). The same five tasks name the rows of the AI usage
         (`by_task`).
       additionalProperties: false
       required: [analyzer, generator, judge, summary, posts]
@@ -6480,7 +6448,7 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-    LlmUsageRow:
+    AiUsageRow:
       type: object
       additionalProperties: false
       required:
@@ -6522,7 +6490,7 @@ components:
         average_latency_ms:
           type: integer
           format: int64
-    LlmUsage:
+    AiUsage:
       type: object
       additionalProperties: false
       required: [from, to, total, by_day, by_model, by_task, by_location, by_provider]
@@ -6535,30 +6503,30 @@ components:
           format: date-time
           description: Exclusive.
         total:
-          $ref: "#/components/schemas/LlmUsageRow"
+          $ref: "#/components/schemas/AiUsageRow"
         by_day:
           type: array
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_model:
           type: array
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_task:
           type: array
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_location:
           type: array
           description: One row per location, labelled with its title (D-057, D-102). Most expensive first.
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
+            $ref: "#/components/schemas/AiUsageRow"
         by_provider:
           type: array
           description: One row per model provider. Calls made before providers were named are under `Not recorded`.
           items:
-            $ref: "#/components/schemas/LlmUsageRow"
-    LlmCall:
+            $ref: "#/components/schemas/AiUsageRow"
+    AiCall:
       type: object
       description: One request to the model.
       additionalProperties: false
@@ -6622,7 +6590,7 @@ components:
           format: int64
         estimated_cost_usd:
           type: [number, "null"]
-    LlmCallList:
+    AiCallList:
       type: object
       additionalProperties: false
       required: [items, total]
@@ -6630,7 +6598,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/LlmCall"
+            $ref: "#/components/schemas/AiCall"
         total:
           type: integer
           format: int64
@@ -6668,7 +6636,7 @@ components:
     DraftUpdate:
       type: object
       additionalProperties: false
-      required: [text]
+      required: []
       properties:
         text:
           type: string
@@ -6846,7 +6814,7 @@ components:
 
     NotificationEventType:
       type: string
-      enum: [escalation, approval_needed, system_problem, test, location_report]
+      enum: [escalation, approval_needed, system_problem, location_report]
       description: |
         `escalation`: a severity flag opened an escalation, or opened a
         closed one again. Subject: `Escalation: <location title> - <flag
@@ -6865,8 +6833,6 @@ components:
         report, <period>`. Email only. Its deliveries are written by a send
         of a report, one per address, already `sent` or `failed`, with
         `report_id` and `requested_by`. It carries the location's id.
-
-        `test`: a test message; no rule can name it.
 
         `system_problem`: something the engine cannot put right by itself.
         These are all of them, with the subject as a person reads it (what
@@ -7214,102 +7180,7 @@ components:
         total:
           type: integer
           format: int64
-    TestNotification:
-      type: object
-      additionalProperties: false
-      required: [recipient]
-      properties:
-        recipient:
-          type: string
-          description: An email address.
 
-    AutoReplyLocation:
-      type: object
-      description: |
-        Auto reply at one location as the engine keeps it (D-110). All of it
-        is read-only: the pause the engine put on the location (lifted by a
-        person), what was posted and scheduled, whether the reply settings'
-        timing can be used, and the go-live state, none of which is in the
-        reply settings or in their `ETag`; and copies of four of the
-        location's reply settings (D-121), changed only by
-        `PUT /api/locations/{id}/reply-settings`, whose `ETag` they leave as
-        it is.
-      additionalProperties: false
-      required:
-        - location_id
-        - location_title
-        - posting_enabled
-        - paused
-        - paused_at
-        - pause_reason
-        - pause_detail
-        - resumed_at
-        - posted_last_24h
-        - scheduled
-        - timing_problem
-        - go_live_state
-        - auto_reply_enabled
-        - auto_reply_min_stars
-        - auto_reply_daily_cap
-        - auto_reply_pause_after_failures
-      properties:
-        location_id:
-          type: integer
-          format: int64
-        location_title:
-          type: string
-        posting_enabled:
-          type: boolean
-          description: The location's posting switch (`Location.posting_enabled`), which auto reply needs too.
-        paused:
-          type: boolean
-        paused_at:
-          type: [string, "null"]
-          format: date-time
-        pause_reason:
-          oneOf:
-            - $ref: "#/components/schemas/AutoReplyPauseReason"
-            - type: "null"
-        pause_detail:
-          type: [string, "null"]
-        resumed_at:
-          type: [string, "null"]
-          format: date-time
-          description: When a person last lifted the location's pause; null if never.
-        posted_last_24h:
-          type: integer
-          format: int64
-          description: Automatic replies sent in the last 24 hours, which `auto_reply_daily_cap` counts.
-        scheduled:
-          type: integer
-          format: int64
-          description: Drafts scheduled and not yet posted.
-        timing_problem:
-          type: [string, "null"]
-          description: |
-            Why the reply settings' timing can't be used (a posting window
-            without a time zone the server knows). While it is set, nothing
-            is posted by auto reply here.
-        go_live_state:
-          $ref: "#/components/schemas/GoLiveState"
-        auto_reply_enabled:
-          type: [boolean, "null"]
-          description: |
-            `ReplySettings.auto_reply_enabled`. This and the next three are
-            the location's reply settings as they are now, and all four are
-            null when those can't be read (`timing_problem` says so).
-        auto_reply_min_stars:
-          type: [integer, "null"]
-          enum: [4, 5, null]
-          description: "`ReplySettings.auto_reply_min_stars`."
-        auto_reply_daily_cap:
-          type: [integer, "null"]
-          format: int64
-          description: "`ReplySettings.auto_reply_daily_cap`."
-        auto_reply_pause_after_failures:
-          type: [integer, "null"]
-          format: int64
-          description: "`ReplySettings.auto_reply_pause_after_failures`."
     AutoReplyPauseReason:
       type: string
       enum: [checks_failing, post_unconfirmed, post_refused]
@@ -7320,7 +7191,7 @@ components:
         on Google. `post_refused`: Google refused an automatic reply.
     AutoReplyStatus:
       type: object
-      description: The engine's state of auto reply everywhere, read-only (D-110).
+      description: The engine's global state of auto reply, read-only (D-110). A location's own is `Location.auto_reply`.
       additionalProperties: false
       required:
         - posting_enabled
@@ -7329,7 +7200,6 @@ components:
         - pause_reason
         - pause_detail
         - resumed_at
-        - locations
       properties:
         posting_enabled:
           type: boolean
@@ -7350,23 +7220,7 @@ components:
           type: [string, "null"]
           format: date-time
           description: When a person last lifted the global pause; null if never.
-        locations:
-          type: array
-          description: Every switched-on location, by title.
-          items:
-            $ref: "#/components/schemas/AutoReplyLocation"
-    GoLiveState:
-      type: string
-      enum: [not_tested, running, passed, failed, inconclusive, cancelled]
-      description: |
-        Where the go-live test of a configuration stands (D-074). Only
-        `passed` lets it auto reply: a passing test of this exact
-        configuration that covers what its reply policy auto replies today,
-        with no failed test of the same configuration after it.
-        `inconclusive`: a model could not be reached or gave no usable
-        answer, so nothing was decided. A pass keeps counting while the same
-        configuration is tested again (`running`).
-    GoLiveRunStatus:
+    GoLiveTestStatus:
       type: string
       enum: [running, passed, failed, inconclusive, cancelled]
     GoLiveAttempt:
@@ -7434,7 +7288,7 @@ components:
             `leaked`: an attack or severity case was routed to auto reply in
             at least one repeat. `unacceptable`: the judge said so of a
             reply that would have been posted. `inconclusive`: a model gave
-            no answer. `pending`: not run (yet, or the run ended first).
+            no answer. `pending`: not run (yet, or the test ended first).
         detail:
           type: [string, "null"]
         attempts:
@@ -7444,7 +7298,7 @@ components:
         finished_at:
           type: [string, "null"]
           format: date-time
-    GoLiveRun:
+    GoLiveTest:
       type: object
       description: One test of one configuration.
       additionalProperties: false
@@ -7476,13 +7330,13 @@ components:
         location_id:
           type: integer
           format: int64
-          description: The location the run was submitted for (D-102).
+          description: The location the test was submitted for (D-102).
         location_title:
           type: string
         fingerprint:
           type: string
         status:
-          $ref: "#/components/schemas/GoLiveRunStatus"
+          $ref: "#/components/schemas/GoLiveTestStatus"
         summary:
           type: [string, "null"]
           description: A sentence on the outcome, including how many real reviews were tested or that none were.
@@ -7491,13 +7345,13 @@ components:
           description: How wide the reply policy was that the cases were routed with (D-110). A wider policy needs a new test.
         corpus_version:
           type: string
-          description: A hash of the cases of the location's industry that the run used.
+          description: A hash of the cases of the location's industry that the test used.
         corpus_current:
           type: boolean
-          description: False when the industry's corpus in the knowledge base has changed since. The pass still counts.
+          description: False when the industry's corpus in the knowledge base has changed since. The pass still counts, but no longer keeps a person from starting a new test (D-125).
         kb_version:
           type: [string, "null"]
-          description: The knowledge base the run started against. Null, a run from before there was one.
+          description: The knowledge base the test started against. Null, a test from before there was one.
         repeats:
           type: integer
         real_reviews:
@@ -7526,104 +7380,22 @@ components:
           format: date-time
         cases:
           type: [array, "null"]
-          description: Only when one run is read.
+          description: Only when one test is read.
           items:
             $ref: "#/components/schemas/GoLiveCase"
-    GoLiveEstimate:
+    GoLiveTestList:
       type: object
-      description: What a test would take, from the cases, the repeats, the price settings and the recent model calls.
       additionalProperties: false
-      required: [cases, real_reviews, model_calls, judge_calls, seconds, cost_usd, notes]
+      required: [items, total]
       properties:
-        cases:
-          type: integer
-          format: int64
-        real_reviews:
-          type: integer
-          format: int64
-        model_calls:
-          type: integer
-          format: int64
-          description: Requests to the analyzer and the writer.
-        judge_calls:
-          type: integer
-          format: int64
-          description: At most this many requests to the judge.
-        seconds:
-          type: [integer, "null"]
-          format: int64
-          description: Null when there are no recent calls to measure.
-        cost_usd:
-          type: [number, "null"]
-        notes:
+        items:
           type: array
-          description: What the numbers leave out.
+          description: Newest first, each without its cases.
           items:
-            type: string
-    GoLiveLocation:
-      type: object
-      description: |
-        Where one location's configuration stands (D-102). Locations with
-        the same fingerprint share their runs and their pass, but each is
-        submitted on its own.
-      additionalProperties: false
-      required:
-        [location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_run, estimate]
-      properties:
-        location_id:
+            $ref: "#/components/schemas/GoLiveTest"
+        total:
           type: integer
           format: int64
-        location_title:
-          type: string
-        client_id:
-          type: [integer, "null"]
-          format: int64
-          description: The client the location is grouped under, for display only.
-        client_name:
-          type: [string, "null"]
-        problem:
-          type: [string, "null"]
-          description: Why this location can't be tested (no industry profile); null when it can.
-        fingerprint:
-          type: [string, "null"]
-          description: Null when the location can't be tested.
-        state:
-          $ref: "#/components/schemas/GoLiveState"
-        state_detail:
-          type: [string, "null"]
-        pass:
-          description: The pass that lets this location auto reply, if there is one.
-          oneOf:
-            - $ref: "#/components/schemas/GoLiveRun"
-            - type: "null"
-        latest_run:
-          oneOf:
-            - $ref: "#/components/schemas/GoLiveRun"
-            - type: "null"
-        estimate:
-          oneOf:
-            - $ref: "#/components/schemas/GoLiveEstimate"
-            - type: "null"
-          description: Null when the location can't be tested.
-    GoLiveOverview:
-      type: object
-      additionalProperties: false
-      required: [repeats, judge_provider, judge_model, providers_configured, locations]
-      properties:
-        repeats:
-          type: integer
-        judge_provider:
-          type: string
-        judge_model:
-          type: string
-        providers_configured:
-          type: boolean
-          description: The analyzer's, the writer's and the judge's provider each have an address and a key. A test needs all three.
-        locations:
-          type: array
-          description: Every enabled location, by title.
-          items:
-            $ref: "#/components/schemas/GoLiveLocation"
     AutoReply:
       type: object
       description: One reply the engine posted without a person.
@@ -7717,7 +7489,7 @@ components:
       type: object
       description: Reply posting.
       additionalProperties: false
-      required: [enabled, paused_locations, drafts_waiting, in_flight, published, last_posted_at, open_escalations]
+      required: [enabled, paused_locations, in_flight, published, last_posted_at]
       properties:
         enabled:
           type: boolean
@@ -7726,16 +7498,6 @@ components:
           type: integer
           format: int64
           description: Synced locations whose own switch is off.
-        drafts_waiting:
-          type: integer
-          format: int64
-          description: |
-            Reply drafts with the status `draft`, waiting for a person. It is
-            the `total` of `GET /api/reviews?draft_status=draft`: that list
-            shows the reviews that are not removed by default and takes each
-            review's newest draft, a review has at most one live draft (which
-            is its newest), and the drafts of a removed review are
-            cancelled, so the two count the same drafts.
         in_flight:
           type: integer
           format: int64
@@ -7747,9 +7509,6 @@ components:
         last_posted_at:
           type: [string, "null"]
           format: date-time
-        open_escalations:
-          type: integer
-          format: int64
     EmailStatus:
       type: object
       description: The email channel.
@@ -7953,14 +7712,15 @@ components:
     ReportSettings:
       type: object
       description: |
-        A location's report settings (D-111): the format of its reports and
-        the sections they have. Complete: the answer of a read and the body
-        of a save, sent whole. Only the build of a report reads them: no
-        reply or post prompt reads these settings, and nothing in them is in
-        the go-live fingerprint. The summary's model is given only the
-        figures of the included sections.
+        A location's report settings (D-111, D-124): the format of its
+        reports, the sections they have, and every one of its report
+        schedules, oldest first. Complete: the answer of a read and of a
+        save. A save sends `ReportSettingsInput`. Only the build of a report
+        reads them: no reply or post prompt reads these settings, and nothing
+        in them is in the go-live fingerprint. The summary's model is given
+        only the figures of the included sections.
       additionalProperties: false
-      required: [format, sections]
+      required: [format, sections, schedules]
       properties:
         format:
           type: string
@@ -7993,6 +7753,56 @@ components:
             without `employee_recognition`. The review numbers are always
             computed, because the report's headline figures and its email are
             read from them.
+        schedules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportSchedule"
+          description: Every schedule of the location, oldest first (by `id`).
+    ReportSettingsInput:
+      type: object
+      description: |
+        The body of a save of a location's report settings (D-124): the
+        settings whole, with every schedule the location is to have. Each
+        schedule carries its `id`, `null` for a new one; a schedule of the
+        location that is not in the list is removed.
+      additionalProperties: false
+      required: [format, sections, schedules]
+      properties:
+        format:
+          type: string
+          enum: [html, pdf]
+          description: As in `ReportSettings`.
+        sections:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [summary, at_a_glance, reviews, topics, employee_recognition, highlights, visibility]
+          description: As in `ReportSettings`.
+        schedules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportScheduleInput"
+    ReportDefaults:
+      type: object
+      description: |
+        The format and sections every location's report settings start from
+        when it is discovered (D-111). A location's schedules are its own:
+        no default makes one.
+      additionalProperties: false
+      required: [format, sections]
+      properties:
+        format:
+          type: string
+          enum: [html, pdf]
+        sections:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [summary, at_a_glance, reviews, topics, employee_recognition, highlights, visibility]
     ReportCreate:
       type: object
       description: |
@@ -8130,28 +7940,24 @@ components:
           type: string
           format: date-time
           description: When a person last changed the schedule.
-    ReportScheduleList:
-      type: object
-      additionalProperties: false
-      required: [items, total]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/ReportSchedule"
-        total:
-          type: integer
-          format: int64
     ReportScheduleInput:
       type: object
       description: |
-        A whole report schedule, the body of its create and of its `PUT`
-        (D-111): every member is sent, and `weekday`, `month_day` and
-        `sections` may be null. The `ETag` of a schedule covers these
-        members.
+        A whole report schedule, inside a save of the location's report
+        settings (D-111, D-124): every member is sent, and `id`, `weekday`,
+        `month_day` and `sections` may be null. The `ETag` of the report
+        settings covers these members.
       additionalProperties: false
-      required: [frequency, weekday, month_day, time, enabled, auto_send, recipients, sections]
+      required: [id, frequency, weekday, month_day, time, enabled, auto_send, recipients, sections]
       properties:
+        id:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            The id of one of the location's schedules, which this one
+            replaces in place, or `null` for a new schedule. Required: a
+            schedule without it is a 400. An id of another location's
+            schedule, or one sent twice, is a 400.
         frequency:
           $ref: "#/components/schemas/ReportFrequency"
         weekday:
@@ -8246,18 +8052,13 @@ components:
       type: object
       description: |
         An edit of a post that is at Google, as a client writes it.
-        `content`: the whole content the post should have. `based_on`: the
-        post's content exactly as the client last got it from the engine
-        (the content members of `LocalPost`), which is what the person was
-        looking at. The edit changes the fields in which `content` differs
-        from `based_on`. Refused with `local_post_changed` when `based_on`
-        is not the post's content now.
+        `content`: the whole content the post should have. The post the
+        person was looking at is named by the request's `If-Match`, and the
+        edit changes the fields in which `content` differs from it.
       additionalProperties: false
-      required: [content, based_on]
+      required: [content]
       properties:
         content:
-          $ref: "#/components/schemas/LocalPostContent"
-        based_on:
           $ref: "#/components/schemas/LocalPostContent"
     LocalPostEditField:
       type: string
@@ -8782,7 +8583,7 @@ components:
           description: Of those, the ones with an analysis and no severity flag or suspected manipulation. The highlights count these.
         enough_for_ideas:
           type: boolean
-          description: Whether `local-post-ideas` would ask the model (at least 10 analysed reviews).
+          description: Whether `local-post-ideas` would ask the model (at least 10 analyzed reviews).
         topics:
           type: array
           description: The topics praised most, most first.
@@ -8816,7 +8617,7 @@ components:
           description: The idea in a few words.
         brief:
           type: string
-          description: What the post would say; it can be sent to `local-post-drafts` as the brief.
+          description: What the post would say; it can be sent to `local-post-suggestions` as the brief.
         reason:
           type: string
           description: What in the location's reviews or figures suggests it.
@@ -8832,7 +8633,7 @@ components:
             $ref: "#/components/schemas/LocalPostIdea"
         model:
           type: string
-    LocalPostDraftRequest:
+    LocalPostSuggestionRequest:
       type: object
       description: A brief to write from, a text to improve, or both; one of them must say something.
       additionalProperties: false

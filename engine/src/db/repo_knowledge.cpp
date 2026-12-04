@@ -141,13 +141,6 @@ KnowledgeDefaults knowledge_defaults(pqxx::transaction_base& tx) {
             .analysis = object_or_empty(rows[0][3])};
 }
 
-std::optional<model::ModelPrice> model_price(pqxx::transaction_base& tx, const std::string& model) {
-    const auto rows = tx.exec("SELECT input_per_mtok::float8, output_per_mtok::float8 FROM kb_model_prices WHERE model = $1",
-                              pqxx::params{model});
-    if (rows.empty()) return std::nullopt;
-    return model::ModelPrice{.input_per_mtok = rows[0][0].as<double>(), .output_per_mtok = rows[0][1].as<double>()};
-}
-
 // ---- for the dashboard ------------------------------------------------------------------
 
 model::Knowledge knowledge(pqxx::transaction_base& tx) {

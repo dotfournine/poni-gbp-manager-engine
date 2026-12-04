@@ -42,8 +42,8 @@ import { parse } from "yaml";
 
 const baseUrl = (process.env.PONI_API_BASE_URL ?? "http://127.0.0.1:8080").replace(/\/$/, "");
 const requireData = process.env.PONI_CONTRACT_REQUIRE_DATA === "1";
-// The finished go-live run contract-seed.sql inserts under a fixed id: no configuration shows its made-up fingerprint.
-const SEEDED_GO_LIVE_RUN = 900000001;
+// The finished go-live test contract-seed.sql inserts under a fixed id: no configuration shows its made-up fingerprint.
+const SEEDED_GO_LIVE_TEST = 900000001;
 const specPath = fileURLToPath(new URL("../openapi.yaml", import.meta.url));
 const spec = parse(readFileSync(specPath, "utf8"));
 
@@ -199,6 +199,8 @@ async function etagOf(path) {
 const ifMatch = (etag) => ({ "if-match": etag });
 // A tag no stored thing has: what a client sends back after someone else changed the thing.
 const staleTag = `"${"0".repeat(64)}"`;
+// A schedule of the report settings as their PUT sends it (D-124): without what only the engine sets.
+const scheduleInput = ({ location_id, location_title, last_run_on, created_at, updated_at, ...input }) => input;
 // A change of `path` without If-Match is a 428, and with a tag that is not the stored one a 412; neither changes anything (D-108).
 async function expectGuarded(specPath, method, path, body) {
   const without = await call(method, path, { body });
@@ -346,19 +348,19 @@ try {
       let copyPath;
       try {
         const edited = { ...content, summary: "Written by check-contract.mjs, then edited.", call_to_action: { action_type: "call", url: null } };
-        await expectGuarded("/api/local-posts/{id}", "PUT", path, edited);
-        const saved = await call("PUT", path, { body: edited, headers: ifMatch(await etagOf(path)) });
-        check(`PUT ${path}`, "/api/local-posts/{id}", "PUT", saved);
+        await expectGuarded("/api/local-posts/{id}/content", "PUT", `${path}/content`, edited);
+        const saved = await call("PUT", `${path}/content`, { body: edited, headers: ifMatch(await etagOf(path)) });
+        check(`PUT ${path}/content`, "/api/local-posts/{id}/content", "PUT", saved);
         if (saved.status === 200) {
           // The first content is not the stored content any more; the stored one meets the switch.
           await refusedApproval(`POST ${path}/approve (content changed)`, "/api/local-posts/{id}/approve", `${path}/approve`, content, "local_post_changed");
           await refusedApproval(`POST ${path}/approve (posting is off)`, "/api/local-posts/{id}/approve", `${path}/approve`, edited, "posting_disabled");
         } else {
-          fail(`PUT ${path}`, `expected 200, got ${saved.status}: no approval is tried`);
+          fail(`PUT ${path}/content`, `expected 200, got ${saved.status}: no approval is tried`);
         }
         check(`POST ${path}/reject`, "/api/local-posts/{id}/reject", "POST", await call("POST", `${path}/reject`, { body: { reason: "Only a check." } }));
         check(`POST ${path}/reject (again)`, "/api/local-posts/{id}/reject", "POST", await call("POST", `${path}/reject`));
-        check(`PUT ${path} (rejected)`, "/api/local-posts/{id}", "PUT", await call("PUT", path, { body: edited, headers: ifMatch(await etagOf(path)) }));
+        check(`PUT ${path}/content (rejected)`, "/api/local-posts/{id}/content", "PUT", await call("PUT", `${path}/content`, { body: edited, headers: ifMatch(await etagOf(path)) }));
         // Only the refusal: the check never asks for a post at Google to be deleted.
         check(`POST ${path}/remove (not at Google)`, "/api/local-posts/{id}/remove", "POST", await call("POST", `${path}/remove`));
         // The same for a read of one post (D-114): a draft has no name at Google, so nothing is asked of Google.
@@ -424,8 +426,9 @@ try {
   } else {
     const path = `/api/local-posts/${seededPost.id}/edit`;
     const content = Object.fromEntries(["topic_type", "summary", "language_code", "call_to_action", "event", "offer", "media_ids", "scheduled_time"].map((name) => [name, seededPost[name]]));
-    // An edit says what the post should say and what the person was looking at: the post's content as just read.
-    const written = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs." }, based_on: content } });
+    // An edit says what the post should say, against the ETag of the post the person was looking at (D-108).
+    const tag = await etagOf(`/api/local-posts/${seededPost.id}`);
+    const written = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs." } }, headers: ifMatch(tag) });
     try {
       check(`PUT ${path}`, "/api/local-posts/{id}/edit", "PUT", written);
       // Against the Google mock the answer is the 409 `local_posts_unavailable`, and there is no edit to go on with.
@@ -435,14 +438,13 @@ try {
         check(`GET /api/local-posts/${seededPost.id} (with an edit)`, "/api/local-posts/{id}", "GET", await call("GET", `/api/local-posts/${seededPost.id}`));
         check("GET /api/local-posts (one with an edit)", "/api/local-posts", "GET", await call("GET", "/api/local-posts?per_page=100"));
         // An edit does not change when Google publishes a post: a 400 that names the member.
-        const moved = await call("PUT", path, { body: { content: { ...content, scheduled_time: content.scheduled_time === null ? "2031-01-01T00:00:00Z" : null }, based_on: content } });
+        if (written.response.headers.get("etag") !== tag) fail(`PUT ${path}`, "a stored edit answered with another ETag than the post's");
+        const moved = await call("PUT", path, { body: { content: { ...content, scheduled_time: content.scheduled_time === null ? "2031-01-01T00:00:00Z" : null } }, headers: ifMatch(tag) });
         check(`PUT ${path} (another time)`, "/api/local-posts/{id}/edit", "PUT", moved);
         if (moved.status !== 400 || !moved.json?.error?.message?.includes("scheduled_time")) fail(`PUT ${path} (another time)`, `expected a 400 that names scheduled_time, got ${moved.status}: ${moved.text.slice(0, 200)}`);
-        // Written from a post that is not the post as it is now: refused, and nothing is stored.
-        const stale = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs, from a stale page." }, based_on: { ...content, summary: "What the post said once." } } });
-        check(`PUT ${path} (the post changed since)`, "/api/local-posts/{id}/edit", "PUT", stale);
-        if (stale.status !== 409 || stale.json?.error?.code !== "local_post_changed") fail(`PUT ${path} (the post changed since)`, `expected the refusal local_post_changed, got ${stale.status}: ${stale.text.slice(0, 200)}`);
-        const replaced = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs, then replaced." }, based_on: content } });
+        // Without the post's tag, or written from a post that is not the post as it is now: refused, and nothing is stored.
+        await expectGuarded("/api/local-posts/{id}/edit", "PUT", path, { content: { ...content, summary: "Edited by check-contract.mjs, from a stale page." } });
+        const replaced = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs, then replaced." } }, headers: ifMatch(tag) });
         check(`PUT ${path} (replaced)`, "/api/local-posts/{id}/edit", "PUT", replaced);
         if (replaced.status === 200) {
           // The content of the edit that was replaced is not the stored edit any more; the stored one meets the switch.
@@ -465,7 +467,7 @@ try {
     }
   }
   const onlyACheck = { topic_type: "standard", summary: "Only a check.", language_code: "en", call_to_action: null, event: null, offer: null, media_ids: [], scheduled_time: null };
-  check("PUT /api/local-posts/0/edit", "/api/local-posts/{id}/edit", "PUT", await call("PUT", "/api/local-posts/0/edit", { body: { content: onlyACheck, based_on: onlyACheck } }));
+  check("PUT /api/local-posts/0/edit", "/api/local-posts/{id}/edit", "PUT", await call("PUT", "/api/local-posts/0/edit", { body: { content: onlyACheck } }));
   check("DELETE /api/local-posts/0/edit", "/api/local-posts/{id}/edit", "DELETE", await call("DELETE", "/api/local-posts/0/edit"));
   check("POST /api/local-posts/0/edit/approve", "/api/local-posts/{id}/edit/approve", "POST", await call("POST", "/api/local-posts/0/edit/approve", { body: { topic_type: "standard", summary: "Only a check.", language_code: "en", call_to_action: null, event: null, offer: null, media_ids: [], scheduled_time: null } }));
   // The help with writing a post. The highlights are counted from the database. The check never asks the
@@ -474,11 +476,11 @@ try {
   if (location) {
     const path = `/api/locations/${location.id}`;
     check(`GET ${path}/review-highlights`, "/api/locations/{id}/review-highlights", "GET", await call("GET", `${path}/review-highlights`));
-    check(`POST ${path}/local-post-drafts (nothing to write from)`, "/api/locations/{id}/local-post-drafts", "POST", await call("POST", `${path}/local-post-drafts`, { body: { topic_type: "standard", language_code: "en", brief: "", summary: "", title: null } }));
+    check(`POST ${path}/local-post-suggestions (nothing to write from)`, "/api/locations/{id}/local-post-suggestions", "POST", await call("POST", `${path}/local-post-suggestions`, { body: { topic_type: "standard", language_code: "en", brief: "", summary: "", title: null } }));
   }
   check("GET /api/locations/0/review-highlights", "/api/locations/{id}/review-highlights", "GET", await call("GET", "/api/locations/0/review-highlights"));
   check("POST /api/locations/0/local-post-ideas", "/api/locations/{id}/local-post-ideas", "POST", await call("POST", "/api/locations/0/local-post-ideas"));
-  check("POST /api/locations/0/local-post-drafts", "/api/locations/{id}/local-post-drafts", "POST", await call("POST", "/api/locations/0/local-post-drafts", { body: { topic_type: "standard", language_code: "en", brief: "Only a check.", summary: "", title: null } }));
+  check("POST /api/locations/0/local-post-suggestions", "/api/locations/{id}/local-post-suggestions", "POST", await call("POST", "/api/locations/0/local-post-suggestions", { body: { topic_type: "standard", language_code: "en", brief: "Only a check.", summary: "", title: null } }));
   // Not an image: refused before anything is stored (or, without a public bucket, because there is none).
   check("POST /api/local-post-media (not an image)", "/api/local-post-media", "POST", await call("POST", "/api/local-post-media", { body: "not an image" }));
   // The first bytes of a video file and nothing a length or a size could be read from (D-090): refused the same way.
@@ -507,7 +509,7 @@ try {
   }
   const drafted = (await call("GET", "/api/reviews?has_draft=true&status=all&per_page=1")).json?.items?.[0];
   if (drafted) {
-    check(`GET /api/reviews/${drafted.id}/drafts`, "/api/reviews/{id}/drafts", "GET", await call("GET", `/api/reviews/${drafted.id}/drafts`));
+    check(`GET /api/reviews/${drafted.id}/reply-drafts`, "/api/reviews/{id}/reply-drafts", "GET", await call("GET", `/api/reviews/${drafted.id}/reply-drafts`));
     if (!drafted.analysis || !drafted.draft) fail("GET /api/reviews?has_draft=true", "the review carries no analysis or no draft");
   } else if (requireData) {
     fail("GET /api/reviews?has_draft=true", "no drafted review to check; was the seed applied?");
@@ -561,8 +563,10 @@ try {
     },
     {
       // Only html until PDF reports exist; the 400s carry a current If-Match, since the header and the tag are
-      // checked before the change's own limits (D-108 point 3).
+      // checked before the change's own limits (D-108 point 3). The document carries the location's schedules (D-124),
+      // sent without what only the engine sets in each.
       name: "report-settings",
+      input: (json) => ({ ...json, schedules: (json?.schedules ?? []).map(scheduleInput) }),
       change: (b) => ({ ...b, sections: ["summary", "reviews"] }),
       changed: (json) => json?.sections?.join(",") === "summary,reviews",
       outside: (b) => ({ ...b, format: "pdf" }),
@@ -584,7 +588,7 @@ try {
       fail(`GET ${path}`, `every location has its ${bundle.name} with an ETag, got ${stored.status}: ${stored.text.slice(0, 200)}`);
       continue;
     }
-    const original = stored.json;
+    const original = bundle.input ? bundle.input(stored.json) : stored.json;
     const save = async (what, body, expected) => {
       const got = await call("PUT", path, { body, headers: ifMatch(await etagOf(path)) });
       check(`PUT ${path} (${what})`, settingsSpec, "PUT", got);
@@ -612,9 +616,9 @@ try {
   if (aiUnchanged.response.headers.get("etag") !== aiTag) fail("PATCH /api/ai/settings (no change)", "a change that changes nothing answered with another ETag");
   check("PATCH /api/ai/settings (bad value)", "/api/ai/settings", "PATCH", await call("PATCH", "/api/ai/settings", { body: { batch_size: 1000 }, headers: ifMatch(aiTag) }));
   await expectGuarded("/api/ai/settings", "PATCH", "/api/ai/settings", {});
-  check("GET /api/llm/usage?from&to", "/api/llm/usage", "GET", await call("GET", "/api/llm/usage?from=2026-01-01&to=2026-12-31"));
-  check("GET /api/llm/calls?per_page=5", "/api/llm/calls", "GET", await call("GET", "/api/llm/calls?per_page=5"));
-  expectStatus("GET /api/llm/usage?from=nonsense", await call("GET", "/api/llm/usage?from=nonsense"), 400, "invalid_request");
+  check("GET /api/ai/usage?from&to", "/api/ai/usage", "GET", await call("GET", "/api/ai/usage?from=2026-01-01&to=2026-12-31"));
+  check("GET /api/ai/calls?per_page=5", "/api/ai/calls", "GET", await call("GET", "/api/ai/calls?per_page=5"));
+  expectStatus("GET /api/ai/usage?from=nonsense", await call("GET", "/api/ai/usage?from=nonsense"), 400, "invalid_request");
 
   // Phase 3: the approval queue, escalations, notifications and the switches.
   // The check never posts a reply: it approves only to see the refusal, and
@@ -625,16 +629,16 @@ try {
   check("PATCH /api/system/settings (bad value)", "/api/system/settings", "PATCH", await call("PATCH", "/api/system/settings", { body: { posting_enabled: "yes" } }));
   await expectGuarded("/api/system/settings", "PATCH", "/api/system/settings", {});
   if (drafted?.draft) {
-    const path = `/api/drafts/${drafted.draft.id}`;
+    const path = `/api/reply-drafts/${drafted.draft.id}`;
     const draft = await call("GET", path);
-    check(`GET ${path}`, "/api/drafts/{id}", "GET", draft);
-    check(`PATCH ${path}`, "/api/drafts/{id}", "PATCH", await call("PATCH", path, { body: { text: draft.json?.text ?? "x" }, headers: ifMatch(await etagOf(path)) }));
-    await expectGuarded("/api/drafts/{id}", "PATCH", path, { text: draft.json?.text ?? "x" });
-    check(`POST ${path}/reject (no reason)`, "/api/drafts/{id}/reject", "POST", await call("POST", `${path}/reject`, { body: {} }));
-    check(`POST ${path}/regenerate (no instructions)`, "/api/drafts/{id}/regenerate", "POST", await call("POST", `${path}/regenerate`, { body: {} }));
+    check(`GET ${path}`, "/api/reply-drafts/{id}", "GET", draft);
+    check(`PATCH ${path}`, "/api/reply-drafts/{id}", "PATCH", await call("PATCH", path, { body: { text: draft.json?.text ?? "x" }, headers: ifMatch(await etagOf(path)) }));
+    await expectGuarded("/api/reply-drafts/{id}", "PATCH", path, { text: draft.json?.text ?? "x" });
+    check(`POST ${path}/reject (no reason)`, "/api/reply-drafts/{id}/reject", "POST", await call("POST", `${path}/reject`, { body: {} }));
+    check(`POST ${path}/regenerate (no instructions)`, "/api/reply-drafts/{id}/regenerate", "POST", await call("POST", `${path}/regenerate`, { body: {} }));
     if (switches.json?.posting_enabled === false) {
       const approval = await call("POST", `${path}/approve`, { body: { text: draft.json?.text ?? "" } });
-      check(`POST ${path}/approve (posting is off)`, "/api/drafts/{id}/approve", "POST", approval);
+      check(`POST ${path}/approve (posting is off)`, "/api/reply-drafts/{id}/approve", "POST", approval);
       if (approval.status !== 409) fail(`POST ${path}/approve`, `expected a refusal while posting is off, got ${approval.status}`);
     } else {
       console.log("skip  approve: the posting switch is on in this database, and the check never posts");
@@ -642,7 +646,8 @@ try {
   }
   // Phase 4: auto reply. The check never switches it on and never lifts a
   // pause the engine set: it reads, and resumes only what is not paused.
-  // Auto reply's settings are the reply settings, checked above; here is the engine's own state (D-110).
+  // Auto reply's settings are the reply settings, checked above; here is the engine's own state (D-110):
+  // the global pause here, a location's own on the location.
   const autoReply = await call("GET", "/api/system/auto-reply");
   check("GET /api/system/auto-reply", "/api/system/auto-reply", "GET", autoReply);
   if (autoReply.json?.paused === false) {
@@ -651,41 +656,47 @@ try {
     console.log("skip  resume: auto reply is paused in this database, and the check never lifts a pause");
   }
   check("GET /api/auto-replies", "/api/auto-replies", "GET", await call("GET", "/api/auto-replies?per_page=5"));
-  const replying = autoReply.json?.locations?.[0];
-  if (replying && replying.paused === false) {
-    const path = `/api/locations/${replying.location_id}/auto-reply/resume`;
+  check("GET /api/locations?auto_reply=on", "/api/locations", "GET", await call("GET", "/api/locations?auto_reply=on&per_page=1"));
+  if (seededLocation && seededLocation.auto_reply?.paused_at === null) {
+    const path = `/api/locations/${seededLocation.id}/auto-reply/resume`;
     check(`POST ${path} (not paused)`, "/api/locations/{id}/auto-reply/resume", "POST", await call("POST", path));
   }
   expectStatus("POST /api/locations/999999999/auto-reply/resume", await call("POST", "/api/locations/999999999/auto-reply/resume"), 404, "not_found");
   if (drafted?.draft) {
-    const path = `/api/drafts/${drafted.draft.id}/unschedule`;
-    check(`POST ${path} (not scheduled)`, "/api/drafts/{id}/unschedule", "POST", await call("POST", path));
+    const path = `/api/reply-drafts/${drafted.draft.id}/unschedule`;
+    check(`POST ${path} (not scheduled)`, "/api/reply-drafts/{id}/unschedule", "POST", await call("POST", path));
   }
-  expectStatus("POST /api/drafts/999999999/unschedule", await call("POST", "/api/drafts/999999999/unschedule"), 404, "not_found");
+  expectStatus("POST /api/reply-drafts/999999999/unschedule", await call("POST", "/api/reply-drafts/999999999/unschedule"), 404, "not_found");
 
   // Phase 4.1: the go-live test. The check never starts one: a test calls the
   // models and costs money. It reads, and asks for things that don't exist.
-  const goLive = await call("GET", "/api/go-live");
-  check("GET /api/go-live", "/api/go-live", "GET", goLive);
-  // A finished run the overview shows, or else the one contract-seed.sql adds under a fixed id.
-  const shown = (goLive.json?.locations ?? [])
-    .flatMap((location) => [location.latest_run, location.pass])
-    .find((run) => run && run.status !== "running");
-  const run = await call("GET", `/api/go-live-runs/${shown?.id ?? SEEDED_GO_LIVE_RUN}`);
-  if (run.status === 200) {
-    const path = `/api/go-live-runs/${run.json.id}`;
-    check(`GET ${path}`, "/api/go-live-runs/{id}", "GET", run);
-    check(`POST ${path}/cancel (not running)`, "/api/go-live-runs/{id}/cancel", "POST", await call("POST", `${path}/cancel`));
-  } else if (requireData) {
-    fail("GET /api/go-live-runs/{id}", "no finished go-live test to check; was the seed applied?");
+  if (seededLocation) {
+    // The seeded location's tests: the one contract-seed.sql adds is among them.
+    const path = `/api/locations/${seededLocation.id}/go-live-tests`;
+    const tests = await call("GET", `${path}?per_page=5`);
+    check(`GET ${path}`, "/api/locations/{id}/go-live-tests", "GET", tests);
+    if (requireData && !(tests.json?.items ?? []).some((one) => one.id === SEEDED_GO_LIVE_TEST)) {
+      fail(`GET ${path}`, "the seeded go-live test is not in its location's list; was the seed applied?");
+    }
   }
-  expectStatus("GET /api/go-live-runs/999999999", await call("GET", "/api/go-live-runs/999999999"), 404, "not_found");
-  expectStatus("POST /api/go-live-runs/999999999/cancel", await call("POST", "/api/go-live-runs/999999999/cancel"), 404, "not_found");
-  expectStatus("POST /api/locations/999999999/go-live-test", await call("POST", "/api/locations/999999999/go-live-test"), 404, "not_found");
+  expectStatus("GET /api/locations/999999999/go-live-tests", await call("GET", "/api/locations/999999999/go-live-tests"), 404, "not_found");
+  const test = await call("GET", `/api/go-live-tests/${SEEDED_GO_LIVE_TEST}`);
+  if (test.status === 200) {
+    const path = `/api/go-live-tests/${test.json.id}`;
+    check(`GET ${path}`, "/api/go-live-tests/{id}", "GET", test);
+    check(`POST ${path}/cancel (not running)`, "/api/go-live-tests/{id}/cancel", "POST", await call("POST", `${path}/cancel`));
+  } else if (requireData) {
+    fail("GET /api/go-live-tests/{id}", "no finished go-live test to check; was the seed applied?");
+  }
+  expectStatus("GET /api/go-live-tests/999999999", await call("GET", "/api/go-live-tests/999999999"), 404, "not_found");
+  expectStatus("POST /api/go-live-tests/999999999/cancel", await call("POST", "/api/go-live-tests/999999999/cancel"), 404, "not_found");
+  expectStatus("POST /api/locations/999999999/go-live-tests", await call("POST", "/api/locations/999999999/go-live-tests"), 404, "not_found");
+  // A location's stored go-live status, as a filter (D-126).
+  check("GET /api/locations?go_live_status=pending", "/api/locations", "GET", await call("GET", "/api/locations?go_live_status=pending&per_page=1"));
 
   for (const action of ["approve", "reject", "regenerate"]) {
     const body = action === "reject" ? { reason: "x" } : action === "approve" ? { text: "x" } : { instructions: "x" };
-    expectStatus(`POST /api/drafts/999999999/${action}`, await call("POST", `/api/drafts/999999999/${action}`, { body }), 404, "not_found");
+    expectStatus(`POST /api/reply-drafts/999999999/${action}`, await call("POST", `/api/reply-drafts/999999999/${action}`, { body }), 404, "not_found");
   }
   expectStatus("POST /api/reviews/999999999/ignore", await call("POST", "/api/reviews/999999999/ignore"), 404, "not_found");
   expectStatus("POST /api/reviews/999999999/unignore", await call("POST", "/api/reviews/999999999/unignore"), 404, "not_found");
@@ -744,11 +755,6 @@ try {
   } else {
     expectStatus("POST /api/notification-rules (push, no APNs settings)", pushRule, 409, "push_not_configured");
   }
-  check("POST /api/notifications/test (bad address)", "/api/notifications/test", "POST", await call("POST", "/api/notifications/test", { body: { recipient: "nobody" } }));
-  if (switches.json?.email_sending_enabled === false) {
-    // Logged as not sent: no email leaves while sending is off.
-    check("POST /api/notifications/test", "/api/notifications/test", "POST", await call("POST", "/api/notifications/test", { body: { recipient: "contract-check@example.com" } }));
-  }
   check("GET /api/notification-deliveries?status=not_sent", "/api/notification-deliveries", "GET", await call("GET", "/api/notification-deliveries?status=not_sent"));
   check("GET /api/notification-deliveries?escalation_id=1", "/api/notification-deliveries", "GET", await call("GET", "/api/notification-deliveries?escalation_id=1"));
   expectStatus("GET /api/notification-deliveries?escalation_id=x", await call("GET", "/api/notification-deliveries?escalation_id=x"), 400, "invalid_request");
@@ -800,7 +806,6 @@ try {
       } else {
         console.log(`skip  POST ${path}/send: email sending is switched on in this database, and the check sends no email`);
       }
-      check(`GET /api/notification-deliveries?report_id=${made.json.id}`, "/api/notification-deliveries", "GET", await call("GET", `/api/notification-deliveries?report_id=${made.json.id}`));
       // Withdrawn for good (D-104): the page moves to the archive in the folder that stands in for the bucket.
       const discarded = await call("POST", `${path}/discard`);
       check(`POST ${path}/discard`, "/api/reports/{id}/discard", "POST", discarded);
@@ -818,38 +823,35 @@ try {
         if (refused.status !== 409 || refused.json?.error?.code !== code) fail(name, `expected the refusal ${code}, got ${refused.status}: ${refused.text.slice(0, 300)}`);
       }
     }
-    // The location's report schedules (D-111): made, read, replaced and deleted under the location, with If-Match.
-    const schedulesPath = `/api/locations/${locationId}/report-settings/schedules`;
-    const scheduleSpec = "/api/locations/{id}/report-settings/schedules/{sid}";
-    const monthly = { frequency: "monthly", weekday: null, month_day: 5, time: "09:00", enabled: true, auto_send: false, recipients: ["contract-check@example.com"], sections: null };
-    const schedule = await call("POST", schedulesPath, { body: monthly });
-    check(`POST ${schedulesPath}`, "/api/locations/{id}/report-settings/schedules", "POST", schedule);
-    const noWeekday = await call("POST", schedulesPath, { body: { ...monthly, frequency: "weekly", month_day: null } });
-    check(`POST ${schedulesPath} (no weekday)`, "/api/locations/{id}/report-settings/schedules", "POST", noWeekday);
-    expectStatus(`POST ${schedulesPath} (no weekday)`, noWeekday, 400, "invalid_request");
-    const outOfRange = await call("POST", schedulesPath, { body: { ...monthly, frequency: "weekly", weekday: 4294967297, month_day: null } });
-    check(`POST ${schedulesPath} (weekday out of range)`, "/api/locations/{id}/report-settings/schedules", "POST", outOfRange);
-    expectStatus(`POST ${schedulesPath} (weekday out of range)`, outOfRange, 400, "invalid_request");
-    const nobody = await call("POST", schedulesPath, { body: { ...monthly, recipients: [] } });
-    check(`POST ${schedulesPath} (on, without recipients)`, "/api/locations/{id}/report-settings/schedules", "POST", nobody);
-    expectStatus(`POST ${schedulesPath} (on, without recipients)`, nobody, 400, "invalid_request");
-    if (schedule.status === 201) {
-      const path = `${schedulesPath}/${schedule.json.id}`;
-      check(`GET ${path}`, scheduleSpec, "GET", await call("GET", path));
-      const weekly = { ...monthly, frequency: "weekly", weekday: 1, month_day: null, enabled: false, sections: ["summary", "reviews"] };
-      await expectGuarded(scheduleSpec, "PUT", path, weekly);
-      const replaced = await call("PUT", path, { body: weekly, headers: ifMatch(await etagOf(path)) });
-      check(`PUT ${path}`, scheduleSpec, "PUT", replaced);
-      check(`PUT ${path} (bad time)`, scheduleSpec, "PUT", await call("PUT", path, { body: { ...weekly, time: "noon" }, headers: ifMatch(await etagOf(path)) }));
-      check(`GET ${schedulesPath}`, "/api/locations/{id}/report-settings/schedules", "GET", await call("GET", schedulesPath));
-      check("GET /api/report-schedules", "/api/report-schedules", "GET", await call("GET", "/api/report-schedules?location_enabled=true&per_page=100"));
-      check("GET /api/report-schedules (bad filter)", "/api/report-schedules", "GET", await call("GET", "/api/report-schedules?location_enabled=yes"));
-      await expectGuarded(scheduleSpec, "DELETE", path);
-      const tag = await etagOf(path);
-      check(`DELETE ${path}`, scheduleSpec, "DELETE", await call("DELETE", path, { headers: ifMatch(tag) }));
-      const again = await call("DELETE", path, { headers: ifMatch(tag) });
-      check(`DELETE ${path} (again)`, scheduleSpec, "DELETE", again);
-      expectStatus(`DELETE ${path} (again)`, again, 404, "not_found");
+    // The location's report schedules (D-111, D-124): made, changed and removed by saves of its report settings, each
+    // against the current If-Match. The schedule is never on with auto_send: the check sends nothing.
+    const settingsPath = `/api/locations/${locationId}/report-settings`;
+    const settingsSpec = "/api/locations/{id}/report-settings";
+    const saveSchedules = async (what, change, expected) => {
+      const current = await call("GET", settingsPath);
+      check(`GET ${settingsPath}`, settingsSpec, "GET", current);
+      const body = { ...current.json, schedules: (current.json?.schedules ?? []).map(scheduleInput) };
+      const got = await call("PUT", settingsPath, { body: { ...body, schedules: change(body.schedules) }, headers: ifMatch(current.response.headers.get("etag")) });
+      check(`PUT ${settingsPath} (${what})`, settingsSpec, "PUT", got);
+      if (expected === 400) expectStatus(`PUT ${settingsPath} (${what})`, got, 400, "invalid_request");
+      else if (got.status !== expected) fail(`PUT ${settingsPath} (${what})`, `expected ${expected}, got ${got.status}: ${got.text.slice(0, 200)}`);
+      return got;
+    };
+    const monthly = { id: null, frequency: "monthly", weekday: null, month_day: 5, time: "09:00", enabled: true, auto_send: false, recipients: ["contract-check@example.com"], sections: null };
+    await saveSchedules("no weekday", (list) => [...list, { ...monthly, frequency: "weekly", month_day: null }], 400);
+    await saveSchedules("weekday out of range", (list) => [...list, { ...monthly, frequency: "weekly", weekday: 4294967297, month_day: null }], 400);
+    await saveSchedules("on, without recipients", (list) => [...list, { ...monthly, recipients: [] }], 400);
+    await saveSchedules("an id that is no schedule of the location", (list) => [...list, { ...monthly, id: 999999999 }], 400);
+    const added = await saveSchedules("a new schedule", (list) => [...list, monthly], 200);
+    const newSchedule = added.json?.schedules?.at(-1);
+    if (added.status === 200 && newSchedule?.id) {
+      const weekly = { frequency: "weekly", weekday: 1, month_day: null, enabled: false, sections: ["summary", "reviews"] };
+      const changed = await saveSchedules("a schedule changed", (list) => list.map((s) => (s.id === newSchedule.id ? { ...s, ...weekly } : s)), 200);
+      if (changed.json?.schedules?.find((s) => s.id === newSchedule.id)?.weekday !== 1) fail(`PUT ${settingsPath} (a schedule changed)`, "the answer does not hold the change");
+      await saveSchedules("bad time", (list) => list.map((s) => (s.id === newSchedule.id ? { ...s, time: "noon" } : s)), 400);
+      await saveSchedules("the same id twice", (list) => [...list, list.find((s) => s.id === newSchedule.id)], 400);
+      const removed = await saveSchedules("a schedule removed", (list) => list.filter((s) => s.id !== newSchedule.id), 200);
+      if (removed.json?.schedules?.some((s) => s.id === newSchedule.id)) fail(`PUT ${settingsPath} (a schedule removed)`, "the schedule left out is still there");
     }
     // A location's recipients are its schedules' (D-111): no rule is for its reports.
     const reportRule = await call("POST", "/api/notification-rules", { body: { event_type: "location_report", location_id: locationId, recipients: ["contract-check@example.com"] } });
@@ -861,7 +863,6 @@ try {
   expectStatus("GET /api/reports/999999999", await call("GET", "/api/reports/999999999"), 404, "not_found");
   expectStatus("POST /api/reports/999999999/send", await call("POST", "/api/reports/999999999/send"), 404, "not_found");
   expectStatus("POST /api/reports/999999999/discard", await call("POST", "/api/reports/999999999/discard"), 404, "not_found");
-  expectStatus("GET /api/notification-deliveries?report_id=x", await call("GET", "/api/notification-deliveries?report_id=x"), 400, "invalid_request");
   expectStatus("POST /api/locations/999999999/reports", await call("POST", "/api/locations/999999999/reports", { body: { period_start: "2026-01-01", period_end: "2026-01-31" } }), 404, "not_found");
 
   check("POST /api/locations/discover", "/api/locations/discover", "POST", await call("POST", "/api/locations/discover"));

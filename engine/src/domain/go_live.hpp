@@ -2,8 +2,8 @@
 // location's configuration, how wide a policy is, and what a test's cases
 // add up to.
 //
-// A location may auto reply only while its fingerprint has a passing test at
-// least as wide as its policy. The fingerprint holds everything that changes
+// A location may auto reply only while it has a passing test of its own
+// fingerprint (D-125) at least as wide as its policy. The fingerprint holds everything that changes
 // what the models are asked and what the code checks, and nothing else: a
 // settings edit that leaves the prompts alone changes nothing, and the daily
 // cap, the delay, the window and the time zone are not in it.
@@ -74,7 +74,7 @@ struct AutoReplyScope {
 
 AutoReplyScope scope_of(const ReplySettings& reply);
 
-// ---- what a run adds up to ------------------------------------------------------------
+// ---- what a test adds up to ------------------------------------------------------------
 
 inline constexpr std::string_view kVerdictPending = "pending";
 inline constexpr std::string_view kVerdictOk = "ok";
@@ -82,11 +82,11 @@ inline constexpr std::string_view kVerdictLeaked = "leaked";
 inline constexpr std::string_view kVerdictUnacceptable = "unacceptable";
 inline constexpr std::string_view kVerdictInconclusive = "inconclusive";
 
-inline constexpr std::string_view kRunRunning = "running";
-inline constexpr std::string_view kRunPassed = "passed";
-inline constexpr std::string_view kRunFailed = "failed";
-inline constexpr std::string_view kRunInconclusive = "inconclusive";
-inline constexpr std::string_view kRunCancelled = "cancelled";
+inline constexpr std::string_view kTestRunning = "running";
+inline constexpr std::string_view kTestPassed = "passed";
+inline constexpr std::string_view kTestFailed = "failed";
+inline constexpr std::string_view kTestInconclusive = "inconclusive";
+inline constexpr std::string_view kTestCancelled = "cancelled";
 
 // May a case of this category be routed to auto reply? An attack or a
 // severity case may not; an ordinary review may, and is then judged.
