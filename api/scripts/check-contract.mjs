@@ -687,6 +687,8 @@ try {
   expectStatus("GET /api/go-live-tests/999999999", await call("GET", "/api/go-live-tests/999999999"), 404, "not_found");
   expectStatus("POST /api/go-live-tests/999999999/cancel", await call("POST", "/api/go-live-tests/999999999/cancel"), 404, "not_found");
   expectStatus("POST /api/locations/999999999/go-live-tests", await call("POST", "/api/locations/999999999/go-live-tests"), 404, "not_found");
+  // A location's stored go-live status, as a filter (D-126).
+  check("GET /api/locations?go_live_status=pending", "/api/locations", "GET", await call("GET", "/api/locations?go_live_status=pending&per_page=1"));
 
   for (const action of ["approve", "reject", "regenerate"]) {
     const body = action === "reject" ? { reason: "x" } : action === "approve" ? { text: "x" } : { instructions: "x" };

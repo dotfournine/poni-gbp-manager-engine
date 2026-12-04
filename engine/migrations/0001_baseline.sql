@@ -35,6 +35,9 @@ CREATE DOMAIN temperature AS double precision CHECK (VALUE BETWEEN 0 AND 2);
 -- Why the engine paused auto reply, for a location or for all (D-072).
 CREATE DOMAIN auto_reply_pause_reason AS text CHECK (VALUE IN ('checks_failing', 'post_unconfirmed', 'post_refused'));
 
+-- A location's go-live status, the engine's own (D-126).
+CREATE DOMAIN go_live_status AS text CHECK (VALUE IN ('passed', 'failed', 'pending', 'running'));
+
 -- A task that asks a model (D-030, D-119): its provider and model are one row
 -- of ai_task_models, and its calls are counted in llm_calls.
 CREATE DOMAIN llm_task AS text CHECK (VALUE IN ('analyzer', 'generator', 'judge', 'summary', 'posts'));
@@ -222,7 +225,8 @@ CREATE UNIQUE INDEX clients_name_idx ON clients (lower(name));
 -- discovery (`enabled`) and only a person switches it on. industry_key names
 -- an industry of the knowledge base by key, without a foreign key (D-084);
 -- time_zone is read from Google Places once, at discovery (D-109). The
--- auto_reply_pause_* columns are the engine's own state, not settings (D-110).
+-- auto_reply_pause_* columns and go_live_status are the engine's own state,
+-- not settings (D-110, D-126).
 CREATE TABLE locations (
     id                        bigint                  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 
@@ -274,11 +278,12 @@ CREATE TABLE locations (
     local_posts_sync_error    text,
     local_posts_sync_error_at timestamptz,
 
-    -- Auto reply's pause: the engine's own state, not a setting (D-110).
+    -- The engine's own state, not settings: auto reply's pause (D-110) and the go-live status (D-126).
     auto_reply_paused_at      timestamptz,
     auto_reply_pause_reason   auto_reply_pause_reason,
     auto_reply_pause_detail   text,
     auto_reply_resumed_at     timestamptz,
+    go_live_status            go_live_status          NOT NULL DEFAULT 'pending',
     CONSTRAINT locations_auto_reply_pause_check CHECK ((auto_reply_paused_at IS NULL) = (auto_reply_pause_reason IS NULL))
 );
 CREATE INDEX locations_client_idx ON locations (client_id);

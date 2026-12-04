@@ -302,6 +302,8 @@ protected:
                     "corpus_version, kb_version, repeats, started_at, finished_at) "
                     "VALUES ($1, $2, '{}', 'passed', 4, 'test', 'test', 3, now(), now())",
                     pqxx::params{location, setup.fingerprint.hash});
+            // As the end of a test does (D-126).
+            repo::refresh_go_live_status(tx, location);
         });
     }
 

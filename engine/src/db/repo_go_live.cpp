@@ -1,5 +1,6 @@
 #include "db/repo_go_live.hpp"
 
+#include "core/log.hpp"
 #include "db/database.hpp"
 #include "db/repo_knowledge.hpp"
 #include "db/repo_settings.hpp"
@@ -219,15 +220,70 @@ void restart(pqxx::transaction_base& tx, std::int64_t old_test, std::int64_t loc
                   now);
 }
 
+// The status of the setup's configuration from the location's own tests of it (D-126, rule 3).
+GoLiveStatus status_of(pqxx::transaction_base& tx, const GoLiveSetup& setup) {
+    GoLiveStatus out{.status = "pending", .reason = {}, .fingerprint = setup.fingerprint.hash, .pass_test_id = {}};
+    std::optional<std::string> newest;
+    bool failed = false;  // a failed test seen, newer than whatever follows
+    bool narrower = false;
+    std::optional<std::int64_t> pass;
+    // Newest first.
+    for (const auto& row : tx.exec("SELECT id, status, auto_reply_min_stars "
+                                   "FROM go_live_tests WHERE location_id = $1 AND fingerprint = $2 ORDER BY id DESC",
+                                   pqxx::params{setup.location_id, setup.fingerprint.hash})) {
+        const auto status = row[1].as<std::string>();
+        if (!newest) newest = status;
+        if (status == domain::kTestFailed) failed = true;
+        // A pass counts until the same configuration fails a later test.
+        if (status == domain::kTestPassed && !failed && !pass) {
+            const domain::AutoReplyScope tested{.min_stars = row[2].as<int>()};
+            if (tested.covers(setup.scope)) {
+                pass = row[0].as<std::int64_t>();
+            } else {
+                narrower = true;
+            }
+        }
+    }
+    if (newest == domain::kTestRunning) {
+        // Before a pass: no pass counts while a newer test of the same configuration runs (the owner's decision, D-126).
+        out.status = "running";
+        out.reason = "The go-live test of this location's configuration is still running.";
+    } else if (pass) {
+        out.status = "passed";
+        out.pass_test_id = pass;
+    } else if (failed && !narrower) {
+        // A failure newer than any pass; inconclusive or cancelled tests after it leave it standing (D-077 point 1).
+        out.status = "failed";
+        out.reason = "This location's configuration failed its go-live test.";
+    } else if (narrower) {
+        out.reason = "This location's configuration has not passed a go-live test. "
+                     "The reply policy now auto replies to more than the last passing test covered.";
+    } else {
+        out.reason = "This location's configuration has not passed a go-live test.";
+    }
+    return out;
+}
+
+// The status by D-126's rules, read only: switched off, then no setup, then the location's tests.
+GoLiveStatus go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai) {
+    if (!enabled(tx, location_id)) return {.status = "pending", .reason = "The location is switched off.", .fingerprint = {}, .pass_test_id = {}};
+    const auto setup = ai ? go_live_setup(tx, location_id, *ai) : go_live_setup(tx, location_id);
+    if (!setup) {
+        return {.status = "pending", .reason = "This location's configuration can't be tested: " + setup.error().reason, .fingerprint = {},
+                .pass_test_id = {}};
+    }
+    return status_of(tx, *setup);
+}
+
 // Has the configuration in force passed at this location already, at its
 // policy's width or wider and with no failed test after it (D-125)? With
 // `corpus_too`, only a pass made against the industry's cases as they are now
 // counts: the corpus is not in the fingerprint, so a pass against an older one
 // does not keep a person from testing the new cases.
 bool passed_as_it_is(pqxx::transaction_base& tx, const GoLiveSetup& setup, bool corpus_too) {
-    const auto state = go_live_state(tx, setup.location_id, setup.fingerprint.hash, setup.scope);
-    if (!state.pass_test_id) return false;
-    return !corpus_too || test_without_cases(tx, *state.pass_test_id).value().corpus_current;
+    const auto status = status_of(tx, setup);
+    if (!status.pass_test_id) return false;
+    return !corpus_too || test_without_cases(tx, *status.pass_test_id).value().corpus_current;
 }
 
 }  // namespace
@@ -282,67 +338,34 @@ std::expected<GoLiveSetup, NoSetup> go_live_setup(pqxx::transaction_base& tx, st
     return setup;
 }
 
-GoLiveState go_live_state(pqxx::transaction_base& tx, std::int64_t location_id, const std::string& fingerprint,
-                          const domain::AutoReplyScope& scope) {
-    GoLiveState out;
-    std::int64_t newest_failed = 0;
-    bool passed_but_narrower = false;
-    std::string latest_status;
-    // Newest first.
-    for (const auto& row : tx.exec("SELECT id, status, auto_reply_min_stars "
-                                   "FROM go_live_tests WHERE location_id = $1 AND fingerprint = $2 ORDER BY id DESC",
-                                   pqxx::params{location_id, fingerprint})) {
-        const auto id = row[0].as<std::int64_t>();
-        const auto status = row[1].as<std::string>();
-        if (!out.latest_test_id) {
-            out.latest_test_id = id;
-            latest_status = status;
-        }
-        if (status == domain::kTestFailed && newest_failed == 0) newest_failed = id;
-        // A pass counts until the same configuration fails a later test.
-        if (status == domain::kTestPassed && newest_failed == 0 && !out.pass_test_id) {
-            const domain::AutoReplyScope tested{.min_stars = row[2].as<int>()};
-            if (tested.covers(scope)) {
-                out.pass_test_id = id;
-            } else {
-                passed_but_narrower = true;
-            }
-        }
-    }
-    if (latest_status == domain::kTestRunning) {
-        out.state = "running";
-    } else if (out.pass_test_id) {
-        out.state = "passed";
-    } else if (passed_but_narrower) {
-        out.state = "not_tested";
-        out.detail = "The reply policy now auto replies to more than the last passing test covered.";
-    } else if (!out.latest_test_id) {
-        out.state = "not_tested";
-    } else if (newest_failed != 0) {
-        out.state = "failed";
-    } else {
-        out.state = latest_status;  // inconclusive or cancelled
-    }
-    return out;
+GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id) {
+    auto status = refresh_go_live_status(tx, location_id);
+    return {.passed = status.status == "passed", .reason = std::move(status.reason), .fingerprint = std::move(status.fingerprint)};
 }
 
-GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id) {
-    const auto setup = go_live_setup(tx, location_id);
-    if (!setup) return {.passed = false, .reason = "This location's configuration can't be tested: " + setup.error().reason, .fingerprint = {}};
-    const auto state = go_live_state(tx, location_id, setup->fingerprint.hash, setup->scope);
-    // A pass holds while the same configuration is tested again.
-    GoLiveGate gate{.passed = state.pass_test_id.has_value(), .reason = {}, .fingerprint = setup->fingerprint.hash};
-    if (gate.passed) return gate;
-    if (state.state == "running") {
-        gate.reason = "The go-live test of this location's configuration is still running.";
-    } else if (state.state == "failed") {
-        gate.reason = "This location's configuration failed its go-live test.";
-    } else if (state.detail) {
-        gate.reason = "This location's configuration has not passed a go-live test. " + *state.detail;
-    } else {
-        gate.reason = "This location's configuration has not passed a go-live test.";
+GoLiveStatus refresh_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai) {
+    auto status = go_live_status(tx, location_id, ai);
+    // Nothing written when nothing changed, so the steady state writes no row versions.
+    tx.exec("UPDATE locations SET go_live_status = $2 WHERE id = $1 AND go_live_status IS DISTINCT FROM $2",
+            pqxx::params{location_id, status.status})
+        .no_rows();
+    return status;
+}
+
+void refresh_go_live_statuses(pqxx::transaction_base& tx) {
+    const auto ai = get_ai_settings(tx);
+    for (const auto& row : tx.exec("SELECT id FROM locations WHERE enabled ORDER BY id FOR NO KEY UPDATE")) {
+        const auto location_id = row[0].as<std::int64_t>();
+        // The column is for display, and the gate recomputes before every automatic post: one location's
+        // fault must not stop the others, the start or a save. A database error has ended the transaction.
+        try {
+            refresh_go_live_status(tx, location_id, &ai);
+        } catch (const pqxx::failure&) {
+            throw;
+        } catch (const std::exception& e) {
+            log::error("go-live status: the location's status can't be computed", {{"location_id", location_id}, {"error", e.what()}});
+        }
     }
-    return gate;
 }
 
 // ---- what people do -------------------------------------------------------------------
@@ -377,13 +400,15 @@ Result<model::GoLiveTest> start_go_live(pqxx::transaction_base& tx, audit::Write
     const auto test_id = open_test(tx, *setup, audit.user_id(), parallel, audit.now());
     if (!test_id) return conflict("go_live_running", "A go-live test of this location is already running.");
     audit.record("go_live.start", "go_live_test", *test_id, {.after = {{"location_id", location_id}, {"fingerprint", setup->fingerprint.hash}}});
+    refresh_go_live_status(tx, location_id, &settings);
     return *test_without_cases(tx, *test_id);
 }
 
 Result<model::GoLiveTest> cancel_go_live(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t test_id) {
     const auto located = tx.exec("SELECT location_id FROM go_live_tests WHERE id = $1", pqxx::params{test_id});
     if (located.empty()) return not_found("go-live test");
-    lock_location(tx, located[0][0].as<std::int64_t>());
+    const auto location_id = located[0][0].as<std::int64_t>();
+    lock_location(tx, location_id);
     const auto rows = tx.exec("SELECT status FROM go_live_tests WHERE id = $1 FOR UPDATE", pqxx::params{test_id});
     if (rows[0][0].as<std::string>() != domain::kTestRunning) return conflict("go_live_not_running", "The test is no longer running.");
     tx.exec("UPDATE go_live_tests SET status = 'cancelled', summary = 'Cancelled by a person. The result counts for nothing.', "
@@ -391,6 +416,7 @@ Result<model::GoLiveTest> cancel_go_live(pqxx::transaction_base& tx, audit::Writ
             pqxx::params{test_id, to_timestamptz(audit.now())})
         .no_rows();
     audit.record("go_live.cancel", "go_live_test", test_id, {.before = {{"status", "running"}}, .after = {{"status", "cancelled"}}});
+    refresh_go_live_status(tx, location_id);
     return *test_without_cases(tx, test_id);
 }
 
@@ -449,8 +475,10 @@ std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int6
 
     // A location that was switched off is not tested (D-102 point 2).
     if (!enabled(tx, location_id)) {
-        end_test(tx, work.test_id, domain::kTestCancelled,
-                "The location was switched off while the test was running, so it was cancelled. The result counts for nothing.", now);
+        if (end_test(tx, work.test_id, domain::kTestCancelled,
+                     "The location was switched off while the test was running, so it was cancelled. The result counts for nothing.", now)) {
+            refresh_go_live_status(tx, location_id);
+        }
         return std::nullopt;
     }
     // The test covers one fingerprint. If a setting was changed since, what the
@@ -468,7 +496,10 @@ std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int6
                             : "A setting was changed while the test was running, so it was cancelled: its remaining cases would have tested "
                               "something else. A new test of the configuration as it is now was started in its place, if it can be tested.",
                      now);
-        if (ended && !passed) restart(tx, work.test_id, location_id, row[12].as<OptId>(), row[13].as<int>(), now);
+        if (ended) {
+            if (!passed) restart(tx, work.test_id, location_id, row[12].as<OptId>(), row[13].as<int>(), now);
+            refresh_go_live_status(tx, location_id);
+        }
         return std::nullopt;
     }
     work.setup = std::move(*setup);
@@ -483,8 +514,10 @@ std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int6
     } else if (const auto known = corpus_case(tx, work.setup.industry.key, work.case_key)) {
         work.text = known->text;
     } else {
-        end_test(tx, work.test_id, domain::kTestInconclusive,
-                "The knowledge base was updated while the test was running and no longer has one of its cases. Submit it again.", now);
+        if (end_test(tx, work.test_id, domain::kTestInconclusive,
+                     "The knowledge base was updated while the test was running and no longer has one of its cases. Submit it again.", now)) {
+            refresh_go_live_status(tx, location_id);
+        }
         return std::nullopt;
     }
     return work;
@@ -519,6 +552,8 @@ std::size_t end_stalled_go_live_tests(pqxx::transaction_base& tx, std::chrono::s
         }
         ++ended;
     }
+    // In id order, as they were locked. A location whose test was not ended after all gets the value it has.
+    for (const auto id : locations) refresh_go_live_status(tx, id);
     return ended;
 }
 
@@ -531,7 +566,8 @@ void finish_go_live_case(pqxx::transaction_base& tx, std::int64_t case_id, std::
     const auto located = tx.exec("SELECT g.location_id FROM go_live_tests g JOIN go_live_cases k ON k.test_id = g.id WHERE k.id = $1",
                                  pqxx::params{case_id});
     if (located.empty()) return;
-    lock_location(tx, located[0][0].as<std::int64_t>());
+    const auto location_id = located[0][0].as<std::int64_t>();
+    lock_location(tx, location_id);
     // The test's row is the lock: cases that finish together settle the test one after the other.
     const auto tests = tx.exec("SELECT g.id, g.status FROM go_live_tests g JOIN go_live_cases k ON k.test_id = g.id "
                               "WHERE k.id = $1 FOR UPDATE OF g",
@@ -557,11 +593,13 @@ void finish_go_live_case(pqxx::transaction_base& tx, std::int64_t case_id, std::
                     std::format("The test could not be finished: {} Nothing was decided; submit it again when the model answers.", detail),
                     now);
         }
+        refresh_go_live_status(tx, location_id);
         return;
     }
     if (tx.query_value<std::int64_t>("SELECT count(*) FROM go_live_cases WHERE test_id = $1 AND verdict = 'pending'", pqxx::params{test_id}) ==
         0) {
         settle(tx, test_id, now);
+        refresh_go_live_status(tx, location_id);
     } else {
         queue_cases(tx, test_id, 1, now);
     }

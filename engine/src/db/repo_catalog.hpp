@@ -66,11 +66,14 @@ Result<void> delete_client(pqxx::transaction_base& tx, audit::Writer& audit, std
 
 // The values of Location::auto_reply.state.
 inline constexpr std::array<std::string_view, 3> kAutoReplyStates{"off", "on", "paused"};
+// The values of Location::go_live_status (D-126).
+inline constexpr std::array<std::string_view, 4> kGoLiveStatuses{"passed", "failed", "pending", "running"};
 
 struct LocationFilter {
     std::optional<std::int64_t> client_id;
     std::optional<bool> enabled;
     std::optional<std::string> auto_reply;  // one of kAutoReplyStates
+    std::optional<std::string> go_live_status;  // one of kGoLiveStatuses
     std::string q;  // part of the title
     db::Page page;
 };

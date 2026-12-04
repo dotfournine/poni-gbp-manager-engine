@@ -6,6 +6,7 @@
 #include "db/repo_analysis.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_auto_reply.hpp"
+#include "db/repo_go_live.hpp"
 #include "db/repo_knowledge.hpp"
 #include "db/repo_notifications.hpp"
 #include "db/repo_posting.hpp"
@@ -91,7 +92,7 @@ std::string location_select(std::string_view since) {
                    AS unreplied_count,
                (SELECT avg(r.rating)::float8 FROM reviews r WHERE r.location_id = l.id AND r.removed_at IS NULL) AS average_rating,
                {} AS reviews_polled_at, {} AS reviews_full_synced_at, l.last_sync_error, {} AS last_sync_error_at, l.posting_enabled,
-               {} AS local_posts_synced_at, l.local_posts_sync_error, {} AS local_posts_sync_error_at, l.time_zone,
+               {} AS local_posts_synced_at, l.local_posts_sync_error, {} AS local_posts_sync_error_at, l.time_zone, l.go_live_status,
                jsonb_build_object(
                    'state', {}, 'pause_reason', l.auto_reply_pause_reason, 'pause_detail', l.auto_reply_pause_detail,
                    'paused_at', {}, 'resumed_at', {}, 'posted_last_24h', {},
@@ -259,6 +260,7 @@ model::LocationList list_locations(pqxx::transaction_base& tx, const LocationFil
     if (filter.client_id) where.add(std::format("l.client_id = {}", where.bind(*filter.client_id)));
     if (filter.enabled) where.add(std::format("l.enabled = {}", where.bind(*filter.enabled)));
     if (filter.auto_reply) where.add(std::format("{} = {}", kAutoReplyState, where.bind(*filter.auto_reply)));
+    if (filter.go_live_status) where.add(std::format("l.go_live_status = {}", where.bind(*filter.go_live_status)));
     if (!filter.q.empty()) where.add(std::format("position(lower({}) in lower(l.title)) > 0", where.bind(filter.q)));
     auto out = db::page<model::Location>(tx, location_select(since), where, "lower(l.title), l.id", filter.page);
     fill_timing_problems(tx, out.items);
@@ -364,6 +366,8 @@ Result<model::Location> update_location(pqxx::transaction_base& tx, audit::Write
     }
 
     if (!new_fields && !new_client && !new_enabled && !new_posting) audit.nothing_changed();
+    // An industry or the switch may change it; a switch-off stores pending (D-126).
+    refresh_go_live_status(tx, id);
     return *get_location(tx, id, audit.now());
 }
 
@@ -453,7 +457,7 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
         };
 
         const auto existing = tx.exec(
-            "SELECT id, access_status, google_account_id FROM locations WHERE google_location_id = $1 FOR UPDATE",
+            "SELECT id, access_status, google_account_id, title FROM locations WHERE google_location_id = $1 FOR UPDATE",
             pqxx::params{*location_id});
         if (existing.empty()) {
             const auto id = tx.query_value<std::int64_t>(
@@ -490,6 +494,8 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
              WHERE google_location_id = $1)sql",
               fields)
             .no_rows();
+        // The title is the business's name in the prompts, so a new one is another configuration (D-126).
+        if (existing[0][3].as<std::string>() != title) refresh_go_live_status(tx, id);
         if (was_lost) {
             log.record("location.access_restored", "location", id, {.before = {{"access_status", "lost"}}, .after = {{"access_status", "active"}}});
             ++outcome.restored;

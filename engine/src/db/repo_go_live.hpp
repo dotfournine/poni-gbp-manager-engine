@@ -90,22 +90,36 @@ struct GoLiveGate {
     std::string fingerprint;
 };
 
-// May this location auto reply as far as the go-live test goes: does it have
-// a passing test of its fingerprint at least as wide as its policy today?
-// The gate reads the location's configuration itself, as it is now.
+// May this location auto reply as far as the go-live test goes: is its
+// status `passed`, recomputed here from its configuration as it is now and
+// its own tests (refresh_go_live_status)? The stored status never decides.
+// The caller holds the location's row.
 GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id);
 
-// "passed", "not_tested", "running", "failed", "inconclusive" or "cancelled"
-// for a fingerprint at a location and the policy's width, from that
-// location's tests alone, with a sentence where the word alone doesn't say why.
-struct GoLiveState {
-    std::string state;
-    std::optional<std::string> detail;
+// A location's go-live status (D-126): passed, failed, pending or running,
+// from the location's own tests of its fingerprint as it is now. A running
+// test ranks first, so no pass counts while a newer test of the same
+// configuration runs. The reason is the gate's sentence, empty when passed;
+// it is not stored.
+struct GoLiveStatus {
+    std::string status;
+    std::string reason;
+    // Empty when no fingerprint was built (switched off, or no setup).
+    std::string fingerprint;
+    // The pass that counts; set only when the status is `passed`.
     std::optional<std::int64_t> pass_test_id;
-    std::optional<std::int64_t> latest_test_id;
 };
-GoLiveState go_live_state(pqxx::transaction_base& tx, std::int64_t location_id, const std::string& fingerprint,
-                          const domain::AutoReplyScope& scope);
+
+// Recomputes the location's status and stores it in locations.go_live_status
+// when it changed, in the caller's transaction, which holds the location's
+// row or may take it now. `ai`: the AI settings, when the caller has read them.
+GoLiveStatus refresh_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai = nullptr);
+
+// The same for every switched-on location, locked in id order, with the AI
+// settings read once: at the engine's start and on a save of the AI settings.
+// A location whose fingerprint throws is logged and keeps its stored value;
+// a database error ends the transaction and is thrown.
+void refresh_go_live_statuses(pqxx::transaction_base& tx);
 
 // ---- what people do -------------------------------------------------------------------
 
