@@ -3,6 +3,8 @@
 // Sign-in uses a fake identity provider.
 #pragma once
 
+#include "core/crypto.hpp"
+#include "db/repo_auth.hpp"
 #include "engine_fixture.hpp"
 #include "fakes.hpp"
 #include "http/api.hpp"
@@ -37,7 +39,20 @@ protected:
     void SetUp() override {
         EngineTest::SetUp();
         build({});
+        add_account_manager();
     }
+
+    // The Workspace connected, and kAccountManager in its directory: every client needs an account manager the directory
+    // lists (D-102 point 12). A test of the directory itself clears directory_.users.
+    void add_account_manager() {
+        tx([&](pqxx::work& tx) {
+            const auto box = core::SecretBox::from_base64_key(core::base64_encode(std::string(32, 'k'))).value();
+            repo::save_oauth_credentials(tx, box, repo::kWorkspaceCredential, {"client", "secret", "1//refresh"}, "admin@heyponi.com",
+                                         clock_.now());
+        });
+        directory_.users.push_back({.id = "100000000000000000001", .primary_email = std::string(kAccountManager), .full_name = "Morgan Manager"});
+    }
+    static constexpr std::string_view kAccountManager = "manager@heyponi.com";
 
     // (Re)builds the HTTP layer with this configuration (sign-in reads it).
     void build(core::Config config, bool with_provider = true) {

@@ -5,8 +5,12 @@
 #include "core/clock.hpp"
 #include "core/config.hpp"
 #include "db/database.hpp"
+#include "db/failure.hpp"
 #include "http/router.hpp"
 
+#include <boost/asio/awaitable.hpp>
+
+#include <functional>
 #include <span>
 #include <string>
 
@@ -52,6 +56,7 @@ class MediaDownloader;
 
 namespace poni::workspace {
 class Directory;
+struct DirectoryUser;
 }
 
 namespace poni::http {
@@ -89,5 +94,12 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                            google::MediaDownloader& media, jobs::LocalPosts& local_posts);
 // the users, and colleagues found in the Workspace directory and made users before they sign in (http/api_users.cpp).
 void add_user_routes(Router& router, const Api& api, workspace::Directory& directory, const std::string& signin_domain);
+
+// The directory's entry for the one person `match` picks, read from its whole list now, who may be a user or a client's
+// account manager (D-106, D-102 point 12): an account in use, of the sign-in domain and not a role account. A 404 when
+// nobody matches, a 409 that says which rule they fail, and the directory's own refusals (http/api_users.cpp).
+boost::asio::awaitable<repo::Result<workspace::DirectoryUser>> find_staff_member(const Api& api, workspace::Directory& directory,
+                                                                               const std::string& signin_domain,
+                                                                               std::function<bool(const workspace::DirectoryUser&)> match);
 
 }  // namespace poni::http

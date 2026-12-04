@@ -37,6 +37,7 @@ protected:
         build({});
         browser_ = sign_in();
         connect();
+        directory_.users.clear();  // the fixture's account manager
         list(kRobin, kRobinEmail, "Robin Newhire");
     }
 

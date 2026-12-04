@@ -79,6 +79,29 @@ asio::awaitable<repo::Result<std::vector<workspace::DirectoryUser>>> read_direct
     co_return std::move(*list);
 }
 
+}  // namespace
+
+asio::awaitable<repo::Result<workspace::DirectoryUser>> find_staff_member(const Api& api, workspace::Directory& directory,
+                                                                         const std::string& signin_domain,
+                                                                         std::function<bool(const workspace::DirectoryUser&)> match) {
+    auto people = co_await read_directory(api, directory);
+    if (!people) co_return std::unexpected(people.error());
+    const auto person = std::ranges::find_if(*people, match);
+    if (person == people->end()) co_return repo::not_found("directory user");
+    if (person->suspended || person->archived) {
+        co_return repo::conflict("directory_user_inactive", "This account is suspended or archived at Google.");
+    }
+    if (!address_in_domain(person->primary_email, signin_domain)) {
+        co_return repo::conflict("domain_not_allowed", "This address is not of the domain that may sign in.");
+    }
+    if (person->role_account(api.options.role_account_unit)) {
+        co_return repo::conflict("role_account", "This account is a role account, not a person.");
+    }
+    co_return std::move(*person);
+}
+
+namespace {
+
 // A person who may be made a user: an account in use, with an address of the sign-in domain.
 bool can_be_user(const workspace::DirectoryUser& person, std::string_view signin_domain) {
     return !person.suspended && !person.archived && address_in_domain(person.primary_email, signin_domain);
@@ -140,20 +163,10 @@ void add_user_routes(Router& router, const Api& api, workspace::Directory& direc
                    const auto body = body_as<UserCreateBody>(request);
                    if (!body) co_return body.error();
                    if (!is_plain_id(body->directory_id)) co_return invalid("\"directory_id\" must be an id from GET /api/users/directory.");
-                   auto people = co_await read_directory(api, directory);
-                   if (!people) co_return respond(people.error());
-
-                   const auto person = std::ranges::find(*people, body->directory_id, &workspace::DirectoryUser::id);
-                   if (person == people->end()) co_return not_found("directory user");
-                   if (person->suspended || person->archived) {
-                       co_return respond(repo::conflict("directory_user_inactive", "This account is suspended or archived at Google.").error());
-                   }
-                   if (!address_in_domain(person->primary_email, signin_domain)) {
-                       co_return respond(repo::conflict("domain_not_allowed", "This address is not of the domain that may sign in.").error());
-                   }
-                   if (person->role_account(api.options.role_account_unit)) {
-                       co_return respond(repo::conflict("role_account", "This account is a role account, not a person.").error());
-                   }
+                   const auto id = body->directory_id;
+                   auto person = co_await find_staff_member(api, directory, signin_domain,
+                                                            [id](const workspace::DirectoryUser& p) { return p.id == id; });
+                   if (!person) co_return respond(person.error());
                    const auto made = co_await api.change(request, [person = *person](pqxx::work& tx, audit::Writer& audit) {
                        return repo::create_directory_user(tx, audit, person);
                    });

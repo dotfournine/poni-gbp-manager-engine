@@ -576,6 +576,10 @@ paths:
     post:
       operationId: createClient
       summary: Create a client
+      description: |
+        A client needs an account manager (`account_manager_email`), whom
+        the engine finds in the Workspace directory (D-102 point 12); an
+        address the directory does not list is a 400.
       tags: [clients]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -599,11 +603,18 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
-          description: Another client already has this name (`name_taken`).
+          description: |
+            Another client already has this name (`name_taken`); no Workspace
+            administrator is connected (`workspace_not_connected`); or the
+            account manager is suspended or archived at Google
+            (`directory_user_inactive`), not of the sign-in domain
+            (`domain_not_allowed`) or a role account (`role_account`).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "502":
+          $ref: "#/components/responses/DirectoryUnavailable"
 
   /api/clients/{id}:
     parameters:
@@ -662,11 +673,18 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Another client already has this name (`name_taken`).
+          description: |
+            Another client already has this name (`name_taken`); no Workspace
+            administrator is connected (`workspace_not_connected`); or the
+            account manager is suspended or archived at Google
+            (`directory_user_inactive`), not of the sign-in domain
+            (`domain_not_allowed`) or a role account (`role_account`).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "502":
+          $ref: "#/components/responses/DirectoryUnavailable"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
         "428":
@@ -4279,7 +4297,7 @@ components:
         addresses, notes and the locations linked to it. No setting, switch,
         test or report is a client's; each is its location's. A client's
         figures are read location by location, from `location_ids`.
-      required: [id, name, email, additional_emails, notes, archived, location_count, location_ids, created_at, updated_at]
+      required: [id, name, email, additional_emails, account_manager_email, account_manager_name, notes, archived, location_count, location_ids, created_at, updated_at]
       properties:
         id:
           type: integer
@@ -4299,6 +4317,17 @@ components:
             without repeats and without `email`. Bookkeeping only (D-102 point 11).
           items:
             type: string
+        account_manager_email:
+          type: string
+          description: |
+            The PONI staff member who looks after the client (D-102 point 12):
+            their address, lower-cased, as the Workspace directory listed it
+            when they were named. In the client's `ETag`.
+        account_manager_name:
+          type: string
+          description: |
+            The account manager's full name as the directory listed it when
+            they were named; empty when it named none. Not read again.
         notes:
           type: string
         archived:
@@ -4326,7 +4355,7 @@ components:
     ClientCreate:
       type: object
       additionalProperties: false
-      required: [name, email]
+      required: [name, email, account_manager_email]
       properties:
         name:
           type: string
@@ -4345,6 +4374,17 @@ components:
             dropped. In an update the list replaces the stored one whole.
           items:
             type: string
+        account_manager_email:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: |
+            The address of the PONI staff member who looks after the client
+            (D-102 point 12), in any case. The engine reads the Workspace
+            directory's list and takes the person's address and name from
+            it: the address must be a person's of the connected Workspace,
+            neither suspended nor archived, of the sign-in domain and not a
+            role account, as `POST /api/users` checks. No user row is needed.
         notes:
           type: string
           maxLength: 5000
@@ -4369,6 +4409,20 @@ components:
             dropped. In an update the list replaces the stored one whole.
           items:
             type: string
+        account_manager_email:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: |
+            The address of the PONI staff member who looks after the client
+            (D-102 point 12), in any case. The
+            directory is read only when this member names someone other
+            than the stored manager, so a manager who has since left stays
+            until another is named. The engine reads the Workspace
+            directory's list and takes the person's address and name from
+            it: the address must be a person's of the connected Workspace,
+            neither suspended nor archived, of the sign-in domain and not a
+            role account, as `POST /api/users` checks. No user row is needed.
         notes:
           type: string
           maxLength: 5000

@@ -52,7 +52,7 @@ protected:
 // ---- clients ---------------------------------------------------------------------
 
 TEST_F(Api, ClientsAreCreatedChangedArchivedAndAudited) {
-    const auto created = post("/api/clients", R"({"email": "owner@example.com", "name": "  LU DREAM SPA  ", "notes": "Two locations"})");
+    const auto created = post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "  LU DREAM SPA  ", "notes": "Two locations"})");
     ASSERT_EQ(created.status, 201u) << created.body;
     const auto id = json(created).at("id").as_int64();
     EXPECT_EQ(json(created).at("name").as_string(), "LU DREAM SPA");
@@ -82,7 +82,7 @@ TEST_F(Api, ClientsAreCreatedChangedArchivedAndAudited) {
 }
 
 TEST_F(Api, ClientEmailsAreKeptNormalizedWithoutRepeats) {
-    const auto created = post("/api/clients", R"({"name": "Willow Moon", "email": " Owner@Example.com ",
+    const auto created = post("/api/clients", R"({"name": "Willow Moon", "email": " Owner@Example.com ", "account_manager_email": "manager@heyponi.com",
                                                   "additional_emails": ["Books@example.com", "owner@example.com", "books@EXAMPLE.com"]})");
     ASSERT_EQ(created.status, 201u) << created.body;
     EXPECT_EQ(json(created).at("email").as_string(), "owner@example.com");
@@ -104,9 +104,9 @@ TEST_F(Api, ClientEmailsAreKeptNormalizedWithoutRepeats) {
 }
 
 TEST_F(Api, ClientRequestsAreValidated) {
-    ASSERT_EQ(post("/api/clients", R"({"email": "owner@example.com", "name": "Gangnam AYCE Buffet"})").status, 201u);
+    ASSERT_EQ(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Gangnam AYCE Buffet"})").status, 201u);
 
-    const auto taken = post("/api/clients", R"({"email": "owner@example.com", "name": "gangnam ayce buffet"})");
+    const auto taken = post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "gangnam ayce buffet"})");
     EXPECT_EQ(taken.status, 409u);
     EXPECT_EQ(error_code(taken), "name_taken");
     for (const auto* body : {"", "[]", "{}", R"({"name": 5})", R"({"name": "   "})", R"({"name": "ok", "notes": 1})", R"({"name": "ok"})",
@@ -130,10 +130,57 @@ TEST_F(Api, ClientRequestsAreValidated) {
     EXPECT_EQ(count("audit_log WHERE object_type = 'client'"), 1);
 }
 
+// A client's account manager is a person the Workspace directory lists, checked as a colleague made a user is, and
+// named as the directory names them, never as the request does (D-102 point 12).
+TEST_F(Api, AClientsAccountManagerIsFoundInTheWorkspaceDirectory) {
+    directory_.users.push_back({.id = "100000000000000000002", .primary_email = "sam@heyponi.com", .full_name = "Sam Staff"});
+    directory_.users.push_back({.id = "100000000000000000003", .primary_email = "gone@heyponi.com", .full_name = "Gone", .suspended = true});
+    directory_.users.push_back({.id = "100000000000000000004", .primary_email = "pat@elsewhere.com", .full_name = "Pat"});
+    directory_.users.push_back({.id = "100000000000000000005", .primary_email = "desk@heyponi.com", .full_name = "Desk", .org_unit_path = "/Role Accounts"});
+    api_options_.role_account_unit = "/Role Accounts";
+    build({});
+
+    const auto created = post("/api/clients", R"({"name": "Willow Moon", "email": "owner@example.com", "account_manager_email": " Manager@HeyPoni.com "})");
+    ASSERT_EQ(created.status, 201u) << created.body;
+    EXPECT_EQ(json(created).at("account_manager_email").as_string(), "manager@heyponi.com");
+    EXPECT_EQ(json(created).at("account_manager_name").as_string(), "Morgan Manager");
+
+    const auto make = [&](std::string_view manager) {
+        return post("/api/clients", boost::json::serialize(boost::json::object{{"name", "Another"}, {"email", "owner@example.com"},
+                                                                                {"account_manager_email", manager}}));
+    };
+    EXPECT_EQ(error_code(make("nobody@heyponi.com")), "invalid_request");
+    EXPECT_EQ(error_code(make("gone@heyponi.com")), "directory_user_inactive");
+    EXPECT_EQ(error_code(make("pat@elsewhere.com")), "domain_not_allowed");
+    EXPECT_EQ(error_code(make("desk@heyponi.com")), "role_account");
+    EXPECT_EQ(post("/api/clients", R"({"name": "Another", "email": "owner@example.com"})").status, 400u) << "required";
+
+    const auto path = std::format("/api/clients/{}", json(created).at("id").as_int64());
+    const auto before = etag(path, browser_);
+    EXPECT_EQ(error_code(patch(path, R"({"account_manager_email": "gone@heyponi.com"})", if_match(before))), "directory_user_inactive");
+    const auto moved = patch(path, R"({"account_manager_email": "sam@heyponi.com"})", if_match(before));
+    ASSERT_EQ(moved.status, 200u) << moved.body;
+    EXPECT_EQ(json(moved).at("account_manager_name").as_string(), "Sam Staff");
+    EXPECT_NE(header(moved, "ETag"), before);
+    EXPECT_EQ(read("/api/audit-log?object_type=client").at("items").as_array()[0].at("after").at("account_manager_email").as_string(),
+              "sam@heyponi.com");
+
+    directory_.users[1].suspended = true;  // Sam leaves
+    const auto renamed = patch(path, R"({"name": "Willow Moon Spa", "account_manager_email": "Sam@heyponi.com"})", if_match(header(moved, "ETag")));
+    EXPECT_EQ(renamed.status, 200u) << "a manager who left stays until another is named: " << renamed.body;
+
+    directory_.failure = google::ApiError{google::ApiError::Kind::unavailable, 503, "Backend Error"};
+    EXPECT_EQ(error_code(make("sam@heyponi.com")), "directory_unavailable");
+    directory_.failure.reset();
+    exec("DELETE FROM credentials WHERE name = 'workspace'");
+    EXPECT_EQ(error_code(make("sam@heyponi.com")), "workspace_not_connected");
+    EXPECT_EQ(count("clients"), 1);
+}
+
 // A client is bookkeeping: deleting it unlinks its locations and changes nothing else about them (D-102).
 TEST_F(Api, DeletingAClientUnlinksItsLocationsAndChangesNothingElse) {
     discover_spa_and_buffet();
-    const auto client = json(post("/api/clients", R"({"email": "owner@example.com", "name": "LU DREAM SPA", "notes": "Two shops"})")).at("id").as_int64();
+    const auto client = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "LU DREAM SPA", "notes": "Two shops"})")).at("id").as_int64();
     const auto spa = location_id("9001");
     const auto buffet = location_id("9002");
     ASSERT_EQ(patch_current(std::format("/api/locations/{}", spa), std::format(R"({{"client_id": {}, "enabled": true, "industry_key": "wellness"}})", client))
@@ -185,7 +232,7 @@ TEST_F(Api, DeletingAClientUnlinksItsLocationsAndChangesNothingElse) {
 // ---- a client's ETag (D-108) -------------------------------------------------------
 
 TEST_F(Api, AClientIsChangedOnlyAgainstTheEtagItsReaderHad) {
-    const auto id = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Willow Moon", "notes": "One shop"})")).at("id").as_int64();
+    const auto id = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Willow Moon", "notes": "One shop"})")).at("id").as_int64();
     const auto path = std::format("/api/clients/{}", id);
     const auto read_tag = etag(path, browser_);
     const auto audited = [&] { return count("audit_log WHERE object_type = 'client'"); };
@@ -231,7 +278,7 @@ TEST_F(Api, AClientIsChangedOnlyAgainstTheEtagItsReaderHad) {
 
 TEST_F(Api, AClientsEtagIsNotChangedByALinkMadeThroughTheLocation) {
     discover_spa_and_buffet();
-    const auto id = json(post("/api/clients", R"({"email": "owner@example.com", "name": "LU DREAM SPA"})")).at("id").as_int64();
+    const auto id = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "LU DREAM SPA"})")).at("id").as_int64();
     const auto path = std::format("/api/clients/{}", id);
     const auto before = etag(path, browser_);
     // Linking a location changes the client's count, its list of locations and nothing a PATCH of it sets.
@@ -242,7 +289,7 @@ TEST_F(Api, AClientsEtagIsNotChangedByALinkMadeThroughTheLocation) {
 }
 
 TEST_F(Api, AClientIsDeletedOnlyAgainstItsEtag) {
-    const auto id = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
+    const auto id = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
     const auto path = std::format("/api/clients/{}", id);
     const auto read_tag = etag(path, browser_);
     ASSERT_EQ(patch(path, R"({"notes": "Closing"})", if_match(read_tag)).status, 200u);
@@ -262,7 +309,7 @@ TEST_F(Api, AClientIsDeletedOnlyAgainstItsEtag) {
 }
 
 TEST_F(Api, AClientChangeIsCheckedForItsBodyThenItsClientThenItsTag) {
-    const auto id = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
+    const auto id = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
     const auto path = std::format("/api/clients/{}", id);
     const auto audited = count("audit_log");
 
@@ -279,8 +326,8 @@ TEST_F(Api, AClientChangeIsCheckedForItsBodyThenItsClientThenItsTag) {
     EXPECT_EQ(patch("/api/clients/999999", R"({"name": "x"})", if_match("\"stale\"")).status, 404u);
     EXPECT_EQ(del("/api/clients/999999").status, 404u);
     // An If-Match on a route it does not guard is a header like any other.
-    EXPECT_EQ(post("/api/clients", R"({"email": "owner@example.com", "name": "Gangnam AYCE Buffet"})").status, 201u);
-    EXPECT_EQ(call(verb::post, "/api/clients", browser_, R"({"email": "owner@example.com", "name": "Another"})", if_match("\"stale\"")).status, 201u);
+    EXPECT_EQ(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Gangnam AYCE Buffet"})").status, 201u);
+    EXPECT_EQ(call(verb::post, "/api/clients", browser_, R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Another"})", if_match("\"stale\"")).status, 201u);
     EXPECT_EQ(count("audit_log"), audited + 2);
 }
 
@@ -304,7 +351,7 @@ boost::asio::awaitable<void> release_when_two_wait(pqxx::work& lock, pqxx::conne
 }  // namespace
 
 TEST_F(Api, OfTwoChangesAgainstTheSameEtagOneIsRefused) {
-    const auto id = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
+    const auto id = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
     const auto path = std::format("/api/clients/{}", id);
     const auto tag = etag(path, browser_);
 
@@ -340,8 +387,8 @@ TEST_F(Api, OfTwoChangesAgainstTheSameEtagOneIsRefused) {
 
 TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     discover_spa_and_buffet();
-    const auto client = json(post("/api/clients", R"({"email": "owner@example.com", "name": "LU DREAM SPA"})")).at("id").as_int64();
-    const auto other = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
+    const auto client = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "LU DREAM SPA"})")).at("id").as_int64();
+    const auto other = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Willow Moon"})")).at("id").as_int64();
     const auto spa = location_id("9001");
     const auto target = "/api/locations/" + std::to_string(spa);
 
@@ -523,7 +570,7 @@ TEST_F(Api, ALocationIsSwitchedOnAndOffByAPerson) {
 TEST_F(Api, ARefusedLocationChangeChangesNothing) {
     discover_spa_and_buffet();
     const auto spa = std::to_string(location_id("9001"));
-    const auto archived = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Old client"})")).at("id").as_int64();
+    const auto archived = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Old client"})")).at("id").as_int64();
     const auto archived_path = std::format("/api/clients/{}", archived);
     ASSERT_EQ(patch(archived_path, R"({"archived": true})", if_match(etag(archived_path, browser_))).status, 200u);
     const auto entries_before = count("audit_log");
@@ -618,8 +665,8 @@ TEST_F(Api, DiscoveryCanBeRequestedAndRunsAsAJob) {
 
 TEST_F(Api, TheReviewInboxFiltersSortsAndPages) {
     discover_spa_and_buffet();
-    const auto spa_client = json(post("/api/clients", R"({"email": "owner@example.com", "name": "LU DREAM SPA"})")).at("id").as_int64();
-    const auto buffet_client = json(post("/api/clients", R"({"email": "owner@example.com", "name": "Gangnam AYCE Buffet"})")).at("id").as_int64();
+    const auto spa_client = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "LU DREAM SPA"})")).at("id").as_int64();
+    const auto buffet_client = json(post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "Gangnam AYCE Buffet"})")).at("id").as_int64();
     patch_current(std::format("/api/locations/{}", location_id("9001")), std::format(R"({{"client_id": {}}})", spa_client));
     patch_current(std::format("/api/locations/{}", location_id("9002")), std::format(R"({{"client_id": {}}})", buffet_client));
 
@@ -698,7 +745,7 @@ TEST_F(Api, TheReviewInboxFiltersSortsAndPages) {
 // ---- audit log and status --------------------------------------------------------
 
 TEST_F(Api, TheAuditLogCanOnlyGrow) {
-    post("/api/clients", R"({"email": "owner@example.com", "name": "A"})");
+    post("/api/clients", R"({"account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "A"})");
     ASSERT_GE(count("audit_log"), 2) << "the sign-in and the new client";
 
     EXPECT_THROW(exec("UPDATE audit_log SET actor = 'someone else'"), pqxx::sql_error);
@@ -718,7 +765,7 @@ TEST_F(Api, TheAuditLogCanOnlyGrow) {
 TEST_F(Api, AChangeWithoutAnAuditEntryIsRolledBack) {
     EXPECT_THROW(audit::transact(conn(), audit::Actor::system("test"), clock_.now(),
                                  [](pqxx::work& tx, audit::Writer&) {
-                                     tx.exec("INSERT INTO clients (name, email, created_at, updated_at) VALUES ('sneaky', 'a@b.co', now(), now())");
+                                     tx.exec("INSERT INTO clients (name, email, account_manager_email, created_at, updated_at) VALUES ('sneaky', 'a@b.co', 'm@heyponi.com', now(), now())");
                                      return 0;
                                  }),
                  std::logic_error);
@@ -727,7 +774,7 @@ TEST_F(Api, AChangeWithoutAnAuditEntryIsRolledBack) {
     // A refusal needs no entry, and nothing of it is committed either.
     const auto refused = audit::transact(conn(), audit::Actor::system("test"), clock_.now(),
                                          [](pqxx::work& tx, audit::Writer&) -> repo::Result<int> {
-                                             tx.exec("INSERT INTO clients (name, email, created_at, updated_at) VALUES ('refused', 'a@b.co', now(), now())");
+                                             tx.exec("INSERT INTO clients (name, email, account_manager_email, created_at, updated_at) VALUES ('refused', 'a@b.co', 'm@heyponi.com', now(), now())");
                                              return repo::conflict("refused", "No.");
                                          });
     EXPECT_FALSE(refused);
@@ -736,7 +783,7 @@ TEST_F(Api, AChangeWithoutAnAuditEntryIsRolledBack) {
     // A function that wrote, recorded its entry and then answers with a failure keeps what it wrote.
     const auto recorded = audit::transact(conn(), audit::Actor::system("test"), clock_.now(),
                                           [](pqxx::work& tx, audit::Writer& audit) -> repo::Result<int> {
-                                              tx.exec("INSERT INTO clients (name, email, created_at, updated_at) VALUES ('recorded', 'a@b.co', now(), now())");
+                                              tx.exec("INSERT INTO clients (name, email, account_manager_email, created_at, updated_at) VALUES ('recorded', 'a@b.co', 'm@heyponi.com', now(), now())");
                                               audit.record({.action = "client.test", .object_type = "client"});
                                               return repo::conflict("refused", "No.");
                                           });
@@ -746,6 +793,7 @@ TEST_F(Api, AChangeWithoutAnAuditEntryIsRolledBack) {
 }
 
 TEST_F(Api, SystemStatusShowsTokenSyncAndFailedJobs) {
+    exec("DELETE FROM credentials WHERE name = 'workspace'");  // the fixture's, for the account manager
     discover_spa_and_buffet();
     auto status = read("/api/system/status");
     EXPECT_FALSE(status.at("gbp").at("connected").as_bool());
@@ -803,7 +851,7 @@ TEST_F(Api, TheStoredGbpTokenRoundTripsOnlyWithTheSameKey) {
 
     // Moving the ciphertext to another row doesn't make it readable there.
     tx.exec("INSERT INTO credentials (name, ciphertext, key_id, created_at, updated_at) "
-            "SELECT 'gmail', ciphertext, key_id, created_at, updated_at FROM credentials");
+            "SELECT 'gmail', ciphertext, key_id, created_at, updated_at FROM credentials WHERE name = 'gbp'");
     const auto moved = repo::load_credential(tx, "gmail");
     ASSERT_TRUE(moved);
     EXPECT_FALSE(box.open(moved->ciphertext, "gmail"));

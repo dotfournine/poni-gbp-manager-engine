@@ -36,23 +36,33 @@ struct NewClient {
     std::string name;
     std::string email;
     std::optional<std::vector<std::string>> additional_emails;
+    std::string account_manager_email;
     std::optional<std::string> notes;
 };
-BOOST_DESCRIBE_STRUCT(NewClient, (), (name, email, additional_emails, notes))
+BOOST_DESCRIBE_STRUCT(NewClient, (), (name, email, additional_emails, account_manager_email, notes))
+
+// A client's account manager as the Workspace directory names them; the route finds them there (D-102 point 12).
+struct AccountManager {
+    std::string email;
+    std::string name;
+};
 
 struct ClientPatch {
     std::optional<std::string> name;
     std::optional<std::string> email;
     std::optional<std::vector<std::string>> additional_emails;
+    std::optional<std::string> account_manager_email;
     std::optional<std::string> notes;
     std::optional<bool> archived;
 };
-BOOST_DESCRIBE_STRUCT(ClientPatch, (), (name, email, additional_emails, notes, archived))
+BOOST_DESCRIBE_STRUCT(ClientPatch, (), (name, email, additional_emails, account_manager_email, notes, archived))
 
 model::ClientList list_clients(pqxx::transaction_base& tx, const ClientFilter& filter);
 std::optional<model::Client> get_client(pqxx::transaction_base& tx, std::int64_t id);
-Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& audit, const NewClient& client);
-Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const ClientPatch& patch);
+// `manager` is the directory's entry for the body's account_manager_email; in an update, nothing when the body names none.
+Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& audit, const NewClient& client, const AccountManager& manager);
+Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const ClientPatch& patch,
+                                    const std::optional<AccountManager>& manager = std::nullopt);
 // What PATCH /api/clients/{id} can set, in ClientPatch's order, with the client's values: what its ETag covers (D-108).
 boost::json::object editable(const model::Client& client);
 // Locks the client's row (FOR UPDATE) and gives the ETag of what it holds, for Api::change_if_match.
