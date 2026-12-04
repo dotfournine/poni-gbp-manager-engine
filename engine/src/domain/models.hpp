@@ -968,7 +968,7 @@ struct ReportSchedule {
     bool auto_send = false;
     std::vector<std::string> recipients;                // in the order given
     std::optional<std::vector<std::string>> sections;  // nothing: the location's report settings decide (D-111)
-    std::optional<std::string> last_run_on;             // the engine's, not in the ETag
+    std::optional<std::string> last_run_on;             // the engine's, not in the report settings' ETag
     std::string created_at;
     std::string updated_at;
 };
@@ -976,7 +976,14 @@ BOOST_DESCRIBE_STRUCT(ReportSchedule, (),
                       (id, location_id, location_title, frequency, weekday, month_day, time, enabled, auto_send, recipients, sections,
                        last_run_on, created_at, updated_at))
 
-using ReportScheduleList = Paged<ReportSchedule>;
+// A location's report settings as the API serves them (D-111, D-124): the stored bundle's format and sections, and
+// every schedule of the location, oldest first. domain::ReportSettings is the bundle alone.
+struct ReportSettings {
+    std::string format;
+    std::vector<std::string> sections;
+    std::vector<ReportSchedule> schedules;
+};
+BOOST_DESCRIBE_STRUCT(ReportSettings, (), (format, sections, schedules))
 
 // ---- local posts (FR-14, D-088) ------------------------------------------------------
 

@@ -155,10 +155,6 @@ Result<std::string> current_reply_settings_etag(pqxx::transaction_base& tx, std:
     return current_etag<domain::ReplySettings>(tx, kReply, location_id);
 }
 
-Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id) {
-    return current_etag<domain::ReportSettings>(tx, kReport, location_id);
-}
-
 Result<domain::ContentSettings> replace_content_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                          const domain::ContentSettings& body) {
     // The location's row is the lock, as auto_verdict's is: a save and a verdict don't interleave.
@@ -218,9 +214,8 @@ Result<domain::ReplySettings> replace_reply_settings(pqxx::transaction_base& tx,
     return saved;
 }
 
-Result<domain::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
-                                                       const domain::ReportSettings& settings) {
-    if (!lock_location(tx, location_id)) return not_found("location");
+Result<domain::ReportSettings> write_report_bundle(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
+                                                   const domain::ReportSettings& settings) {
     if (auto problem = domain::check_report_settings(settings)) return invalid(std::move(*problem));
     return replace_bundle(tx, audit, kReport, kReportColumns, std::format("$2, {}", text_array("$3")), location_id, settings,
                           pqxx::params{location_id, settings.format, db::json_list(settings.sections)});

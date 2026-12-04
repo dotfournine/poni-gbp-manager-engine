@@ -1,5 +1,6 @@
 // A location's reports (FR-8, D-085, D-102, D-104): the reports themselves,
-// their sends and the schedules that ask for them. A report row is written
+// their sends, and the schedules that ask for them, which are saved with the
+// location's report settings (D-124). A report row is written
 // once as "building"; its job names its page, puts the page into the public
 // bucket and stores the numbers, after which neither changes. A send checks
 // first, under the report's row lock, and writes its delivery rows after its
@@ -162,11 +163,12 @@ struct ReportFilter {
 model::ReportList list_reports(pqxx::transaction_base& tx, const ReportFilter& filter, std::string_view link_base);
 std::optional<model::Report> get_report(pqxx::transaction_base& tx, std::int64_t id, std::string_view link_base);
 
-// ---- schedules ------------------------------------------------------------------------
+// ---- report settings and schedules (D-111, D-124) -------------------------------------
 
-// The body of a schedule's POST and PUT (/api/locations/{id}/report-settings/schedules, D-111): the whole schedule.
+// One schedule inside a save of the report settings: the whole schedule, and the id of the one it replaces.
 struct ScheduleInput {
     static constexpr bool sent_whole = true;
+    std::optional<std::int64_t> id;  // one of the location's schedules; null: a new one
     std::string frequency;
     std::optional<std::int64_t> weekday;    // weekly's; stored as null for another frequency
     std::optional<std::int64_t> month_day;  // monthly's; the same
@@ -176,28 +178,32 @@ struct ScheduleInput {
     std::vector<std::string> recipients;               // at most 20; at least one while enabled
     std::optional<std::vector<std::string>> sections;  // null: the location's report settings decide
 };
-BOOST_DESCRIBE_STRUCT(ScheduleInput, (), (frequency, weekday, month_day, time, enabled, auto_send, recipients, sections))
+BOOST_DESCRIBE_STRUCT(ScheduleInput, (), (id, frequency, weekday, month_day, time, enabled, auto_send, recipients, sections))
 
-// A schedule's members its PUT sets, with the values it holds, for its ETag (D-108): not last_run_on, which the engine writes.
-boost::json::object editable(const model::ReportSchedule& schedule);
+// The body of PUT /api/locations/{id}/report-settings: the settings whole, with every schedule the location is to have.
+struct ReportSettingsInput {
+    static constexpr bool sent_whole = true;
+    std::string format;
+    std::vector<std::string> sections;
+    std::vector<ScheduleInput> schedules;
+};
+BOOST_DESCRIBE_STRUCT(ReportSettingsInput, (), (format, sections, schedules))
 
-// The location's schedules, oldest first; not_found("location") for an unknown one.
-Result<model::ReportScheduleList> list_schedules(pqxx::transaction_base& tx, std::int64_t location_id);
-// Every location's schedules, a page at a time, by the location's title (ignoring case) and then id (D-120).
-// `location_enabled`: only the schedules of locations that are on, or off; none: all of them.
-model::ReportScheduleList list_all_schedules(pqxx::transaction_base& tx, std::optional<bool> location_enabled, const db::Page& page);
-// One of the location's schedules; not_found("report schedule") for one of another location, too.
-Result<model::ReportSchedule> get_schedule(pqxx::transaction_base& tx, std::int64_t location_id, std::int64_t id);
-// Refuses a location that is unknown or switched off, and a schedule that is not one (400).
-Result<model::ReportSchedule> create_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
-                                              const ScheduleInput& schedule);
-// Locks the schedule's row and gives its ETag, for api.change_if_match; another location's is not_found.
-Result<std::string> current_schedule_etag(pqxx::transaction_base& tx, std::int64_t location_id, std::int64_t id);
-// Replaces the schedule whole, its row locked by current_schedule_etag. A save that changes nothing records nothing.
-Result<model::ReportSchedule> replace_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id, std::int64_t id,
-                                               const ScheduleInput& schedule);
-// Its reports stay; they only forget which schedule asked for them.
-Result<void> delete_schedule(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id, std::int64_t id);
+// The location's report settings and every one of its schedules, oldest first; not_found("location") for an unknown one.
+Result<model::ReportSettings> served_report_settings(pqxx::transaction_base& tx, std::int64_t location_id);
+// What the PUT sets, with the values stored, for the ETag (D-108): format, sections, and each schedule's id and
+// members, in id order. Not last_run_on, which the engine writes, nor the times.
+boost::json::object editable(const model::ReportSettings& settings);
+// Locks what replace_report_settings writes, as it locks it (the location's report_settings row, then its schedules
+// in id order; never the location's row, D-124), and gives the ETag of what is stored, for api.change_if_match.
+Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id);
+// Replaces the location's report settings and its schedules whole (D-124). Every schedule is checked first, and a
+// refusal (400) writes nothing: a member outside its limits, an id that is not one of the location's schedules or is
+// sent twice, and a new schedule while the location is switched off. Then, in id order, a schedule the input leaves
+// out is deleted (its reports stay), one it names is updated in place when it changed (a new updated_at, never
+// last_run_on), and the new ones are inserted; the format and sections last. A save that changes nothing records nothing.
+Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
+                                                      const ReportSettingsInput& input);
 
 // A report that has been building for longer than its job can take has lost
 // the job (a restart during the last attempt, say): it is marked failed, so

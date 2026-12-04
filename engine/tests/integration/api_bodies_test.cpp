@@ -55,8 +55,6 @@ const std::map<std::string, std::string> kRoutesWithBody = {
     {"POST /api/reply-drafts/{id}/regenerate", "instructions"},
     {"POST /api/locations/{id}/reports", "period_start"},
     {"POST /api/reports/{id}/send", "recipients"},
-    {"POST /api/locations/{id}/report-settings/schedules", "frequency"},
-    {"PUT /api/locations/{id}/report-settings/schedules/{sid}", "frequency"},
     {"PUT /api/local-posts/{id}/content", "topic_type"},
     {"POST /api/local-posts/{id}/approve", "topic_type"},
     {"PUT /api/local-posts/{id}/edit", "content"},
@@ -95,7 +93,6 @@ const std::vector<std::string> kRoutesWithoutBody = {
     "DELETE /api/clients/{id}",
     "DELETE /api/notification-rules/{id}",
     "DELETE /api/devices/{id}",
-    "DELETE /api/locations/{id}/report-settings/schedules/{sid}",
     "DELETE /api/local-posts/{id}",
     "DELETE /api/local-posts/{id}/edit",
 };
@@ -225,6 +222,7 @@ TEST_F(Bodies, SettingsTravelWholeAndTakeOnlyTheirOwnMembersAtEveryDepth) {
     expect_refused(without(reply_path, "signature"), "signature", "a member left out");
     expect_refused(without(reply_path, "auto_reply_min_stars"), "auto_reply_min_stars", "a rule left out");
     expect_refused(without(report_path, "sections"), "sections", "the report's sections left out");
+    expect_refused(without(report_path, "schedules"), "schedules", "the report's schedules left out");
     expect_refused(with(report_path, "sections", R"(["summary", null])"), "sections", "a null section");
     expect_refused(with(report_path, "pages", "2"), "pages", "a member the report settings do not have");
     expect_refused(with(reply_path, "length", R"({"en": {"positive": {"min": 1, "max": 9}}})"), "length.en.rating_only",
@@ -277,17 +275,22 @@ TEST_F(Bodies, MembersOfAnotherBodyAreNotTaken) {
     expect_refused(post("/api/reply-drafts/999999999/reject", R"({"reason": "x", "note": "y"})"), "note", "a note on a draft's rejection");
     expect_refused(patch("/api/notification-rules/999999999", R"({"enabled": true, "location_id": 3})"), "location_id", "a rule's location");
     expect_refused(patch("/api/notification-rules/999999999", R"({"event_type": "escalation"})"), "event_type", "a rule's event");
-    // A schedule travels whole (D-111): a missing member and one it does not have are each refused, by name.
+    // A schedule travels whole inside the report settings (D-111, D-124): a missing member and one it does not have
+    // are each refused, by name, its id among them, which a new schedule sends as null.
     const std::string schedule = R"({"frequency": "daily", "weekday": null, "month_day": null, "time": "09:00", "enabled": false,
                                      "auto_send": false, "recipients": [])";
-    const auto schedules = spa_path("/report-settings/schedules");
-    expect_refused(post(schedules, schedule + "}"), "sections", "a schedule without its sections");
-    expect_refused(put(schedules + "/999999999", schedule + "}"), "sections", "a schedule's PUT without its sections");
-    expect_refused(post(schedules, schedule + R"(, "sections": null, "location_id": 3})"), "location_id", "a schedule's location");
-    expect_refused(post(schedules, schedule + R"(, "sections": null, "time_zone": "America/New_York"})"), "time_zone", "a schedule's zone");
-    // Null says "none" for the members that may be null.
-    const auto made = post(schedules, schedule + R"(, "sections": null})");
-    EXPECT_EQ(made.status, 201u) << made.body;
+    const auto with_schedule = [&](const std::string& one) {
+        return put_current(spa_path("/report-settings"),
+                           std::format(R"({{"format": "html", "sections": ["summary"], "schedules": [{}]}})", one));
+    };
+    expect_refused(with_schedule(schedule + R"(, "id": null})"), "schedules[0].sections", "a schedule without its sections");
+    expect_refused(with_schedule(schedule + R"(, "sections": null})"), "schedules[0].id", "a schedule without its id");
+    expect_refused(with_schedule(schedule + R"(, "id": null, "sections": null, "location_id": 3})"), "location_id", "a schedule's location");
+    expect_refused(with_schedule(schedule + R"(, "id": null, "sections": null, "time_zone": "America/New_York"})"), "time_zone",
+                   "a schedule's zone");
+    // Null says "none" for the members that may be null, and "a new one" for the id.
+    const auto made = with_schedule(schedule + R"(, "id": null, "sections": null})");
+    EXPECT_EQ(made.status, 200u) << made.body;
     // The body may be left out where the spec says so, and is read like any other where it is sent.
     EXPECT_EQ(post("/api/reviews/999999999/ignore", "").status, 404u);
     expect_refused(post("/api/reviews/999999999/ignore", R"({"reason": 5})"), "reason", "a reason that is no text");

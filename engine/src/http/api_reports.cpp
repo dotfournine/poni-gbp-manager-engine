@@ -1,6 +1,7 @@
 // The reports part of the dashboard's API (FR-8, D-085, D-102, D-104, D-111):
-// a location's report settings, the list of reports, generating a location's
-// report by hand, reading one, sending one by email, discarding one, and the location's report schedules. Paths, parameters and bodies are defined in
+// a location's report settings with its report schedules (D-124), the list of
+// reports, generating a location's report by hand, reading one, sending one by
+// email, discarding one. Paths, parameters and bodies are defined in
 // api/openapi.yaml; change that file first.
 //
 // Every route here needs a signed-in person. The engine serves no report's
@@ -11,7 +12,6 @@
 #include "db/audit.hpp"
 #include "db/database.hpp"
 #include "db/repo_reports.hpp"
-#include "db/repo_settings.hpp"
 #include "http/api.hpp"
 #include "http/api_support.hpp"
 #include "jobs/reports.hpp"
@@ -47,14 +47,14 @@ BOOST_DESCRIBE_STRUCT(ReportSendBody, (), (recipients))
 
 void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter) {
     const std::string link_base = reporter.link_base();
-    const auto settings_etag = [](const domain::ReportSettings& settings) { return core::etag(repo::editable(settings)); };
+    const auto settings_etag = [](const model::ReportSettings& settings) { return core::etag(repo::editable(settings)); };
 
-    // A location's report settings (D-111): one complete bundle, replaced whole with If-Match (D-108).
+    // A location's report settings and its schedules (D-111, D-124): one document, replaced whole with If-Match (D-108).
     router.add(verb::get, "/api/locations/{id}/report-settings", {Access::user, "locations.read"},
                [api, settings_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("location");
-                   co_return respond_tagged(co_await api.query([id = *id](pqxx::work& tx) { return repo::report_settings(tx, id); }),
+                   co_return respond_tagged(co_await api.query([id = *id](pqxx::work& tx) { return repo::served_report_settings(tx, id); }),
                                             settings_etag);
                });
 
@@ -62,11 +62,11 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
                [api, settings_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("location");
-                   const auto body = body_as<domain::ReportSettings>(request);
+                   auto body = body_as<repo::ReportSettingsInput>(request);
                    if (!body) co_return body.error();
                    co_return respond_tagged(co_await api.change_if_match(
                                                 request, [id = *id](pqxx::work& tx) { return repo::current_report_settings_etag(tx, id); },
-                                                [id = *id, settings = *body](pqxx::work& tx, audit::Writer& audit) {
+                                                [id = *id, settings = std::move(*body)](pqxx::work& tx, audit::Writer& audit) {
                                                     return repo::replace_report_settings(tx, audit, id, settings);
                                                 }),
                                             settings_etag);
@@ -122,79 +122,6 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
                    if (!id) co_return not_found("report");
                    const auto discarded = co_await reporter.discard(*id, api.actor(request));
                    co_return respond(discarded);
-               });
-
-    // ---- a location's schedules (D-111) ------------------------------------------------
-
-    const auto schedule_etag = [](const model::ReportSchedule& schedule) { return core::etag(repo::editable(schedule)); };
-
-    router.add(verb::get, "/api/locations/{id}/report-settings/schedules", {Access::user, "report_schedules.list"},
-               [api](const Request& request) -> asio::awaitable<Response> {
-                   const auto id = path_id(request);
-                   if (!id) co_return not_found("location");
-                   co_return respond(co_await api.query([id = *id](pqxx::work& tx) { return repo::list_schedules(tx, id); }));
-               });
-
-    // Every location's schedules in one paged list, for the dashboard's page of them (D-120); read-only.
-    router.add(verb::get, "/api/report-schedules", {Access::user, "report_schedules.list"}, [api](const Request& request) -> asio::awaitable<Response> {
-        const QueryParams query(request.query);
-        bool bad = false;
-        const auto location_enabled = query.boolean("location_enabled", bad);
-        db::Page page;
-        if (!read_page(query, page, bad)) co_return bad_query();
-        co_return ok(co_await api.query([location_enabled, page](pqxx::work& tx) { return repo::list_all_schedules(tx, location_enabled, page); }));
-    });
-
-    router.add(verb::post, "/api/locations/{id}/report-settings/schedules", {Access::user, "report_schedules.create"},
-               [api](const Request& request) -> asio::awaitable<Response> {
-                   auto schedule = body_as<repo::ScheduleInput>(request);
-                   if (!schedule) co_return schedule.error();
-                   const auto id = path_id(request);
-                   if (!id) co_return not_found("location");
-                   co_return respond(co_await api.change(request, [id = *id, schedule = std::move(*schedule)](pqxx::work& tx, audit::Writer& audit) {
-                       return repo::create_schedule(tx, audit, id, schedule);
-                   }), 201);
-               });
-
-    // Not add_get_by_id: "{id}" is the location here, and the schedule is "{sid}".
-    router.add(verb::get, "/api/locations/{id}/report-settings/schedules/{sid}", {Access::user, "report_schedules.read"},
-               [api, schedule_etag](const Request& request) -> asio::awaitable<Response> {
-                   const auto location = path_id(request);
-                   const auto id = path_id(request, "sid");
-                   if (!location || !id) co_return not_found("report schedule");
-                   co_return respond_tagged(co_await api.query([location = *location, id = *id](pqxx::work& tx) {
-                       return repo::get_schedule(tx, location, id);
-                   }), schedule_etag);
-               });
-
-    router.add(verb::put, "/api/locations/{id}/report-settings/schedules/{sid}", {Access::user, "report_schedules.update"},
-               [api, schedule_etag](const Request& request) -> asio::awaitable<Response> {
-                   auto schedule = body_as<repo::ScheduleInput>(request);
-                   if (!schedule) co_return schedule.error();
-                   const auto location = path_id(request);
-                   const auto id = path_id(request, "sid");
-                   if (!location || !id) co_return not_found("report schedule");
-                   co_return respond_tagged(
-                       co_await api.change_if_match(
-                           request, [location = *location, id = *id](pqxx::work& tx) { return repo::current_schedule_etag(tx, location, id); },
-                           [location = *location, id = *id, schedule = std::move(*schedule)](pqxx::work& tx, audit::Writer& audit) {
-                               return repo::replace_schedule(tx, audit, location, id, schedule);
-                           }),
-                       schedule_etag);
-               });
-
-    // Our own row: the reports it built stay.
-    router.add(verb::delete_, "/api/locations/{id}/report-settings/schedules/{sid}", {Access::user, "report_schedules.delete"},
-               [api](const Request& request) -> asio::awaitable<Response> {
-                   const auto location = path_id(request);
-                   const auto id = path_id(request, "sid");
-                   if (!location || !id) co_return not_found("report schedule");
-                   co_return respond(co_await api.change_if_match(
-                                         request, [location = *location, id = *id](pqxx::work& tx) { return repo::current_schedule_etag(tx, location, id); },
-                                         [location = *location, id = *id](pqxx::work& tx, audit::Writer& audit) {
-                                             return repo::delete_schedule(tx, audit, location, id);
-                                         }),
-                                     Response::no_content());
                });
 }
 
