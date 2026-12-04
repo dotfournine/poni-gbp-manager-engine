@@ -878,8 +878,7 @@ bool media_changed_at_google(pqxx::transaction_base& tx, std::int64_t id, const 
 }  // namespace
 
 Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
-                                               const domain::LocalPostContent& content, const domain::LocalPostContent& based_on,
-                                               std::string_view media_base) {
+                                               const domain::LocalPostContent& content, std::string_view media_base) {
     const auto post = lock_post(tx, id);
     if (!post) return not_found("local post");
     if (const auto why = edit_refusal(*post)) return conflict("local_post_not_editable", *why);
@@ -897,12 +896,6 @@ Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit
     const auto changes = domain::local_post_edit_mask(base, *normalized);
     if (!changes && changes.error().kind == domain::EditObstacle::Kind::not_editable) {
         return conflict("local_post_not_editable", changes.error().message);
-    }
-    // And that is the post the person was looking at, or nothing is stored: an edit written from a post
-    // that has changed since would count as its own every field the person merely had in front of them.
-    const auto seen = domain::normalize_local_post(based_on);
-    if (!seen || *seen != domain::normalize_local_post(base)) {
-        return conflict("local_post_changed", "The post changed after it was shown. Load it again and write the edit from the post as it is now.");
     }
     if (!changes) return invalid(changes.error().message);
     // The post's own uploads are on its row; another list must name files that were uploaded.

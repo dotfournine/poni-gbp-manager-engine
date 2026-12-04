@@ -226,21 +226,21 @@ std::vector<std::int64_t> release_orphaned_local_post_approvals(pqxx::transactio
 // ---- an edit of a post that is at Google (D-099) ------------------------------------------
 
 // Writes the post's open edit, or replaces it while it is a draft: `content`
-// is the whole content the post is to have, and `based_on` the post's
-// content as the person saw it when they wrote that. Nothing goes to Google.
+// is the whole content the post is to have. Nothing goes to Google.
 // A post can have an edit while it is `sent`, has a name at Google, has no
 // removal requested and belongs to a synced location, and only if its
-// content is something a draft can hold. `based_on` must be the post's
-// content as the engine holds it now (conflict `local_post_changed` if not):
-// it becomes the edit's base, and the fields the edit changes are those in
-// which `content` differs from it. An edit never writes another field. The
-// content is normalized; a kind, a time to publish at or a repeat other than
-// the post's is refused (invalid, naming the member). Every call rewrites
+// content is something a draft can hold. The post's content as the engine
+// holds it now becomes the edit's base, and the fields the edit changes are
+// those in which `content` differs from it: the caller has checked the
+// client's If-Match against the post's ETag first (D-108), which is what
+// says that this content is what the person saw when they wrote the edit.
+// An edit never writes another field. The content is normalized; a kind, a
+// time to publish at or a repeat other than the post's is refused (invalid,
+// naming the member). Every call rewrites
 // the edit whole, also one with the content the edit already has: its
 // writer, its time, its checks (a failed one included) and its base.
 Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
-                                               const domain::LocalPostContent& content, const domain::LocalPostContent& based_on,
-                                               std::string_view media_base);
+                                               const domain::LocalPostContent& content, std::string_view media_base);
 
 // Discards the post's edit while it is a draft, whatever has become of the
 // post. The audit entry keeps what it said.
