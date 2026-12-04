@@ -81,6 +81,33 @@ BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, notes, ar
 
 using ClientList = Paged<Client>;
 
+// Auto reply at one location as the engine keeps it (D-072, D-110): the
+// person's switch and the location's own pause as one state (the global pause
+// is not counted), the pause as stored, what it posted and has scheduled,
+// whether its timing can be used, and read-only copies of three of the
+// location's reply settings (D-121), null only when those can't be read.
+struct LocationAutoReply {
+    // "off", "on" or "paused"
+    std::string state = "off";
+    // "checks_failing", "post_unconfirmed" or "post_refused"
+    std::optional<std::string> pause_reason;
+    std::optional<std::string> pause_detail;
+    std::optional<std::string> paused_at;
+    // When a person last lifted the location's pause.
+    std::optional<std::string> resumed_at;
+    std::int64_t posted_last_24h = 0;
+    std::int64_t scheduled = 0;
+    // Why the reply settings' timing can't be used, or that they can't be read.
+    // While this is set nothing is posted by auto reply here.
+    std::optional<std::string> timing_problem;
+    std::optional<std::int64_t> min_stars;
+    std::optional<std::int64_t> daily_cap;
+    std::optional<std::int64_t> pause_after_failures;
+};
+BOOST_DESCRIBE_STRUCT(LocationAutoReply, (),
+                      (state, pause_reason, pause_detail, paused_at, resumed_at, posted_last_24h, scheduled, timing_problem, min_stars,
+                       daily_cap, pause_after_failures))
+
 struct Location {
     std::int64_t id = 0;
     std::string google_location_id;
@@ -126,6 +153,7 @@ struct Location {
     std::optional<std::string> local_posts_sync_error_at;
     // The one time zone of the location, for every purpose, read from Google Places at discovery and never changed (D-109).
     std::string time_zone;
+    LocationAutoReply auto_reply;
 };
 BOOST_DESCRIBE_STRUCT(Location, (),
                       (id, google_location_id, google_account_id, client_id, client_name, enabled, industry_key, analyze_from,
@@ -135,7 +163,7 @@ BOOST_DESCRIBE_STRUCT(Location, (),
                        posting_enabled, review_count,
                        unreplied_count, average_rating, reviews_polled_at, reviews_full_synced_at, last_sync_error,
                        last_sync_error_at, local_posts_synced_at, local_posts_sync_error, local_posts_sync_error_at,
-                       time_zone))
+                       time_zone, auto_reply))
 
 using LocationList = Paged<Location>;
 
@@ -770,43 +798,7 @@ struct SystemSettings {
 };
 BOOST_DESCRIBE_STRUCT(SystemSettings, (), (posting_enabled, email_sending_enabled, updated_at))
 
-// Auto reply at one location as the engine keeps it (D-072, D-110): its
-// pause, what it posted and has scheduled, and whether its settings can be
-// used, with a read-only copy of auto reply's settings from the location's
-// reply settings (D-121), where they are changed.
-struct AutoReplyLocation {
-    std::int64_t location_id = 0;
-    std::string location_title;
-    // The location's posting switch (D-063), which auto reply needs too.
-    bool posting_enabled = false;
-    bool paused = false;
-    std::optional<std::string> paused_at;
-    // "checks_failing", "post_unconfirmed" or "post_refused"
-    std::optional<std::string> pause_reason;
-    std::optional<std::string> pause_detail;
-    // When a person last lifted the location's pause.
-    std::optional<std::string> resumed_at;
-    std::int64_t posted_last_24h = 0;
-    std::int64_t scheduled = 0;
-    // Why the reply settings' timing can't be used (a window without a time
-    // zone, a zone this server does not know). While this is set nothing is
-    // posted by auto reply here.
-    std::optional<std::string> timing_problem;
-    // The go-live test of the location's configuration as it is now (D-074):
-    // "passed", "not_tested", "running", "failed", "inconclusive" or
-    // "cancelled". Nothing is posted by auto reply here unless it is "passed".
-    std::string go_live_state;
-    // As in the location's reply settings; all null when they can't be read.
-    std::optional<bool> auto_reply_enabled;
-    std::optional<std::int64_t> auto_reply_min_stars;
-    std::optional<std::int64_t> auto_reply_daily_cap;
-    std::optional<std::int64_t> auto_reply_pause_after_failures;
-};
-BOOST_DESCRIBE_STRUCT(AutoReplyLocation, (),
-                      (location_id, location_title, posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at,
-                       posted_last_24h, scheduled, timing_problem, go_live_state, auto_reply_enabled, auto_reply_min_stars,
-                       auto_reply_daily_cap, auto_reply_pause_after_failures))
-
+// Auto reply's global state (D-072, D-110); a location's own is Location::auto_reply.
 struct AutoReplyStatus {
     // The global posting switch (D-063).
     bool posting_enabled = false;
@@ -816,10 +808,8 @@ struct AutoReplyStatus {
     std::optional<std::string> pause_reason;
     std::optional<std::string> pause_detail;
     std::optional<std::string> resumed_at;
-    // Every location that is switched on.
-    std::vector<AutoReplyLocation> locations;
 };
-BOOST_DESCRIBE_STRUCT(AutoReplyStatus, (), (posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at, locations))
+BOOST_DESCRIBE_STRUCT(AutoReplyStatus, (), (posting_enabled, paused, paused_at, pause_reason, pause_detail, resumed_at))
 
 // One reply the engine posted without a person.
 struct AutoReply {

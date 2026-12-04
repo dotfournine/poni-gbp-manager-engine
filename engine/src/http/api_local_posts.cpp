@@ -454,7 +454,8 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    if (!id) co_return not_found("location");
                    if (api.options.google_mock) {
                        // Nothing is queued against the mock. A location that does not exist is a 404 all the same.
-                       const bool exists = co_await api.query([id = *id](pqxx::work& tx) { return repo::get_location(tx, id).has_value(); });
+                       const bool exists = co_await api.query(
+                           [id = *id, now = api.clock.now()](pqxx::work& tx) { return repo::get_location(tx, id, now).has_value(); });
                        if (!exists) co_return not_found("location");
                        co_return unavailable();
                    }

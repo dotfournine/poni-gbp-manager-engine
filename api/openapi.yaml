@@ -122,7 +122,7 @@ tags:
   - name: notifications
     description: Notification rules and the delivery log.
   - name: auto-reply
-    description: Replies posted without a person (D-069, D-110), the engine's pauses and state, and taking a scheduled reply back. Auto reply's settings are a location's reply settings.
+    description: Replies posted without a person (D-069, D-110), the global pause, the two resumes, and taking a scheduled reply back. A location's own auto reply is `Location.auto_reply`. Auto reply's settings are a location's reply settings.
   - name: go-live
     description: The go-live test (D-074), which a configuration must pass before anything is posted by auto reply with it.
   - name: reports
@@ -720,20 +720,17 @@ paths:
           schema:
             type: integer
             format: int64
-        - name: linked
-          in: query
-          description: Only locations linked to a client (`true`) or not yet linked (`false`).
-          schema:
-            type: boolean
         - name: enabled
           in: query
           description: Only locations the engine works on (`true`) or only those it lists alone (`false`).
           schema:
             type: boolean
-        - name: access_status
+        - name: auto_reply
           in: query
+          description: Only locations whose `auto_reply.state` is this (`LocationAutoReply`); the global pause is not counted.
           schema:
-            $ref: "#/components/schemas/AccessStatus"
+            type: string
+            enum: ["off", "on", paused]
         - name: q
           in: query
           description: Part of the title.
@@ -1701,22 +1698,15 @@ paths:
   /api/system/auto-reply:
     get:
       operationId: getAutoReplyStatus
-      summary: Auto reply's state everywhere
+      summary: Auto reply's global state
       description: |
-        The engine's own state of auto reply (D-110): the global posting
-        switch, the pause on every location, and for each switched-on
-        location its pause, what it posted in the last 24 hours, what it has
-        scheduled, whether its reply settings' timing can be used, and where
-        its go-live test stands. All of it is read-only.
-
-        This is the only place the engine's state is served. It is never in
-        a location's reply settings and never in their `ETag`, so a pause
-        never makes a settings form stale. Auto reply's settings (its switch,
-        minimum of stars, delay, window, daily cap and pause after failures)
-        are the location's reply settings (`/api/locations/{id}/reply-settings`),
-        where they are changed. Four of them are also served here, for each
-        location, as read-only copies (D-121), so that a list of locations
-        needs no read of each one's settings.
+        The global part of the engine's own state of auto reply (D-110): the
+        global posting switch and the pause on every location at once. All
+        of it is read-only. A location's own auto reply (its pause, what it
+        posted and has scheduled, whether its timing can be used) is served
+        on the location (`Location.auto_reply`). Neither is in a location's
+        reply settings or in their `ETag`, so a pause never makes a settings
+        form stale.
       tags: [auto-reply]
       responses:
         "200":
@@ -1771,11 +1761,11 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "200":
-          description: The location's state after resuming.
+          description: The location after resuming, its `auto_reply` included, without an `ETag`.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AutoReplyLocation"
+                $ref: "#/components/schemas/Location"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -4597,6 +4587,7 @@ components:
         - local_posts_sync_error
         - local_posts_sync_error_at
         - time_zone
+        - auto_reply
       properties:
         id:
           type: integer
@@ -4734,6 +4725,86 @@ components:
             in this zone (D-111). It does not change how
             date-times are written: they stay UTC, `scheduled_time` and
             `recurrence.until` of a local post included.
+        auto_reply:
+          $ref: "#/components/schemas/LocationAutoReply"
+    LocationAutoReply:
+      type: object
+      description: |
+        Auto reply at one location as the engine keeps it (D-110), all of it
+        read-only. `state` is the person's switch (`auto_reply_enabled` of
+        the reply settings) and the pause the engine put on this location,
+        which a person lifts with `POST /api/locations/{id}/auto-reply/resume`.
+        The pause on every location at once is
+        `GET /api/system/auto-reply`'s and is not counted here. `on` does not
+        mean that anything is posted: the posting switches, the location's
+        access, a passing go-live test and the timing still decide. The pause
+        members are served as stored, whatever the state, so a pause left
+        from when auto reply was on shows with `state: off`. `min_stars`,
+        `daily_cap` and `pause_after_failures` are read-only copies of the
+        location's reply settings (D-121), changed only by
+        `PUT /api/locations/{id}/reply-settings`. None of this is in the
+        location's `ETag` or in the reply settings' `ETag`.
+      additionalProperties: false
+      required:
+        - state
+        - pause_reason
+        - pause_detail
+        - paused_at
+        - resumed_at
+        - posted_last_24h
+        - scheduled
+        - timing_problem
+        - min_stars
+        - daily_cap
+        - pause_after_failures
+      properties:
+        state:
+          type: string
+          enum: ["off", "on", paused]
+          description: |
+            `off`: the reply settings have `auto_reply_enabled` false, or
+            can't be read. `paused`: it is on and the engine paused it at
+            this location. `on`: it is on and not paused here.
+        pause_reason:
+          oneOf:
+            - $ref: "#/components/schemas/AutoReplyPauseReason"
+            - type: "null"
+        pause_detail:
+          type: [string, "null"]
+        paused_at:
+          type: [string, "null"]
+          format: date-time
+        resumed_at:
+          type: [string, "null"]
+          format: date-time
+          description: When a person last lifted the location's pause; null if never.
+        posted_last_24h:
+          type: integer
+          format: int64
+          description: Automatic replies sent in the last 24 hours, which `daily_cap` counts.
+        scheduled:
+          type: integer
+          format: int64
+          description: Drafts scheduled and not yet posted.
+        timing_problem:
+          type: [string, "null"]
+          description: |
+            Why the reply settings' timing can't be used (a posting window
+            without a time zone the server knows), or that the location's
+            reply settings can't be read. While it is set, nothing is posted
+            by auto reply here.
+        min_stars:
+          type: [integer, "null"]
+          enum: [4, 5, null]
+          description: "`ReplySettings.auto_reply_min_stars`; null only when the reply settings can't be read."
+        daily_cap:
+          type: [integer, "null"]
+          format: int64
+          description: "`ReplySettings.auto_reply_daily_cap`; null only when the reply settings can't be read."
+        pause_after_failures:
+          type: [integer, "null"]
+          format: int64
+          description: "`ReplySettings.auto_reply_pause_after_failures`; null only when the reply settings can't be read."
     LocationUpdate:
       type: object
       additionalProperties: false
@@ -5539,7 +5610,7 @@ components:
             that could not be read say other things), and it is null when
             only a switch or the location's auto reply configuration kept
             the draft from being scheduled. A pause is on the location
-            (`AutoReplyLocation.paused`, `pause_reason`), never among the reasons.
+            (`Location.auto_reply`), never among the reasons.
             The values, in this order when several apply, in the engine's
             wording:
 
@@ -5947,12 +6018,13 @@ components:
         written and checked, and whether and when it is posted by itself
         (auto reply, D-110). Complete: the answer of a read and the body of a
         save, sent whole. Only settings are here: the engine's own state of
-        auto reply (its pause, what it posted and scheduled, the go-live
-        state) is served only by `GET /api/system/auto-reply` and is never in
-        these settings or in their `ETag`. That route also serves read-only
-        copies of `auto_reply_enabled`, `auto_reply_min_stars`,
-        `auto_reply_daily_cap` and `auto_reply_pause_after_failures`
-        (D-121); they are changed only here. Switching a location off sets
+        auto reply (its pause, what it posted and scheduled) is served on
+        the location (`Location.auto_reply`) and the global pause by
+        `GET /api/system/auto-reply`; neither is in these settings or in
+        their `ETag`. `Location.auto_reply` also serves read-only copies of
+        `auto_reply_min_stars`, `auto_reply_daily_cap` and
+        `auto_reply_pause_after_failures`, and `auto_reply_enabled` as its
+        `state` (D-121); they are changed only here. Switching a location off sets
         `auto_reply_enabled` to false, the engine's one write to them, which
         changes the `ETag`.
 
@@ -7252,93 +7324,6 @@ components:
           type: string
           description: An email address.
 
-    AutoReplyLocation:
-      type: object
-      description: |
-        Auto reply at one location as the engine keeps it (D-110). All of it
-        is read-only: the pause the engine put on the location (lifted by a
-        person), what was posted and scheduled, whether the reply settings'
-        timing can be used, and the go-live state, none of which is in the
-        reply settings or in their `ETag`; and copies of four of the
-        location's reply settings (D-121), changed only by
-        `PUT /api/locations/{id}/reply-settings`, whose `ETag` they leave as
-        it is.
-      additionalProperties: false
-      required:
-        - location_id
-        - location_title
-        - posting_enabled
-        - paused
-        - paused_at
-        - pause_reason
-        - pause_detail
-        - resumed_at
-        - posted_last_24h
-        - scheduled
-        - timing_problem
-        - go_live_state
-        - auto_reply_enabled
-        - auto_reply_min_stars
-        - auto_reply_daily_cap
-        - auto_reply_pause_after_failures
-      properties:
-        location_id:
-          type: integer
-          format: int64
-        location_title:
-          type: string
-        posting_enabled:
-          type: boolean
-          description: The location's posting switch (`Location.posting_enabled`), which auto reply needs too.
-        paused:
-          type: boolean
-        paused_at:
-          type: [string, "null"]
-          format: date-time
-        pause_reason:
-          oneOf:
-            - $ref: "#/components/schemas/AutoReplyPauseReason"
-            - type: "null"
-        pause_detail:
-          type: [string, "null"]
-        resumed_at:
-          type: [string, "null"]
-          format: date-time
-          description: When a person last lifted the location's pause; null if never.
-        posted_last_24h:
-          type: integer
-          format: int64
-          description: Automatic replies sent in the last 24 hours, which `auto_reply_daily_cap` counts.
-        scheduled:
-          type: integer
-          format: int64
-          description: Drafts scheduled and not yet posted.
-        timing_problem:
-          type: [string, "null"]
-          description: |
-            Why the reply settings' timing can't be used (a posting window
-            without a time zone the server knows). While it is set, nothing
-            is posted by auto reply here.
-        go_live_state:
-          $ref: "#/components/schemas/GoLiveState"
-        auto_reply_enabled:
-          type: [boolean, "null"]
-          description: |
-            `ReplySettings.auto_reply_enabled`. This and the next three are
-            the location's reply settings as they are now, and all four are
-            null when those can't be read (`timing_problem` says so).
-        auto_reply_min_stars:
-          type: [integer, "null"]
-          enum: [4, 5, null]
-          description: "`ReplySettings.auto_reply_min_stars`."
-        auto_reply_daily_cap:
-          type: [integer, "null"]
-          format: int64
-          description: "`ReplySettings.auto_reply_daily_cap`."
-        auto_reply_pause_after_failures:
-          type: [integer, "null"]
-          format: int64
-          description: "`ReplySettings.auto_reply_pause_after_failures`."
     AutoReplyPauseReason:
       type: string
       enum: [checks_failing, post_unconfirmed, post_refused]
@@ -7349,7 +7334,7 @@ components:
         on Google. `post_refused`: Google refused an automatic reply.
     AutoReplyStatus:
       type: object
-      description: The engine's state of auto reply everywhere, read-only (D-110).
+      description: The engine's global state of auto reply, read-only (D-110). A location's own is `Location.auto_reply`.
       additionalProperties: false
       required:
         - posting_enabled
@@ -7358,7 +7343,6 @@ components:
         - pause_reason
         - pause_detail
         - resumed_at
-        - locations
       properties:
         posting_enabled:
           type: boolean
@@ -7379,11 +7363,6 @@ components:
           type: [string, "null"]
           format: date-time
           description: When a person last lifted the global pause; null if never.
-        locations:
-          type: array
-          description: Every switched-on location, by title.
-          items:
-            $ref: "#/components/schemas/AutoReplyLocation"
     GoLiveState:
       type: string
       enum: [not_tested, running, passed, failed, inconclusive, cancelled]
