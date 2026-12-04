@@ -1,10 +1,8 @@
 #include "db/repo_auto_reply.hpp"
 
 #include "db/database.hpp"
-#include "db/repo_go_live.hpp"
+#include "db/repo_catalog.hpp"
 #include "db/repo_notifications.hpp"
-#include "db/repo_settings.hpp"
-#include "domain/posting_schedule.hpp"
 
 #include <format>
 
@@ -16,52 +14,6 @@ using db::to_timestamptz;
 namespace {
 
 using OptString = std::optional<std::string>;
-
-// What a location's row does not hold: auto reply's settings and whether their
-// timing can be used, and the state of the go-live test from its runs (complete).
-db::FilledLater from_settings_and_go_live() { return db::FilledLater{"timing_problem", "go_live_state", "auto_reply_enabled", "auto_reply_min_stars",
-                                                                                     "auto_reply_daily_cap", "auto_reply_pause_after_failures"}; }
-
-// $1: the start of the daily cap's window.
-std::string location_select() {
-    return std::format(R"sql(
-        SELECT l.id AS location_id, l.title AS location_title, l.posting_enabled, l.auto_reply_paused_at IS NOT NULL AS paused,
-               {} AS paused_at, l.auto_reply_pause_reason AS pause_reason, l.auto_reply_pause_detail AS pause_detail,
-               {} AS resumed_at, {} AS posted_last_24h,
-               (SELECT count(*) FROM reply_drafts d JOIN reviews r ON r.id = d.review_id
-                 WHERE r.location_id = l.id AND d.status = 'scheduled') AS scheduled
-          FROM locations l)sql",
-                       iso("l.auto_reply_paused_at"), iso("l.auto_reply_resumed_at"), auto_replies_since("l.id", "$1"));
-}
-
-// Adds what the row does not hold. A problem with the timing is reported,
-// not thrown, so the page can say what to fix.
-model::AutoReplyLocation complete(pqxx::transaction_base& tx, model::AutoReplyLocation a) {
-    // Where the go-live test of this configuration stands (D-074).
-    a.go_live_state = "not_tested";
-    if (const auto setup = go_live_setup(tx, a.location_id)) {
-        a.go_live_state = go_live_state(tx, setup->fingerprint.hash, setup->scope).state;
-    }
-
-    // The reply bundle alone: a location whose other bundles can't be read still shows these (D-121).
-    const auto settings = reply_settings(tx, a.location_id);
-    if (!settings) {
-        a.timing_problem = "The location's reply settings can't be read.";
-        return a;
-    }
-    a.auto_reply_enabled = settings->auto_reply_enabled;
-    a.auto_reply_min_stars = settings->auto_reply_min_stars;
-    a.auto_reply_daily_cap = settings->auto_reply_daily_cap;
-    a.auto_reply_pause_after_failures = settings->auto_reply_pause_after_failures;
-    const auto zone = tx.query_value<std::string>("SELECT time_zone FROM locations WHERE id = $1", pqxx::params{a.location_id});
-    const auto timing = domain::posting_timing(*settings);
-    if (!timing) {
-        a.timing_problem = std::format("The reply policy's timing can't be used: {}.", timing.error());
-    } else if (timing->window && !domain::known_time_zone(zone)) {
-        a.timing_problem = std::format("The time zone '{}' is not known on this server.", zone);
-    }
-    return a;
-}
 
 // A pause is on one location, or on every location at once (D-072): the same
 // columns, in the location's row or in the one row of system_settings.
@@ -118,44 +70,24 @@ std::string auto_replies_since(std::string_view location, std::string_view since
                        location, since);
 }
 
-namespace {
-
-// One location's state, as its resume answers with it.
-std::optional<model::AutoReplyLocation> get_location(pqxx::transaction_base& tx, std::int64_t location_id, core::TimePoint now) {
-    auto row = db::row_as<model::AutoReplyLocation>(tx, location_select() + " WHERE l.id = $2",
-                                                    pqxx::params{to_timestamptz(now - kAutoReplyCapWindow), location_id},
-                                                    from_settings_and_go_live());
-    if (!row) return std::nullopt;
-    return complete(tx, std::move(*row));
-}
-
-}  // namespace
-
-model::AutoReplyStatus auto_reply_overview(pqxx::transaction_base& tx, core::TimePoint now) {
-    // The global state in one row; the locations are read after it.
-    auto out = db::one_as<model::AutoReplyStatus>(
+model::AutoReplyStatus auto_reply_overview(pqxx::transaction_base& tx) {
+    return db::one_as<model::AutoReplyStatus>(
         tx,
         std::format("SELECT posting_enabled, auto_reply_paused_at IS NOT NULL AS paused, {} AS paused_at, "
                     "auto_reply_pause_reason AS pause_reason, auto_reply_pause_detail AS pause_detail, {} AS resumed_at "
                     "FROM system_settings",
                     iso("auto_reply_paused_at"), iso("auto_reply_resumed_at")),
-        {}, db::FilledLater{"locations"});
-    for (auto& row : db::rows_as<model::AutoReplyLocation>(tx, location_select() + " WHERE l.enabled ORDER BY lower(l.title), l.id",
-                                                           pqxx::params{to_timestamptz(now - kAutoReplyCapWindow)},
-                                                           from_settings_and_go_live())) {
-        out.locations.push_back(complete(tx, std::move(row)));
-    }
-    return out;
+        {});
 }
 
-Result<model::AutoReplyLocation> resume_auto_reply(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id) {
+Result<model::Location> resume_auto_reply(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id) {
     if (!resume(tx, audit, location_id)) return not_found("location");
     return *get_location(tx, location_id, audit.now());
 }
 
 model::AutoReplyStatus resume_all_auto_reply(pqxx::transaction_base& tx, audit::Writer& audit) {
     resume(tx, audit, std::nullopt);
-    return auto_reply_overview(tx, audit.now());
+    return auto_reply_overview(tx);
 }
 
 // ---- the engine pauses itself -----------------------------------------------------

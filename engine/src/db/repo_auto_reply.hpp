@@ -1,6 +1,6 @@
 // Auto reply's own state (D-072, D-110): the pauses the engine puts on
-// itself, how a person lifts them, what the engine shows of each location,
-// and the list of what was posted without a person. Blocking calls on a
+// itself, how a person lifts them, and the list of what was posted without a
+// person. A location's auto reply is served on the location (repo_catalog). Blocking calls on a
 // transaction the caller owns: run them through Database::run.
 //
 // The settings, the switch among them, are the location's reply settings
@@ -45,13 +45,14 @@ inline constexpr std::chrono::hours kAutoReplyCapWindow{24};
 // (a placeholder). What the cap counts and what the page shows are this one count.
 std::string auto_replies_since(std::string_view location, std::string_view since);
 
-// The global state and every switched-on location.
-model::AutoReplyStatus auto_reply_overview(pqxx::transaction_base& tx, core::TimePoint now);
+// The global state; a location's own is Location::auto_reply.
+model::AutoReplyStatus auto_reply_overview(pqxx::transaction_base& tx);
 
 // A person lifts the pause on a location, or the pause on every location at
 // once (which leaves each location's own pause as it is). Drafts written
 // before now no longer count towards the next pause for failing checks.
-Result<model::AutoReplyLocation> resume_auto_reply(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id);
+// The location's resume answers the location as it is now.
+Result<model::Location> resume_auto_reply(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id);
 model::AutoReplyStatus resume_all_auto_reply(pqxx::transaction_base& tx, audit::Writer& audit);
 
 // ---- the engine pauses itself -----------------------------------------------------

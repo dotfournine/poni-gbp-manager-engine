@@ -84,14 +84,8 @@ protected:
     }
     void posting(bool on) { ASSERT_EQ(patch_current("/api/system/settings", on ? R"({"posting_enabled": true})" : R"({"posting_enabled": false})").status, 200u); }
 
-    // A location's auto reply state as the dashboard reads it: from the system's overview (D-110).
-    boost::json::value auto_reply_of(std::int64_t location) {
-        for (const auto& item : read("/api/system/auto-reply").at("locations").as_array()) {
-            if (item.at("location_id").as_int64() == location) return item;
-        }
-        ADD_FAILURE() << "location " << location << " is not in the overview";
-        return {};
-    }
+    // A location's auto reply state as the dashboard reads it: on the location (D-110).
+    boost::json::value auto_reply_of(std::int64_t location) { return read("/api/locations/" + std::to_string(location)).at("auto_reply"); }
 
     long audited(const std::string& action) {
         return count("audit_log WHERE action = '" + action + "' AND actor_type = 'user' AND actor = 'staff@heyponi.com'");
@@ -675,17 +669,17 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(settings.at("auto_reply_min_stars").as_int64(), 5);
     EXPECT_EQ(settings.at("auto_reply_daily_cap").as_int64(), 100);
     EXPECT_EQ(settings.at("auto_reply_pause_after_failures").as_int64(), 3);
-    for (const auto* state : {"paused", "go_live_state", "posted_last_24h", "scheduled", "timing_problem"}) {
+    for (const auto* state : {"paused", "go_live_status", "posted_last_24h", "scheduled", "timing_problem", "auto_reply"}) {
         EXPECT_FALSE(settings.as_object().contains(state)) << state << " is the engine's, not a setting";
     }
     const auto before = auto_reply_of(spa_);
-    EXPECT_EQ(before.at("go_live_state").as_string(), "not_tested");
-    EXPECT_FALSE(before.at("paused").as_bool());
+    EXPECT_EQ(before.at("state").as_string(), "off");
+    EXPECT_TRUE(before.at("paused_at").is_null());
     EXPECT_TRUE(before.at("resumed_at").is_null());
     EXPECT_TRUE(before.at("timing_problem").is_null());
     const auto overview = read("/api/system/auto-reply");
     EXPECT_FALSE(overview.at("posting_enabled").as_bool());
-    ASSERT_EQ(overview.at("locations").as_array().size(), 1u);
+    EXPECT_FALSE(overview.as_object().contains("locations")) << "a location's auto reply is on the location";
 
     EXPECT_EQ(save_reply_settings(spa_, R"({"auto_reply_enabled": "yes"})").status, 400u);
     EXPECT_EQ(save_reply_settings(spa_, R"({"auto_reply_daily_cap": 0})").status, 400u);
@@ -699,12 +693,19 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(audited("reply_settings.update"), 1);
     EXPECT_EQ(audited("location.auto_reply_enabled"), 0);
 
-    // An engine pause makes no settings form stale (D-110): the pause is not in the ETag.
+    // An engine pause makes no settings form stale (D-110): the pause is in neither ETag.
+    const auto location_path = "/api/locations/" + std::to_string(spa_);
     const auto tag = etag(settings_path, browser_);
+    const auto location_tag = etag(location_path, browser_);
     tx([&](pqxx::work& tx) { repo::pause_auto_reply(tx, spa_, repo::kPausePostRefused, "Google refused it.", clock_.now()); });
     EXPECT_EQ(etag(settings_path, browser_), tag);
-    ASSERT_EQ(post("/api/locations/" + std::to_string(spa_) + "/auto-reply/resume").status, 200u);
+    EXPECT_EQ(etag(location_path, browser_), location_tag);
+    const auto resumed = post(location_path + "/auto-reply/resume");
+    ASSERT_EQ(resumed.status, 200u);
+    EXPECT_EQ(json(resumed).at("id").as_int64(), spa_) << "the resume answers the location";
+    EXPECT_EQ(header(resumed, "ETag"), "") << "a resume changes no tag, so it carries none";
     EXPECT_EQ(etag(settings_path, browser_), tag);
+    EXPECT_EQ(etag(location_path, browser_), location_tag);
 
     // A person switches auto reply on. No reply approved by a person has been
     // published, and it is not refused (D-076): the go-live test is the safeguard.
@@ -712,7 +713,6 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     const auto on = save_reply_settings(spa_, R"({"auto_reply_enabled": true})");
     ASSERT_EQ(on.status, 200u) << on.body;
     EXPECT_TRUE(json(on).at("auto_reply_enabled").as_bool());
-    EXPECT_EQ(auto_reply_of(spa_).at("go_live_state").as_string(), "not_tested");
     EXPECT_EQ(audited("location.auto_reply_enabled"), 1);
     const auto first = draft_for("r1");
     EXPECT_EQ(read("/api/reply-drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "switched on, untested: a person decides";
@@ -743,7 +743,6 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(json(submitted).at("location_title").as_string(), "LU DREAM SPA - Chelsea");
     EXPECT_EQ(audited("go_live.start"), 1);
     EXPECT_EQ(error_code(post(submit)), "go_live_running") << "one test of a configuration at a time";
-    EXPECT_EQ(auto_reply_of(spa_).at("go_live_state").as_string(), "running");
 
     run_jobs();
     const auto run_target = "/api/go-live-runs/" + std::to_string(run_id);
@@ -766,7 +765,6 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     const auto tested = read("/api/go-live").at("locations").as_array()[0];
     EXPECT_EQ(tested.at("state").as_string(), "passed");
     EXPECT_EQ(tested.at("pass").at("id").as_int64(), run_id);
-    EXPECT_EQ(auto_reply_of(spa_).at("go_live_state").as_string(), "passed");
     EXPECT_TRUE(gbp_.puts.empty()) << "a test posts nothing";
     EXPECT_EQ(read("/api/reply-drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "and re-arms nothing";
 
@@ -794,13 +792,16 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(audited("location.auto_reply_disabled"), 1);
 }
 
-// The overview carries copies of four reply settings (D-121), so a list needs no read of each location's settings.
-TEST_F(RepliesApi, TheOverviewShowsAutoReplysSettingsAsTheReplySettingsHaveThem) {
-    constexpr std::array kCopied{"auto_reply_enabled", "auto_reply_min_stars", "auto_reply_daily_cap", "auto_reply_pause_after_failures"};
+// A location carries copies of three reply settings and the switch as its state (D-121), so a list needs no read of each
+// location's settings.
+TEST_F(RepliesApi, TheLocationShowsAutoReplysSettingsAsTheReplySettingsHaveThem) {
+    constexpr std::array<std::pair<const char*, const char*>, 3> kCopied{
+        {{"min_stars", "auto_reply_min_stars"}, {"daily_cap", "auto_reply_daily_cap"}, {"pause_after_failures", "auto_reply_pause_after_failures"}}};
     const auto same_as_settings = [&] {
         const auto settings = read(reply_settings_path(spa_));
         const auto shown = auto_reply_of(spa_);
-        for (const auto* member : kCopied) EXPECT_EQ(shown.at(member), settings.at(member)) << member;
+        for (const auto& [member, setting] : kCopied) EXPECT_EQ(shown.at(member), settings.at(setting)) << member;
+        EXPECT_EQ(shown.at("state").as_string(), settings.at("auto_reply_enabled").as_bool() ? "on" : "off");
     };
     same_as_settings();
 
@@ -811,13 +812,14 @@ TEST_F(RepliesApi, TheOverviewShowsAutoReplysSettingsAsTheReplySettingsHaveThem)
 
     // Read from the reply bundle alone: other bundles that can't be read don't hide them.
     exec(std::format("DELETE FROM content_settings WHERE location_id = {}", spa_));
-    EXPECT_EQ(auto_reply_of(spa_).at("auto_reply_min_stars").as_int64(), 4);
+    EXPECT_EQ(auto_reply_of(spa_).at("min_stars").as_int64(), 4);
 
-    // Reply settings that can't be read: the four are null, and timing_problem says why.
-    exec(std::format("UPDATE reply_settings SET length = length || '{{\"en\": 5}}'::jsonb WHERE location_id = {}", spa_));
+    // A location without its reply settings row: off, the three are null, and timing_problem says why.
+    exec(std::format("DELETE FROM reply_settings WHERE location_id = {}", spa_));
     const auto unread = auto_reply_of(spa_);
-    for (const auto* member : kCopied) EXPECT_TRUE(unread.at(member).is_null()) << member;
-    EXPECT_FALSE(unread.at("timing_problem").is_null());
+    for (const auto& [member, setting] : kCopied) EXPECT_TRUE(unread.at(member).is_null()) << member;
+    EXPECT_EQ(unread.at("state").as_string(), "off");
+    EXPECT_EQ(unread.at("timing_problem").as_string(), "The location's reply settings can't be read.");
 }
 
 TEST_F(RepliesApi, AGoLiveTestCanBeCancelledAndNeedsTheJudgesProvider) {
@@ -876,15 +878,17 @@ TEST_F(RepliesApi, APersonResumesAPausedLocationAndAPauseOnEverything) {
         repo::pause_auto_reply(tx, std::nullopt, repo::kPausePostRefused, "Google refused an automatic reply (HTTP 401).", clock_.now());
     });
     const auto paused = auto_reply_of(spa_);
-    EXPECT_TRUE(paused.at("paused").as_bool());
+    EXPECT_EQ(paused.at("state").as_string(), "off") << "auto reply is off here: the pause is shown as stored";
+    EXPECT_FALSE(paused.at("paused_at").is_null());
     EXPECT_EQ(paused.at("pause_reason").as_string(), "post_refused");
     EXPECT_THAT(std::string(paused.at("pause_detail").as_string()), HasSubstr("HTTP 403"));
     EXPECT_TRUE(read("/api/system/auto-reply").at("paused").as_bool());
 
     const auto resumed = post(target + "/resume");
     ASSERT_EQ(resumed.status, 200u);
-    EXPECT_FALSE(json(resumed).at("paused").as_bool());
-    EXPECT_TRUE(json(resumed).at("pause_reason").is_null());
+    EXPECT_EQ(json(resumed).at("id").as_int64(), spa_);
+    EXPECT_TRUE(json(resumed).at("auto_reply").at("paused_at").is_null());
+    EXPECT_TRUE(json(resumed).at("auto_reply").at("pause_reason").is_null());
     EXPECT_EQ(audited("location.auto_reply_resumed"), 1);
     EXPECT_TRUE(read("/api/system/auto-reply").at("paused").as_bool()) << "the pause on everything is lifted separately";
     const auto all = post("/api/system/auto-reply/resume");

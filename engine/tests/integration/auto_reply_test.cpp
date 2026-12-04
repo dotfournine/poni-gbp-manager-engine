@@ -68,16 +68,14 @@ protected:
             return repo::replace_reply_settings(tx, audit, location, core::from_json<domain::ReplySettings>(merged).value());
         });
     }
-    // The engine's state of one location, as GET /api/system/auto-reply shows it.
-    model::AutoReplyLocation shown(std::int64_t location) {
+    // The engine's state of one location's auto reply, as the location shows it.
+    model::LocationAutoReply shown(std::int64_t location) {
         pqxx::work tx{conn()};
-        for (auto& one : repo::auto_reply_overview(tx, clock_.now()).locations) {
-            if (one.location_id == location) return one;
-        }
-        throw std::runtime_error("the location is not in the overview");
+        return repo::get_location(tx, location, clock_.now()).value().auto_reply;
     }
-    void resume(std::int64_t location) {
-        as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::resume_auto_reply(tx, audit, location).has_value(); });
+    // A person lifts the location's pause; the location as the resume answers it.
+    model::Location resume(std::int64_t location) {
+        return as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::resume_auto_reply(tx, audit, location).value(); });
     }
 };
 
@@ -992,7 +990,6 @@ TEST_F(AutoReply, SwitchingOnNeedsNoFirstPostByAPersonButNothingGoesOutBeforeAGo
     const auto on = save(spa_, R"({"auto_reply_enabled": true})");
     ASSERT_TRUE(on) << on.error().message;
     EXPECT_TRUE(on->auto_reply_enabled);
-    EXPECT_EQ(shown(spa_).go_live_state, "not_tested") << "the page says why nothing is posted yet";
     EXPECT_EQ(count("audit_log WHERE action = 'location.auto_reply_enabled' AND actor = 'staff@heyponi.com' "
                     "AND object_type = 'location' AND before->>'auto_reply_enabled' = 'false' AND after->>'auto_reply_enabled' = 'true'"),
               1);
@@ -1007,7 +1004,6 @@ TEST_F(AutoReply, SwitchingOnNeedsNoFirstPostByAPersonButNothingGoesOutBeforeAGo
 
     // Once the configuration has passed, a five-star review there is answered without a person.
     certify(spa_);
-    EXPECT_EQ(shown(spa_).go_live_state, "passed");
     EXPECT_EQ(draft(drafted("r2"), "status"), "scheduled");
 
     // A save that leaves the switch where it is records no switch entry.
@@ -1051,8 +1047,9 @@ TEST_F(AutoReply, TheSettingsAreCheckedBeforeAnythingIsStored) {
         << "a save that leaves auto reply on is checked as one that switches it on";
 }
 
-TEST_F(AutoReply, TheOverviewShowsEveryLocationsPauseAndState) {
+TEST_F(AutoReply, EveryLocationShowsItsAutoReply) {
     switch_on(spa_);
+    switch_on(buffet_);
     drafted("r1");
     tx([&](pqxx::work& tx) {
         repo::pause_auto_reply(tx, buffet_, repo::kPausePostRefused, "Google refused an automatic reply (HTTP 403).", clock_.now());
@@ -1060,34 +1057,64 @@ TEST_F(AutoReply, TheOverviewShowsEveryLocationsPauseAndState) {
     });
     {
         pqxx::work tx{conn()};
-        const auto overview = repo::auto_reply_overview(tx, clock_.now());
-        EXPECT_TRUE(overview.posting_enabled);
-        EXPECT_FALSE(overview.paused);
-        EXPECT_FALSE(overview.resumed_at);
-        ASSERT_EQ(overview.locations.size(), 2u);
-        const auto& buffet = overview.locations[0];  // by title
-        const auto& spa = overview.locations[1];
-        EXPECT_EQ(buffet.location_id, buffet_);
-        EXPECT_TRUE(buffet.paused);
+        const auto listed = repo::list_locations(tx, {}, clock_.now());
+        ASSERT_EQ(listed.items.size(), 2u);
+        const auto& buffet = listed.items[0].auto_reply;  // by title
+        const auto& spa = listed.items[1].auto_reply;
+        EXPECT_EQ(listed.items[0].id, buffet_);
+        EXPECT_EQ(buffet.state, "paused");
         EXPECT_EQ(buffet.pause_reason, "post_refused");
+        EXPECT_TRUE(buffet.paused_at);
         EXPECT_FALSE(buffet.resumed_at);
-        EXPECT_FALSE(spa.paused);
+        EXPECT_EQ(spa.state, "on");
+        EXPECT_FALSE(spa.pause_reason);
         EXPECT_EQ(spa.scheduled, 1);
         EXPECT_EQ(spa.posted_last_24h, 0);
         EXPECT_FALSE(spa.timing_problem);
-        EXPECT_EQ(spa.go_live_state, "passed");
-        EXPECT_EQ(buffet.go_live_state, "not_tested");
+        EXPECT_EQ(spa.min_stars, 5);
+        EXPECT_EQ(spa.daily_cap, 100);
+        EXPECT_EQ(spa.pause_after_failures, 3);
     }
 
-    // A person lifts the location's pause, and the overview shows when; the global pause was never on.
+    // A person lifts the location's pause, and the location shows when; the global pause was never on.
     clock_.advance(1min);
-    resume(buffet_);
-    EXPECT_FALSE(shown(buffet_).paused);
-    EXPECT_TRUE(shown(buffet_).resumed_at);
-    // A location that is switched off is not shown.
+    const auto resumed = resume(buffet_);
+    EXPECT_EQ(resumed.id, buffet_);
+    EXPECT_EQ(resumed.auto_reply.state, "on");
+    EXPECT_TRUE(resumed.auto_reply.resumed_at);
+    EXPECT_FALSE(shown(buffet_).paused_at);
+
+    // The global pause is not the location's: both stay on.
+    tx([&](pqxx::work& tx) { ASSERT_TRUE(repo::pause_auto_reply(tx, std::nullopt, repo::kPausePostRefused, "y", clock_.now())); });
+    EXPECT_EQ(shown(spa_).state, "on");
+
+    // A location that is switched off is listed, its auto reply off, and a pause left on it is shown as stored.
+    tx([&](pqxx::work& tx) { ASSERT_TRUE(repo::pause_auto_reply(tx, buffet_, repo::kPausePostUnconfirmed, "z", clock_.now())); });
     switch_location(buffet_, false);
+    const auto off = shown(buffet_);
+    EXPECT_EQ(off.state, "off");
+    EXPECT_EQ(off.pause_reason, "post_unconfirmed");
+    EXPECT_EQ(off.pause_detail, "z");
+    EXPECT_TRUE(off.paused_at);
+
+    // A bad window and an unknown zone are named.
+    set_reply(spa_, R"({"auto_reply_window_start": "09:00", "auto_reply_window_end": "09:00"})");
+    EXPECT_THAT(shown(spa_).timing_problem.value_or(""), HasSubstr("not a span of time"));
+    set_reply(spa_, R"({"auto_reply_window_start": "09:00", "auto_reply_window_end": "21:00"})");
+    set_zone(spa_, "Mars/Olympus");
+    EXPECT_THAT(shown(spa_).timing_problem.value_or(""), HasSubstr("'Mars/Olympus' is not known on this server"));
+
+    // A location whose reply settings row is missing is a fault, shown and never covered by a default (D-121).
+    exec(std::format("DELETE FROM reply_settings WHERE location_id = {}", spa_));
     pqxx::work tx{conn()};
-    EXPECT_EQ(repo::auto_reply_overview(tx, clock_.now()).locations.size(), 1u);
+    const auto listed = repo::list_locations(tx, {}, clock_.now());
+    ASSERT_EQ(listed.total, 2);
+    const auto& faulty = listed.items[1].auto_reply;
+    EXPECT_EQ(faulty.state, "off");
+    EXPECT_FALSE(faulty.min_stars);
+    EXPECT_FALSE(faulty.daily_cap);
+    EXPECT_FALSE(faulty.pause_after_failures);
+    EXPECT_EQ(faulty.timing_problem, "The location's reply settings can't be read.");
 }
 
 // The two resumes lift their own pause and no other (D-072).
@@ -1099,16 +1126,15 @@ TEST_F(AutoReply, TheGlobalResumeLiftsOnlyTheGlobalPauseAndALocationsOnlyItsOwn)
     as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::resume_all_auto_reply(tx, audit).paused; });
     {
         pqxx::work tx{conn()};
-        const auto overview = repo::auto_reply_overview(tx, clock_.now());
+        const auto overview = repo::auto_reply_overview(tx);
         EXPECT_FALSE(overview.paused);
         EXPECT_TRUE(overview.resumed_at);
     }
-    EXPECT_TRUE(shown(spa_).paused) << "the location's own pause stays";
+    EXPECT_TRUE(shown(spa_).paused_at) << "the location's own pause stays";
     tx([&](pqxx::work& tx) { ASSERT_TRUE(repo::pause_auto_reply(tx, std::nullopt, repo::kPausePostRefused, "z", clock_.now())); });
-    resume(spa_);
-    EXPECT_FALSE(shown(spa_).paused);
+    EXPECT_FALSE(resume(spa_).auto_reply.paused_at);
     pqxx::work tx{conn()};
-    EXPECT_TRUE(repo::auto_reply_overview(tx, clock_.now()).paused) << "and the global pause stays when a location is resumed";
+    EXPECT_TRUE(repo::auto_reply_overview(tx).paused) << "and the global pause stays when a location is resumed";
 }
 
 TEST_F(AutoReply, TwoDraftsDecidedTogetherCannotBothTakeTheLastPlaceUnderTheCap) {

@@ -642,7 +642,8 @@ try {
   }
   // Phase 4: auto reply. The check never switches it on and never lifts a
   // pause the engine set: it reads, and resumes only what is not paused.
-  // Auto reply's settings are the reply settings, checked above; here is the engine's own state (D-110).
+  // Auto reply's settings are the reply settings, checked above; here is the engine's own state (D-110):
+  // the global pause here, a location's own on the location.
   const autoReply = await call("GET", "/api/system/auto-reply");
   check("GET /api/system/auto-reply", "/api/system/auto-reply", "GET", autoReply);
   if (autoReply.json?.paused === false) {
@@ -651,9 +652,9 @@ try {
     console.log("skip  resume: auto reply is paused in this database, and the check never lifts a pause");
   }
   check("GET /api/auto-replies", "/api/auto-replies", "GET", await call("GET", "/api/auto-replies?per_page=5"));
-  const replying = autoReply.json?.locations?.[0];
-  if (replying && replying.paused === false) {
-    const path = `/api/locations/${replying.location_id}/auto-reply/resume`;
+  check("GET /api/locations?auto_reply=on", "/api/locations", "GET", await call("GET", "/api/locations?auto_reply=on&per_page=1"));
+  if (seededLocation && seededLocation.auto_reply?.paused_at === null) {
+    const path = `/api/locations/${seededLocation.id}/auto-reply/resume`;
     check(`POST ${path} (not paused)`, "/api/locations/{id}/auto-reply/resume", "POST", await call("POST", path));
   }
   expectStatus("POST /api/locations/999999999/auto-reply/resume", await call("POST", "/api/locations/999999999/auto-reply/resume"), 404, "not_found");

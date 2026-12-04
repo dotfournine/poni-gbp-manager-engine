@@ -346,7 +346,6 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     const auto target = "/api/locations/" + std::to_string(spa);
 
     EXPECT_EQ(read("/api/locations").at("total").as_int64(), 2);
-    EXPECT_EQ(read("/api/locations?linked=false").at("total").as_int64(), 2);
     // A location the engine works on, with settings and auto reply of its own.
     ASSERT_EQ(patch_current(target, R"({"enabled": true, "industry_key": "wellness"})").status, 200u);
     ASSERT_EQ(save_content_settings(spa, R"({"base_style": "Willow Moon house style", "audience": "Office workers"})").status, 200u);
@@ -366,7 +365,6 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     ASSERT_EQ(linked.status, 200u) << linked.body;
     EXPECT_EQ(json(linked).at("client_name").as_string(), "LU DREAM SPA");
     EXPECT_EQ(all_but_the_client(), before);
-    EXPECT_EQ(read("/api/locations?linked=true").at("items").as_array().size(), 1u);
     EXPECT_EQ(read(std::format("/api/locations?client_id={}", client)).at("total").as_int64(), 1);
     EXPECT_EQ(read("/api/locations?q=gangnam").at("items").at(0).at("title").as_string(), "Gangnam AYCE Buffet");
     const auto grouped = read(std::format("/api/clients/{}", client));
@@ -390,6 +388,37 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     EXPECT_EQ(value<std::string>(std::format("SELECT concat(next_review_poll_at, next_full_sync_at) FROM locations WHERE id = {}", spa)), syncs)
         << "a link starts no sync";
     EXPECT_EQ(count("go_live_runs"), 0);
+}
+
+// A location's auto reply state is its switch and its own pause; the global pause is not counted (D-110).
+TEST_F(Api, LocationsAreListedByTheirAutoReply) {
+    discover_spa_and_buffet();
+    const auto spa = location_id("9001");
+    const auto buffet = location_id("9002");
+    const auto total = [&](std::string_view state) {
+        return read(std::format("/api/locations?auto_reply={}&per_page=1", state)).at("total").as_int64();
+    };
+    // On and paused at the spa; off at the buffet, with a pause left on it.
+    set_reply(spa, R"({"auto_reply_enabled": true})");
+    exec(std::format("UPDATE locations SET auto_reply_paused_at = now(), auto_reply_pause_reason = 'post_refused' WHERE id IN ({}, {})", spa,
+                     buffet));
+    exec("UPDATE system_settings SET auto_reply_paused_at = now(), auto_reply_pause_reason = 'post_refused'");
+    EXPECT_EQ(total("paused"), 1);
+    EXPECT_EQ(total("on"), 0);
+    EXPECT_EQ(total("off"), 1);
+    const auto left = read("/api/locations/" + std::to_string(buffet)).at("auto_reply");
+    EXPECT_EQ(left.at("state").as_string(), "off");
+    EXPECT_EQ(left.at("pause_reason").as_string(), "post_refused") << "served as stored";
+
+    // The spa's own pause lifted: on, though the pause on every location is still set.
+    exec(std::format("UPDATE locations SET auto_reply_paused_at = NULL, auto_reply_pause_reason = NULL WHERE id = {}", spa));
+    EXPECT_EQ(total("on"), 1);
+    EXPECT_EQ(total("paused"), 0);
+    EXPECT_EQ(read("/api/locations?auto_reply=on").at("items").at(0).at("id").as_int64(), spa);
+
+    EXPECT_EQ(get("/api/locations?auto_reply=other", browser_).status, 400u);
+    // The filters that once were are unknown parameters now, and ignored like any other.
+    EXPECT_EQ(read("/api/locations?access_status=lost&linked=true").at("total").as_int64(), 2);
 }
 
 // D-102 point 2: only a person switches a location on, and only one the managing account still sees.

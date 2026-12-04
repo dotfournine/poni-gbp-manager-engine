@@ -82,12 +82,12 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    repo::LocationFilter filter;
                    bool bad = false;
                    filter.client_id = query.integer("client_id", bad);
-                   filter.linked = query.boolean("linked", bad);
                    filter.enabled = query.boolean("enabled", bad);
-                   read_choice(query, "access_status", repo::kAccessStatuses, filter.access_status, bad);
+                   read_choice(query, "auto_reply", repo::kAutoReplyStates, filter.auto_reply, bad);
                    filter.q = query.get("q").value_or("");
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
-                   co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_locations(tx, filter); }));
+                   co_return ok(co_await api.query(
+                       [filter, now = api.clock.now()](pqxx::work& tx) { return repo::list_locations(tx, filter, now); }));
                });
 
     // Before "/api/locations/{id}" would matter: the two differ in method.
@@ -100,7 +100,9 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
     // A location's ETag covers what its PATCH can set, and nothing a discovery or a poll writes (D-108).
     const auto location_etag = [](const model::Location& location) { return core::etag(repo::editable(location)); };
 
-    add_get_by_id(router, api, "/api/locations/{id}", "locations.read", "location", repo::get_location, location_etag);
+    add_get_by_id(
+        router, api, "/api/locations/{id}", "locations.read", "location",
+        [&clock = api.clock](pqxx::work& tx, std::int64_t id) { return repo::get_location(tx, id, clock.now()); }, location_etag);
 
     router.add(verb::patch, "/api/locations/{id}", {Access::user, "locations.update"},
                [api, location_etag](const Request& request) -> asio::awaitable<Response> {
