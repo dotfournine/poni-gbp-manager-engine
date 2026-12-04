@@ -424,8 +424,9 @@ try {
   } else {
     const path = `/api/local-posts/${seededPost.id}/edit`;
     const content = Object.fromEntries(["topic_type", "summary", "language_code", "call_to_action", "event", "offer", "media_ids", "scheduled_time"].map((name) => [name, seededPost[name]]));
-    // An edit says what the post should say and what the person was looking at: the post's content as just read.
-    const written = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs." }, based_on: content } });
+    // An edit says what the post should say, against the ETag of the post the person was looking at (D-108).
+    const tag = await etagOf(`/api/local-posts/${seededPost.id}`);
+    const written = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs." } }, headers: ifMatch(tag) });
     try {
       check(`PUT ${path}`, "/api/local-posts/{id}/edit", "PUT", written);
       // Against the Google mock the answer is the 409 `local_posts_unavailable`, and there is no edit to go on with.
@@ -435,14 +436,13 @@ try {
         check(`GET /api/local-posts/${seededPost.id} (with an edit)`, "/api/local-posts/{id}", "GET", await call("GET", `/api/local-posts/${seededPost.id}`));
         check("GET /api/local-posts (one with an edit)", "/api/local-posts", "GET", await call("GET", "/api/local-posts?per_page=100"));
         // An edit does not change when Google publishes a post: a 400 that names the member.
-        const moved = await call("PUT", path, { body: { content: { ...content, scheduled_time: content.scheduled_time === null ? "2031-01-01T00:00:00Z" : null }, based_on: content } });
+        if (written.response.headers.get("etag") !== tag) fail(`PUT ${path}`, "a stored edit answered with another ETag than the post's");
+        const moved = await call("PUT", path, { body: { content: { ...content, scheduled_time: content.scheduled_time === null ? "2031-01-01T00:00:00Z" : null } }, headers: ifMatch(tag) });
         check(`PUT ${path} (another time)`, "/api/local-posts/{id}/edit", "PUT", moved);
         if (moved.status !== 400 || !moved.json?.error?.message?.includes("scheduled_time")) fail(`PUT ${path} (another time)`, `expected a 400 that names scheduled_time, got ${moved.status}: ${moved.text.slice(0, 200)}`);
-        // Written from a post that is not the post as it is now: refused, and nothing is stored.
-        const stale = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs, from a stale page." }, based_on: { ...content, summary: "What the post said once." } } });
-        check(`PUT ${path} (the post changed since)`, "/api/local-posts/{id}/edit", "PUT", stale);
-        if (stale.status !== 409 || stale.json?.error?.code !== "local_post_changed") fail(`PUT ${path} (the post changed since)`, `expected the refusal local_post_changed, got ${stale.status}: ${stale.text.slice(0, 200)}`);
-        const replaced = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs, then replaced." }, based_on: content } });
+        // Without the post's tag, or written from a post that is not the post as it is now: refused, and nothing is stored.
+        await expectGuarded("/api/local-posts/{id}/edit", "PUT", path, { content: { ...content, summary: "Edited by check-contract.mjs, from a stale page." } });
+        const replaced = await call("PUT", path, { body: { content: { ...content, summary: "Edited by check-contract.mjs, then replaced." } }, headers: ifMatch(tag) });
         check(`PUT ${path} (replaced)`, "/api/local-posts/{id}/edit", "PUT", replaced);
         if (replaced.status === 200) {
           // The content of the edit that was replaced is not the stored edit any more; the stored one meets the switch.
@@ -465,7 +465,7 @@ try {
     }
   }
   const onlyACheck = { topic_type: "standard", summary: "Only a check.", language_code: "en", call_to_action: null, event: null, offer: null, media_ids: [], scheduled_time: null };
-  check("PUT /api/local-posts/0/edit", "/api/local-posts/{id}/edit", "PUT", await call("PUT", "/api/local-posts/0/edit", { body: { content: onlyACheck, based_on: onlyACheck } }));
+  check("PUT /api/local-posts/0/edit", "/api/local-posts/{id}/edit", "PUT", await call("PUT", "/api/local-posts/0/edit", { body: { content: onlyACheck } }));
   check("DELETE /api/local-posts/0/edit", "/api/local-posts/{id}/edit", "DELETE", await call("DELETE", "/api/local-posts/0/edit"));
   check("POST /api/local-posts/0/edit/approve", "/api/local-posts/{id}/edit/approve", "POST", await call("POST", "/api/local-posts/0/edit/approve", { body: { topic_type: "standard", summary: "Only a check.", language_code: "en", call_to_action: null, event: null, offer: null, media_ids: [], scheduled_time: null } }));
   // The help with writing a post. The highlights are counted from the database. The check never asks the

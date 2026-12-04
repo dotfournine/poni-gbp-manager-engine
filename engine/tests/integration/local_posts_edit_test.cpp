@@ -113,27 +113,16 @@ protected:
         change(content);
         return content;
     }
-    // `based_on`: the post's content as the person had it in front of them.
-    repo::Result<model::LocalPost> write(std::int64_t id, const domain::LocalPostContent& content, const domain::LocalPostContent& based_on) {
-        return as_staff([&](pqxx::work& tx, audit::Writer& audit) {
-            return repo::write_local_post_edit(tx, audit, id, content, based_on, test::kMediaBase);
-        });
-    }
-    // ... by a person who has just loaded the post (or, of a post that does not exist, has nothing to have loaded).
+    // The edit as a person who has just loaded the post writes it: the route has checked their If-Match (D-108).
     repo::Result<model::LocalPost> write(std::int64_t id, const domain::LocalPostContent& content) {
-        const auto loaded = [&] {
-            pqxx::work tx{conn()};
-            return repo::get_local_post(tx, id, test::kMediaBase);
-        }();
-        return write(id, content, loaded ? loaded->content() : content);
+        return as_staff([&](pqxx::work& tx, audit::Writer& audit) {
+            return repo::write_local_post_edit(tx, audit, id, content, test::kMediaBase);
+        });
     }
     repo::Result<model::LocalPost> write(std::int64_t id, const Change& change) { return write(id, changed(id, change)); }
     // The open edit saved again as the app does after a stop: what the engine serves as the edit's
     // content, against the post as it is now.
-    repo::Result<model::LocalPost> save_again(std::int64_t id) {
-        const auto post = shown(id);
-        return write(id, post.edit->content, post.content());
-    }
+    repo::Result<model::LocalPost> save_again(std::int64_t id) { return write(id, shown(id).edit->content); }
     repo::Result<void> discard(std::int64_t id) {
         return as_staff([&](pqxx::work& tx, audit::Writer& audit) { return repo::discard_local_post_edit(tx, audit, id); });
     }
@@ -497,7 +486,6 @@ TEST_F(LocalPostsEdit, SavingAnEditAgainAfterAStopKeepsItToWhatItsAuthorChanged)
     ASSERT_TRUE(written);
     EXPECT_THAT(written->edit->fields, ElementsAre("call_to_action"));
     const auto first_content = written->edit->content;
-    const auto first_post = written->content();
 
     // The client then changes the text and the link at Google.
     at_google_change(id, [](auto& p) {
@@ -529,52 +517,13 @@ TEST_F(LocalPostsEdit, SavingAnEditAgainAfterAStopKeepsItToWhatItsAuthorChanged)
     EXPECT_EQ(summary(id), "Open late on Fridays and Saturdays.") << "the client's text survives";
     EXPECT_EQ(google_.find(name_of(kSpaPosts, 7001))->summary, "Open late on Fridays and Saturdays.");
 
-    // What must not work: the content as the form first held it, old text included, saved over the post as it is.
-    // Against the post the form was loaded from it is refused, because that is not the post any more.
-    const auto stale = write(id, first_content, first_post);
-    ASSERT_FALSE(stale);
-    EXPECT_EQ(stale.error().code, "local_post_changed");
-    EXPECT_FALSE(has_edit(id)) << "and nothing is stored";
-    EXPECT_EQ(audited("local_post.edit_write"), 2);
-    // Sent as the app is told to (against the post as it is now), the old text would be a change the
-    // person makes knowingly: the edit says so in its fields.
+    // The content as the form first held it, old text included, is refused against the tag of the post the
+    // form was loaded from (a 412 at the route, LocalPostRefresh.AnEditIsSavedAgainstTheTagOfTheRefreshItWasWrittenFrom).
+    // Sent against the post as it is now, the old text would be a change the person makes knowingly: the
+    // edit says so in its fields.
     const auto knowingly = write(id, first_content);
     ASSERT_TRUE(knowingly);
     EXPECT_THAT(knowingly->edit->fields, ElementsAre("summary"));
-}
-
-TEST_F(LocalPostsEdit, AnEditWrittenFromAPostThatHasChangedSinceIsRefusedAtTheSave) {
-    const auto id = at_google(kSpaPosts, 1, "Open late on Fridays.");
-    // The form is loaded; then a read brings a change made at Google; then the person saves.
-    const auto loaded = shown(id).content();
-    at_google_change(id, [](auto& p) { p.summary = "Open late on Fridays and Saturdays."; });
-    sync(spa_);
-    auto with_language = loaded;
-    with_language.language_code = "es";
-    const auto refused = write(id, with_language, loaded);
-    ASSERT_FALSE(refused);
-    EXPECT_EQ(refused.error().code, "local_post_changed") << "or the old text would count as a change of this person's";
-    EXPECT_THAT(refused.error().message, HasSubstr("Load it again"));
-    EXPECT_FALSE(has_edit(id));
-    EXPECT_EQ(count("audit_log WHERE action LIKE 'local_post.edit%'"), 0);
-
-    // Every field of what was seen counts, and what is no post's content at all is not what was seen either.
-    const auto now = shown(id).content();
-    auto other = now;
-    other.language_code = "fr";
-    EXPECT_EQ(write(id, with_language, other).error().code, "local_post_changed");
-    auto alert = now;
-    alert.topic_type = "alert";
-    EXPECT_EQ(write(id, with_language, alert).error().code, "local_post_changed");
-    // The same content written another way is the same content.
-    auto spaced = now;
-    spaced.summary = "  Open late on Fridays and Saturdays.\n";
-    auto wanted = now;
-    wanted.language_code = "es";
-    const auto written = write(id, wanted, spaced);
-    ASSERT_TRUE(written) << written.error().message;
-    EXPECT_THAT(written->edit->fields, ElementsAre("language_code"));
-    EXPECT_EQ(written->edit->content.summary, "Open late on Fridays and Saturdays.");
 }
 
 // ---- the photo or video ---------------------------------------------------------------------
@@ -1883,10 +1832,9 @@ TEST_F(LocalPostsEdit, ASecondPersonSeesTheOpenEditReplacesADraftAndWaitsForOneT
     EXPECT_EQ(shown(id).edit->written_by, "staff@heyponi.com");
     // While it is a draft, another person's edit replaces it, and the edit then names them.
     clock_.advance(1min);
-    const auto as_it_is = shown(id).content();
     const auto sundays = changed(id, [](auto& c) { c.summary = "Open late on Sundays."; });
     const auto replaced = as_second(
-        [&](pqxx::work& tx, audit::Writer& audit) { return repo::write_local_post_edit(tx, audit, id, sundays, as_it_is, test::kMediaBase); });
+        [&](pqxx::work& tx, audit::Writer& audit) { return repo::write_local_post_edit(tx, audit, id, sundays, test::kMediaBase); });
     ASSERT_TRUE(replaced) << replaced.error().message;
     EXPECT_EQ(replaced->edit->written_by, "second@heyponi.com");
     EXPECT_EQ(replaced->edit->written_at, now_text());
@@ -1909,7 +1857,7 @@ TEST_F(LocalPostsEdit, ASecondPersonSeesTheOpenEditReplacesADraftAndWaitsForOneT
     ASSERT_TRUE(approve(id));
     const auto every_day = changed(id, [](auto& c) { c.summary = "Open late every day."; });
     const auto late = as_second(
-        [&](pqxx::work& tx, audit::Writer& audit) { return repo::write_local_post_edit(tx, audit, id, every_day, as_it_is, test::kMediaBase); });
+        [&](pqxx::work& tx, audit::Writer& audit) { return repo::write_local_post_edit(tx, audit, id, every_day, test::kMediaBase); });
     ASSERT_FALSE(late);
     EXPECT_EQ(late.error().code, "local_post_edit_not_open");
     EXPECT_EQ(discard(id).error().code, "local_post_edit_not_open");
@@ -1928,10 +1876,9 @@ TEST_F(LocalPostsEdit, TheAuthorOfTheEditAndTheApproverAreBothKept) {
     const auto id = sent(spa_, standard("Open late on Fridays."));
     const auto first_approval = post(id, "decided_at");
     clock_.advance(3min);
-    const auto as_it_is = shown(id).content();
     const auto saturdays = changed(id, [](auto& c) { c.summary = "Open late on Saturdays."; });
     const auto written = transact(audit::Actor::user(second, "second@heyponi.com", ""), [&](pqxx::work& tx, audit::Writer& audit) {
-        return repo::write_local_post_edit(tx, audit, id, saturdays, as_it_is, test::kMediaBase);
+        return repo::write_local_post_edit(tx, audit, id, saturdays, test::kMediaBase);
     });
     ASSERT_TRUE(written);
     clock_.advance(2min);
