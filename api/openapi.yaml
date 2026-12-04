@@ -4768,10 +4768,10 @@ components:
           $ref: "#/components/schemas/LocationAutoReply"
         go_live_status:
           $ref: "#/components/schemas/GoLiveStatus"
+          readOnly: true
     GoLiveStatus:
       type: string
       enum: [passed, failed, pending, running]
-      readOnly: true
       description: |
         Where a location's configuration as it is now stands with its
         go-live test (D-126), from the location's own tests of that
