@@ -75,7 +75,7 @@ A job is a row in `jobs` (`run_at`, backoff, idempotency keys, `FOR UPDATE SKIP 
 
 ### 4.1 New review to reply
 
-1. **Analysis.** Every minute `reviews.analyze_pending` finds reviews whose current version has no analysis, or with no reply and no live draft; `reviews.analyze` asks the model, with the industry profile, for FR-3's analysis. Never from Google's translation.
+1. **Analysis.** Every minute `reviews.analyze_pending` finds reviews whose current version has no analysis, or with text, no reply and no live draft; `reviews.analyze` asks the model, with the industry profile, for FR-3's analysis. A review without text asks no model and gets a draft only when a person asks for one (D-110 point 3). Never from Google's translation.
 2. **Policy** (`domain/reply_policy`): auto reply, approval or escalate. A flag on an unreplied review opens an escalation and its alert in the same transaction.
 3. **Draft** from the location's content settings and reply settings (D-107); the checks and the policy gate (section 10) decide whether it may auto reply.
 4. **Posting.** Only `repo::approve_draft` and `repo::schedule_auto_reply` enqueue `replies.post`; an auto reply waits a random delay inside the window (D-110). The job reads the review from Google again; `repo::claim_post` checks it, both switches, `auto_verdict` and the open-post rule in one transaction (D-042 point 1, D-069, D-110); then the PUT.

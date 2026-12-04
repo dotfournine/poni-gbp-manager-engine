@@ -1112,7 +1112,8 @@ paths:
       summary: Analyze a review again
       description: |
         Queues a fresh analysis of the review and, if it has no reply, a new
-        draft that replaces the current one. Use it after changing the
+        draft that replaces the current one. A review without text gets a
+        draft only this way (D-110 point 3). Use it after changing the
         content or reply settings or an industry profile. Nothing is posted to Google.
       tags: [reviews]
       parameters:

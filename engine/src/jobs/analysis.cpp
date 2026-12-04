@@ -249,6 +249,11 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
         log::info("review analyzed", {{"review_id", review_id}, {"severity_flags", analysis.severity_flags.size()}, {"draft", false}});
         co_return;
     }
+    if (!has_text && !force) {
+        // A rating without words gets a draft only when a person asks for one (D-110 point 3).
+        log::info("review analyzed", {{"review_id", review_id}, {"severity_flags", analysis.severity_flags.size()}, {"draft", false}});
+        co_return;
+    }
     if (reuse && context.has_live_draft) {
         skip("it already has an analysis and a draft");
         co_return;

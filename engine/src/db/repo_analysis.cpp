@@ -33,7 +33,7 @@ std::string to_json_text(const T& value) {
 constexpr std::string_view kPendingFrom = R"sql(
       FROM reviews r
       JOIN locations l ON l.id = r.location_id
-      LEFT JOIN LATERAL (SELECT x.id, x.severity_flags FROM review_analyses x
+      LEFT JOIN LATERAL (SELECT x.id, x.severity_flags, x.language FROM review_analyses x
                           WHERE x.review_id = r.id AND x.review_updated_at = r.google_updated_at
                           ORDER BY x.id DESC LIMIT 1) a ON true
      WHERE r.removed_at IS NULL AND l.enabled AND l.access_status = 'active'
@@ -42,7 +42,8 @@ constexpr std::string_view kPendingFrom = R"sql(
        AND (l.analyze_from IS NULL OR r.google_created_at >= (l.analyze_from::timestamp AT TIME ZONE 'UTC'))
        AND (a.id IS NULL
             -- No reply, nobody said "no reply needed", and no draft that settles this version.
-            OR (r.reply_text IS NULL AND r.ignored_at IS NULL
+            -- A rating without words ("none") waits for a person to ask for a draft (D-110 point 3).
+            OR (r.reply_text IS NULL AND r.ignored_at IS NULL AND a.language <> 'none'
                 AND NOT EXISTS (SELECT 1 FROM reply_drafts d
                                  WHERE d.review_id = r.id AND d.review_updated_at = r.google_updated_at
                                    AND d.status IN ('draft', 'scheduled', 'approved', 'posting', 'posted', 'published', 'rejected')))
