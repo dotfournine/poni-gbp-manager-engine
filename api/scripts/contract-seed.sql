@@ -3,11 +3,11 @@
 -- switched on, as a person would (D-102), and two reviews. Made-up
 -- data; safe to apply more than once. engine/scripts/linux.sh applies it to
 -- the throwaway database of each run, never to a database with real data.
-INSERT INTO clients (name, email, account_manager_email, account_manager_name, notes, created_at, updated_at)
-VALUES ('Contract Check Spa', 'owner@example.com', 'manager@example.com', 'Morgan Manager', 'Seeded for the contract check', now(), now()),
+INSERT INTO clients (name, contact_name, email, account_manager_email, account_manager_name, notes, created_at, updated_at)
+VALUES ('Contract Check Spa', 'Pat Owner', 'owner@example.com', 'manager@example.com', 'Morgan Manager', 'Seeded for the contract check', now(), now()),
        -- The check's engine has no Workspace connected, so it cannot create a client (D-102 point 12):
        -- it reads, changes and deletes this one instead.
-       ('Contract Check Client', 'owner@example.com', 'manager@example.com', 'Morgan Manager', 'Seeded for the contract check', now(), now())
+       ('Contract Check Client', 'Pat Owner', 'owner@example.com', 'manager@example.com', 'Morgan Manager', 'Seeded for the contract check', now(), now())
 ON CONFLICT DO NOTHING;
 
 INSERT INTO locations (google_location_id, google_account_id, client_id, enabled, title, primary_category, address, locality,

@@ -239,7 +239,7 @@ try {
   // check's engine has none connected: the create answers the 409 `workspace_not_connected`, and the rest goes on
   // with the client the CI seed made for it.
   const created = await call("POST", "/api/clients", {
-    body: { name: `Contract check ${new Date().toISOString()}`, email: "owner@example.com", additional_emails: ["books@example.com"],
+    body: { name: `Contract check ${new Date().toISOString()}`, contact_name: "Pat Owner", email: "owner@example.com", additional_emails: ["books@example.com"],
             account_manager_email: "manager@example.com", notes: "Created by check-contract.mjs" },
   });
   check("POST /api/clients", "/api/clients", "POST", created);
@@ -261,7 +261,7 @@ try {
     check(`PATCH ${path} with a stale If-Match`, "/api/clients/{id}", "PATCH", stale);
     expectStatus(`PATCH ${path} with a stale If-Match`, stale, 412, "precondition_failed");
     check("POST /api/clients (same name)", "/api/clients", "POST",
-          await call("POST", "/api/clients", { body: { name, email: "owner@example.com", account_manager_email: "manager@example.com" } }));
+          await call("POST", "/api/clients", { body: { name, contact_name: "Pat Owner", email: "owner@example.com", account_manager_email: "manager@example.com" } }));
     // A client is bookkeeping (D-102): deleting it unlinks its locations, and this one has none.
     check(`DELETE ${path}`, "/api/clients/{id}", "DELETE", await call("DELETE", path, { headers: ifMatch(await etagOf(path)) }));
     check(`DELETE ${path} (again)`, "/api/clients/{id}", "DELETE", await call("DELETE", path, { headers: ifMatch(read) }));
