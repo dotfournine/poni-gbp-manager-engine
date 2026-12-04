@@ -79,7 +79,7 @@ llm::ChatRequest request_for(const domain::ModelSetup& model, std::string task, 
     request.extras = model.extras;
     request.location_id = setup.location_id;
     request.review_id = ids.review_id;
-    request.go_live_run_id = ids.go_live_run_id;
+    request.go_live_test_id = ids.go_live_test_id;
     return request;
 }
 
@@ -197,7 +197,7 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
         std::optional<domain::AnalyzerAnswer> answer;
         std::optional<llm::ChatResult> model_answer;
         if (has_text) {
-            auto request = analyzer_request(setup, context.stars, context.text, {.review_id = review_id, .go_live_run_id = {}});
+            auto request = analyzer_request(setup, context.stars, context.text, {.review_id = review_id, .go_live_test_id = {}});
             auto result = co_await ask(std::move(request));
             if (!result) {
                 if (must_retry(result.error(), last_attempt)) {
@@ -314,7 +314,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
 
     std::optional<domain::GeneratorAnswer> answer;
     // The writer's temperature is a reply setting (D-074), so a location may have its own: it is in the setup.
-    auto request = writer_request(setup, input, {.review_id = review_id, .go_live_run_id = {}});
+    auto request = writer_request(setup, input, {.review_id = review_id, .go_live_test_id = {}});
     const auto result = co_await ask(std::move(request));
     if (!result) {
         // A person is waiting for this answer: say so instead of storing an empty draft.

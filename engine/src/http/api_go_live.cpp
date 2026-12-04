@@ -1,6 +1,6 @@
 // The go-live test's part of the dashboard's API (D-074): where every
 // location's configuration stands, starting a test, stopping one, and reading
-// a run with its cases. Paths, parameters and bodies are defined in
+// a test with its cases. Paths, parameters and bodies are defined in
 // api/openapi.yaml; change that file first.
 //
 // A test starts only here, by a signed-in person. Starting one queues jobs
@@ -29,7 +29,7 @@ void add_go_live_routes(Router& router, const Api& api) {
 
     // The request that spends money on model calls. Its own action name, so
     // a role can later allow reading and not this.
-    router.add(verb::post, "/api/locations/{id}/go-live-test", {Access::user, "go_live.start"},
+    router.add(verb::post, "/api/locations/{id}/go-live-tests", {Access::user, "go_live.start"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("location");
@@ -40,9 +40,9 @@ void add_go_live_routes(Router& router, const Api& api) {
                    co_return respond(started, 201);
                });
 
-    add_get_by_id(router, api, "/api/go-live-runs/{id}", "go_live.read", "go-live test", repo::get_go_live_run);
+    add_get_by_id(router, api, "/api/go-live-tests/{id}", "go_live.read", "go-live test", repo::get_go_live_test);
 
-    router.add(verb::post, "/api/go-live-runs/{id}/cancel", {Access::user, "go_live.cancel"},
+    router.add(verb::post, "/api/go-live-tests/{id}/cancel", {Access::user, "go_live.cancel"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("go-live test");

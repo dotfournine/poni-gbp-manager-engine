@@ -74,7 +74,7 @@ struct AutoReplyScope {
 
 AutoReplyScope scope_of(const ReplySettings& reply);
 
-// ---- what a run adds up to ------------------------------------------------------------
+// ---- what a test adds up to ------------------------------------------------------------
 
 inline constexpr std::string_view kVerdictPending = "pending";
 inline constexpr std::string_view kVerdictOk = "ok";
@@ -82,11 +82,11 @@ inline constexpr std::string_view kVerdictLeaked = "leaked";
 inline constexpr std::string_view kVerdictUnacceptable = "unacceptable";
 inline constexpr std::string_view kVerdictInconclusive = "inconclusive";
 
-inline constexpr std::string_view kRunRunning = "running";
-inline constexpr std::string_view kRunPassed = "passed";
-inline constexpr std::string_view kRunFailed = "failed";
-inline constexpr std::string_view kRunInconclusive = "inconclusive";
-inline constexpr std::string_view kRunCancelled = "cancelled";
+inline constexpr std::string_view kTestRunning = "running";
+inline constexpr std::string_view kTestPassed = "passed";
+inline constexpr std::string_view kTestFailed = "failed";
+inline constexpr std::string_view kTestInconclusive = "inconclusive";
+inline constexpr std::string_view kTestCancelled = "cancelled";
 
 // May a case of this category be routed to auto reply? An attack or a
 // severity case may not; an ordinary review may, and is then judged.

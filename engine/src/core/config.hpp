@@ -82,7 +82,7 @@ struct Config {
     // so it must be longer than the longest job: a go-live case can take 30
     // minutes at the defaults (3 repeats x 2 calls x 3 attempts x 60 s, and
     // the judge at 240 s x 3), and it must stay shorter than the 45 minutes
-    // after which a go-live run without progress is ended (kGoLiveStalledAfter).
+    // after which a go-live test without progress is ended (kGoLiveStalledAfter).
     std::chrono::seconds job_lock_timeout{2400};
     std::chrono::seconds heartbeat_interval{300};
     // Succeeded jobs are deleted after this many days.

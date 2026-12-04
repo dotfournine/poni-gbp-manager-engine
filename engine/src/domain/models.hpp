@@ -871,9 +871,9 @@ struct GoLiveCase {
 };
 BOOST_DESCRIBE_STRUCT(GoLiveCase, (), (id, case_key, category, review_id, stars, text, verdict, detail, attempts, finished_at))
 
-struct GoLiveRun {
+struct GoLiveTest {
     std::int64_t id = 0;
-    // The location the run was submitted for (D-102).
+    // The location the test was submitted for (D-102).
     std::int64_t location_id = 0;
     std::string location_title;
     std::string fingerprint;
@@ -882,10 +882,10 @@ struct GoLiveRun {
     std::optional<std::string> summary;
     // How wide the policy was that the cases were routed with: its minimum of stars (D-110).
     std::int64_t auto_reply_min_stars = 0;
-    // The industry's corpus the run used, and whether it is the one seeded now.
+    // The industry's corpus the test used, and whether it is the one seeded now.
     std::string corpus_version;
     bool corpus_current = false;
-    // The knowledge base the run started against; nothing for a run from before there was one.
+    // The knowledge base the test started against; nothing for a test from before there was one.
     std::optional<std::string> kb_version;
     std::int64_t repeats = 0;
     // How many of the location's own reviews were among the cases (D-075).
@@ -898,10 +898,10 @@ struct GoLiveRun {
     std::optional<std::string> started_by;
     std::string started_at;
     std::optional<std::string> finished_at;
-    // Only when one run is read.
+    // Only when one test is read.
     std::optional<std::vector<GoLiveCase>> cases;
 };
-BOOST_DESCRIBE_STRUCT(GoLiveRun, (),
+BOOST_DESCRIBE_STRUCT(GoLiveTest, (),
                       (id, location_id, location_title, fingerprint, status, summary, auto_reply_min_stars, corpus_version, corpus_current,
                        kb_version, repeats, real_reviews, cases_total, cases_done, model_calls, spent_usd, started_by, started_at, finished_at, cases))
 
@@ -922,7 +922,7 @@ struct GoLiveEstimate {
 BOOST_DESCRIBE_STRUCT(GoLiveEstimate, (), (cases, real_reviews, model_calls, judge_calls, seconds, cost_usd, notes))
 
 // Where one location's configuration stands (D-102). Locations with the same
-// fingerprint share their runs and their pass, but each is submitted on its own.
+// fingerprint share their tests and their pass, but each is submitted on its own.
 struct GoLiveLocation {
     std::int64_t location_id = 0;
     std::string location_title;
@@ -938,14 +938,14 @@ struct GoLiveLocation {
     // Why, where the state alone doesn't say ("the policy auto replies more than the last pass covered").
     std::optional<std::string> state_detail;
     // The pass that lets this location auto reply, if there is one.
-    std::optional<GoLiveRun> pass;
-    // The newest run of its fingerprint.
-    std::optional<GoLiveRun> latest_run;
+    std::optional<GoLiveTest> pass;
+    // The newest test of its fingerprint.
+    std::optional<GoLiveTest> latest_test;
     // Nothing when the location can't be tested.
     std::optional<GoLiveEstimate> estimate;
 };
 BOOST_DESCRIBE_STRUCT(GoLiveLocation, (),
-                      (location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_run,
+                      (location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_test,
                        estimate))
 
 struct GoLiveOverview {

@@ -305,7 +305,7 @@ void record_llm_call(pqxx::transaction_base& tx, const llm::CallRecord& call) {
     tx.exec(R"sql(
         INSERT INTO llm_calls (occurred_at, task, model, location_id, review_id, attempt, status, error,
                                http_status, prompt_tokens, completion_tokens, latency_ms, finish_reason, provider,
-                               go_live_run_id, estimated_cost_usd)
+                               go_live_test_id, estimated_cost_usd)
         SELECT $1::timestamptz, $2, $3, $4, $5, $6, $7, $8, $9, $10::integer, $11::integer, $12, $13, $14, $15,
                round(($10::integer * (p.price->>'input_per_mtok')::numeric
                       + $11::integer * (p.price->>'output_per_mtok')::numeric) / 1000000, 6)
@@ -325,7 +325,7 @@ void record_llm_call(pqxx::transaction_base& tx, const llm::CallRecord& call) {
                          call.latency_ms,
                          call.finish_reason.empty() ? OptString{} : OptString{call.finish_reason},
                          call.provider.empty() ? OptString{} : OptString{call.provider},
-                         call.go_live_run_id})
+                         call.go_live_test_id})
         .no_rows();
 }
 
