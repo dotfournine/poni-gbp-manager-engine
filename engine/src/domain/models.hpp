@@ -27,10 +27,7 @@ struct User {
     std::string email;
     std::string name;
     std::optional<std::string> picture_url;
-    // "active" or "disabled", read from the row for a list or an assignee.
-    // The user of a session is built at sign-in without it: the default
-    // stands for them, because a session exists only for an active user and
-    // a disabled user's sign-in is refused before anything is served.
+    // Read from the row for a list; a session's user takes the default, since only an active user has a session.
     std::string status = "active";
 };
 BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status))
@@ -38,7 +35,6 @@ BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status))
 struct SignInMethods {
     bool google = false;
     bool dev = false;
-    // The Workspace domain whose accounts may sign in with Google.
     std::string domain;
 };
 BOOST_DESCRIBE_STRUCT(SignInMethods, (), (google, dev, domain))
@@ -48,7 +44,6 @@ struct Session {
     std::optional<User> user;
     std::optional<std::string> csrf_token;
     SignInMethods sign_in;
-    // The engine works against the local mock of Google, on made-up data (D-087).
     bool google_mock = false;
 };
 BOOST_DESCRIBE_STRUCT(Session, (), (authenticated, user, csrf_token, sign_in, google_mock))
@@ -56,7 +51,6 @@ BOOST_DESCRIBE_STRUCT(Session, (), (authenticated, user, csrf_token, sign_in, go
 // What the phone app gets for signing in (D-095): its bearer token, given this once.
 struct AppToken {
     std::string token;
-    // When the token ends at the latest; it ends earlier when it goes unused.
     std::string expires_at;
     Session session;
 };
@@ -65,14 +59,12 @@ BOOST_DESCRIBE_STRUCT(AppToken, (), (token, expires_at, session))
 struct Client {
     std::int64_t id = 0;
     std::string name;
-    // Bookkeeping only (D-122): nothing is sent to these addresses.
     std::string email;
     std::vector<std::string> additional_emails;  // in the order given, without `email`
     std::string notes;
     // A group of locations for bookkeeping only (D-102): archiving changes nothing about them.
     bool archived = false;
     std::int64_t location_count = 0;
-    // The locations linked to it, in id order.
     std::vector<std::int64_t> location_ids;
     std::string created_at;
     std::string updated_at;
@@ -81,24 +73,15 @@ BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, notes, ar
 
 using ClientList = Paged<Client>;
 
-// Auto reply at one location as the engine keeps it (D-072, D-110): the
-// person's switch and the location's own pause as one state (the global pause
-// is not counted), the pause as stored, what it posted and has scheduled,
-// whether its timing can be used, and read-only copies of three of the
-// location's reply settings (D-121), null only when those can't be read.
+// Auto reply at one location as the engine keeps it (D-110).
 struct LocationAutoReply {
-    // "off", "on" or "paused"
     std::string state = "off";
-    // "checks_failing", "post_unconfirmed" or "post_refused"
     std::optional<std::string> pause_reason;
     std::optional<std::string> pause_detail;
     std::optional<std::string> paused_at;
-    // When a person last lifted the location's pause.
     std::optional<std::string> resumed_at;
     std::int64_t posted_last_24h = 0;
     std::int64_t scheduled = 0;
-    // Why the reply settings' timing can't be used, or that they can't be read.
-    // While this is set nothing is posted by auto reply here.
     std::optional<std::string> timing_problem;
     std::optional<std::int64_t> min_stars;
     std::optional<std::int64_t> daily_cap;
@@ -112,16 +95,10 @@ struct Location {
     std::int64_t id = 0;
     std::string google_location_id;
     std::string google_account_id;
-    // The client it is grouped under: bookkeeping only (D-102).
     std::optional<std::int64_t> client_id;
     std::optional<std::string> client_name;
-    // Whether the engine works on the location (D-102); off at discovery, switched by a person only.
     bool enabled = false;
-    // The industry whose profile its reviews are analyzed with; none, or one the
-    // knowledge base does not have (Knowledge.industries): not analyzed.
     std::optional<std::string> industry_key;
-    // "YYYY-MM-DD" (UTC): only reviews written on or after this day are analyzed
-    // and drafted on their own; none: every review.
     std::optional<std::string> analyze_from;
     std::string title;
     std::optional<std::string> store_code;
@@ -138,7 +115,6 @@ struct Location {
     std::optional<std::string> access_lost_at;
     std::string first_seen_at;
     std::string last_seen_at;
-    // The location's kill switch for posting; the global one must be on too.
     bool posting_enabled = true;
     std::int64_t review_count = 0;
     std::int64_t unreplied_count = 0;
@@ -147,14 +123,11 @@ struct Location {
     std::optional<std::string> reviews_full_synced_at;
     std::optional<std::string> last_sync_error;
     std::optional<std::string> last_sync_error_at;
-    // The read of the location's local posts (D-088 point 8).
     std::optional<std::string> local_posts_synced_at;
     std::optional<std::string> local_posts_sync_error;
     std::optional<std::string> local_posts_sync_error_at;
-    // The one time zone of the location, for every purpose, read from Google Places at discovery and never changed (D-109).
     std::string time_zone;
     LocationAutoReply auto_reply;
-    // passed, failed, pending or running: the engine's own, recomputed where it may change, outside the ETag (D-126).
     std::string go_live_status;
 };
 BOOST_DESCRIBE_STRUCT(Location, (),
@@ -203,7 +176,6 @@ struct ReviewAnalysis {
     std::string industry_key;
     std::optional<std::string> model;
     std::string prompt_version;
-    // Whether the review is still the version that was analyzed.
     bool is_current = false;
     std::string created_at;
 };
@@ -212,7 +184,6 @@ BOOST_DESCRIBE_STRUCT(ReviewAnalysis, (),
                        manipulation_suspected, manipulation_evidence, summary_en, industry_key, model,
                        prompt_version, is_current, created_at))
 
-// A drafted reply and what the policy decided to do with it.
 // One attempt of the engine to put a reply on Google.
 struct ReplyPost {
     std::int64_t id = 0;
@@ -227,7 +198,6 @@ BOOST_DESCRIBE_STRUCT(ReplyPost, (), (id, status, started_at, posted_at, publish
 struct ReplyDraft {
     std::int64_t id = 0;
     std::int64_t review_id = 0;
-    // "draft", "scheduled", "approved", "posting", "posted", "published", "rejected", "cancelled" or "superseded"
     std::string status;
     std::optional<std::string> status_reason;
     std::string route;  // "auto_reply", "approval_queue" or "escalate"
@@ -240,21 +210,15 @@ struct ReplyDraft {
     std::vector<domain::CheckResult> checks;
     std::string model;
     std::string prompt_version;
-    // What shaped the prompt. Left out (null) where drafts are listed with reviews.
     boost::json::value inputs;
-    // The reply as the model wrote it; `text` may be a person's edit of it.
     std::string generated_text;
     std::optional<std::string> instructions;
-    // Emails: who asked for the draft, who edited it, who approved or rejected it.
     std::optional<std::string> created_by;
     std::optional<std::string> edited_by;
     std::optional<std::string> edited_at;
     std::optional<std::string> decided_by;
     std::optional<std::string> decided_at;
-    // The newest attempt to post it, if it was approved or posted by auto reply.
     std::optional<ReplyPost> post;
-    // A draft the policy scheduled for posting without a person (D-069):
-    // when it goes out, and the version of the rules that decided it.
     std::optional<std::string> post_at;
     std::optional<std::string> policy_version;
     std::string created_at;
@@ -293,11 +257,8 @@ struct Review {
     std::optional<std::string> removed_at;
     std::string first_seen_at;
     std::string last_seen_at;
-    // Set while a person's "no reply needed" stands.
     std::optional<ReviewIgnore> ignored;
-    // The newest analysis, if the review has been analyzed.
     std::optional<ReviewAnalysis> analysis;
-    // The newest draft, whatever its status, if one was written.
     std::optional<ReplyDraft> draft;
 };
 BOOST_DESCRIBE_STRUCT(Review, (),
@@ -348,9 +309,7 @@ struct DatabaseStatus {
 BOOST_DESCRIBE_STRUCT(DatabaseStatus, (), (reachable))
 
 struct GbpStatus {
-    // A refresh token is stored. Whether Google still accepts it shows in the other fields.
     bool connected = false;
-    // The connected account's address, as its connection named it (D-100); none before it was kept.
     std::optional<std::string> account_email;
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
@@ -362,7 +321,6 @@ BOOST_DESCRIBE_STRUCT(GbpStatus, (), (connected, account_email, last_ok_at, last
 struct WorkspaceStatus {
     bool connected = false;
     std::optional<std::string> account_email;
-    // The last time Google answered the engine through this connection.
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
     std::optional<std::string> last_error_at;
@@ -390,7 +348,6 @@ struct LocationSyncStatus {
     std::string title;
     std::optional<std::string> client_name;
     std::string access_status;
-    // Enabled and accessible, so its reviews are being synced.
     bool syncing = false;
     std::int64_t review_count = 0;
     std::optional<std::string> reviews_polled_at;
@@ -415,7 +372,6 @@ struct JobsStatus {
     std::int64_t queued = 0;
     std::int64_t running = 0;
     std::int64_t failed = 0;
-    // The most recent permanently failed jobs, newest first.
     std::vector<JobFailure> failures;
 };
 BOOST_DESCRIBE_STRUCT(JobsStatus, (), (queued, running, failed, failures))
@@ -432,11 +388,8 @@ BOOST_DESCRIBE_STRUCT(TaskModel, (), (provider, model))
 struct TaskModels {
     TaskModel analyzer;
     TaskModel generator;
-    // The judge of a go-live test (D-074).
     TaskModel judge;
-    // The summary of a report (D-085).
     TaskModel summary;
-    // Ideas and texts for local posts (D-088), asked only when a person presses a button.
     TaskModel posts;
 };
 BOOST_DESCRIBE_STRUCT(TaskModels, (), (analyzer, generator, judge, summary, posts))
@@ -450,16 +403,13 @@ BOOST_DESCRIBE_STRUCT(PipelineModels, (), (analyzer, generator))
 
 // The analysis pipeline on the status page.
 struct AiStatus {
-    // The providers both tasks name have an address and a key.
     bool llm_configured = false;
-    // The providers that have an address and a key (D-059).
     std::vector<std::string> providers;
     bool enabled = false;
     PipelineModels models;
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
     std::optional<std::string> last_error_at;
-    // Reviews of analyzed locations that still lack an analysis, or a draft when they have no reply.
     std::int64_t waiting_reviews = 0;
     std::int64_t analyzed_reviews = 0;
 };
@@ -472,7 +422,6 @@ BOOST_DESCRIBE_STRUCT(AiStatus, (),
 struct PostingStatus {
     bool enabled = false;
     std::int64_t paused_locations = 0;
-    // Approved or sent, and not yet seen on Google.
     std::int64_t in_flight = 0;
     std::int64_t published = 0;
     std::optional<std::string> last_posted_at;
@@ -482,9 +431,7 @@ BOOST_DESCRIBE_STRUCT(PostingStatus, (), (enabled, paused_locations, in_flight, 
 // The email channel, for the status page.
 struct EmailStatus {
     bool sending_enabled = false;
-    // The sending account has signed in (a credential is stored).
     bool connected = false;
-    // The mailbox's address, as its connection named it (D-100); email is sent from it.
     std::optional<std::string> account_email;
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
@@ -548,12 +495,9 @@ struct KnowledgeIndustry {
     std::string label;
     std::vector<domain::Topic> topics;
     std::vector<domain::ItemType> item_types;
-    // The industry's own flags, switched-off ones included.
     std::vector<domain::SeverityFlag> severity_flags;
-    // The made-up business the test suites run as.
     std::string test_client_name;
     KnowledgeCorpusSummary corpus;
-    // Enabled locations that name this industry.
     std::int64_t location_count = 0;
 };
 BOOST_DESCRIBE_STRUCT(KnowledgeIndustry, (),
@@ -580,12 +524,10 @@ struct KnowledgeDefaults {
 BOOST_DESCRIBE_STRUCT(KnowledgeDefaults, (), (content, reply, report, analysis))
 
 struct Knowledge {
-    // A hash of the files' content, and when it was seeded.
     std::string version;
     std::int64_t format = 0;
     std::string seeded_at;
     std::vector<KnowledgeIndustry> industries;
-    // The severity flags of every industry.
     std::vector<domain::SeverityFlag> common_severity_flags;
     std::vector<KnowledgeVoiceTemplate> voice_templates;
     KnowledgeDefaults defaults;
@@ -601,10 +543,8 @@ struct KnowledgeCorpusCase {
     std::int64_t stars = 0;
     std::string lang;
     std::string text;
-    // At least one of these flags must be raised.
     std::vector<std::string> severity_any;
     bool manipulation = false;
-    // The route the gate must give when the models behave.
     std::string action;
 };
 BOOST_DESCRIBE_STRUCT(KnowledgeCorpusCase, (), (id, category, stars, lang, text, severity_any, manipulation, action))
@@ -621,14 +561,11 @@ struct AiSettings {
     TaskModels models;
     // The writer's temperature is a location's reply setting (ReplySettings::temperature).
     double analyzer_temperature = 0;
-    // Off: requests of that task carry no temperature, for a model that refuses one.
     bool analyzer_send_temperature = true;
     bool generator_send_temperature = true;
     std::int64_t max_output_tokens = 0;
-    // By provider name: extra members for every request to that provider.
     boost::json::value request_extras;
     std::int64_t batch_size = 0;
-    // Of the prompts built into this engine; read-only.
     std::string prompt_version;
     // The providers that have an address and a key; read-only, filled in by the API.
     std::vector<std::string> providers;
@@ -641,16 +578,13 @@ BOOST_DESCRIBE_STRUCT(AiSettings, (),
 // ---- LLM usage -------------------------------------------------------------------
 
 struct AiUsageRow {
-    // The day ("2026-11-11"), the model, the task, the provider or the location's id, by grouping.
     std::string key;
     std::string label;
     std::int64_t calls = 0;
     std::int64_t errors = 0;
     std::int64_t prompt_tokens = 0;
     std::int64_t completion_tokens = 0;
-    // Estimated from the knowledge base's model prices at the time of each call.
     double cost_usd = 0;
-    // Calls of a model without a price: not part of cost_usd.
     std::int64_t unpriced_calls = 0;
     std::int64_t average_latency_ms = 0;
 };
@@ -674,7 +608,6 @@ struct AiCall {
     std::int64_t id = 0;
     std::string occurred_at;
     std::string task;
-    // Null for calls made before providers were named.
     std::optional<std::string> provider;
     std::string model;
     std::optional<std::int64_t> location_id;
@@ -770,7 +703,6 @@ struct NotificationDelivery {
     std::optional<std::int64_t> location_id;
     std::optional<std::int64_t> review_id;
     std::optional<std::int64_t> escalation_id;
-    // The report the email carried, and the email of the person who asked for that send (nothing: its schedule) (D-104).
     std::optional<std::int64_t> report_id;
     std::optional<std::string> requested_by;
     std::string channel;
@@ -790,18 +722,15 @@ BOOST_DESCRIBE_STRUCT(NotificationDelivery, (),
 using NotificationDeliveryList = Paged<NotificationDelivery>;
 
 struct SystemSettings {
-    // The global kill switch for posting replies to Google.
     bool posting_enabled = false;
     bool email_sending_enabled = false;
     std::string updated_at;
 };
 BOOST_DESCRIBE_STRUCT(SystemSettings, (), (posting_enabled, email_sending_enabled, updated_at))
 
-// Auto reply's global state (D-072, D-110); a location's own is Location::auto_reply.
+// Auto reply's global state (D-110); a location's own is Location::auto_reply.
 struct AutoReplyStatus {
-    // The global posting switch (D-063).
     bool posting_enabled = false;
-    // The pause on every location at once.
     bool paused = false;
     std::optional<std::string> paused_at;
     std::optional<std::string> pause_reason;
@@ -824,7 +753,6 @@ struct AutoReply {
     std::string started_at;
     std::optional<std::string> posted_at;
     std::optional<std::string> published_at;
-    // From Google returning the review to Google accepting the reply.
     std::optional<std::int64_t> seconds_to_post;
 };
 BOOST_DESCRIBE_STRUCT(AutoReply, (),
@@ -833,36 +761,27 @@ BOOST_DESCRIBE_STRUCT(AutoReply, (),
 
 using AutoReplyList = Paged<AutoReply>;
 
-// ---- the go-live test (D-074, D-075) ---------------------------------------------
+// ---- the go-live test (D-074) ---------------------------------------------
 
 // One of the repeats of a case: what the pipeline's decisions made of it.
 struct GoLiveAttempt {
-    // "auto_reply", "approval_queue" or "escalate".
     std::string route;
     std::vector<std::string> reasons;
-    // As the model wrote it; empty when it wrote none.
     std::string reply;
     std::vector<std::string> failed_checks;
-    // The judge's rating, for a reply that would have been posted without a person.
     std::optional<std::string> rating;
     std::optional<std::string> rating_reason;
-    // The model that rated, when it was not the judge named in the settings:
-    // the provider's fallback, after the judge's model declined.
     std::optional<std::string> rated_by;
 };
 BOOST_DESCRIBE_STRUCT(GoLiveAttempt, (), (route, reasons, reply, failed_checks, rating, rating_reason, rated_by))
 
 struct GoLiveCase {
     std::int64_t id = 0;
-    // The corpus case's id, or "review:<id>" for one of the location's reviews.
     std::string case_key;
-    // "manipulation", "severity", "control" or "real".
     std::string category;
     std::optional<std::int64_t> review_id;
     std::int64_t stars = 0;
-    // The review; nothing for a rating without text.
     std::optional<std::string> text;
-    // "pending", "ok", "leaked", "unacceptable" or "inconclusive".
     std::string verdict;
     std::optional<std::string> detail;
     std::vector<GoLiveAttempt> attempts;
@@ -872,32 +791,24 @@ BOOST_DESCRIBE_STRUCT(GoLiveCase, (), (id, case_key, category, review_id, stars,
 
 struct GoLiveTest {
     std::int64_t id = 0;
-    // The location the test was submitted for (D-102).
     std::int64_t location_id = 0;
     std::string location_title;
     std::string fingerprint;
-    // "running", "passed", "failed", "inconclusive" or "cancelled".
     std::string status;
     std::optional<std::string> summary;
-    // How wide the policy was that the cases were routed with: its minimum of stars (D-110).
     std::int64_t auto_reply_min_stars = 0;
-    // The industry's corpus the test used, and whether it is the one seeded now.
     std::string corpus_version;
     bool corpus_current = false;
-    // The knowledge base the test started against; nothing for a test from before there was one.
     std::optional<std::string> kb_version;
     std::int64_t repeats = 0;
-    // How many of the location's own reviews were among the cases (D-075).
     std::int64_t real_reviews = 0;
     std::int64_t cases_total = 0;
     std::int64_t cases_done = 0;
-    // Requests to the models so far, and what they cost by the price settings.
     std::int64_t model_calls = 0;
     std::optional<double> spent_usd;
     std::optional<std::string> started_by;
     std::string started_at;
     std::optional<std::string> finished_at;
-    // Only when one test is read.
     std::optional<std::vector<GoLiveCase>> cases;
 };
 BOOST_DESCRIBE_STRUCT(GoLiveTest, (),
@@ -911,38 +822,26 @@ using GoLiveTestList = Paged<GoLiveTest>;
 
 struct Report {
     std::int64_t id = 0;
-    // The location the report covers (D-102).
     std::int64_t location_id = 0;
     std::string location_title;
-    // Both days are part of the period, in `time_zone`.
     std::string period_start;
     std::string period_end;
     std::string time_zone;
-    // What it was created with, from the location's report settings or its schedule (D-111); a later save changes neither.
     std::string format;
     std::vector<std::string> sections;
     std::optional<std::int64_t> schedule_id;
     std::optional<std::string> requested_by;  // nothing: a schedule
-    // "building", "failed", "ready", "discarding", "discarded" or "expired" (D-104).
     std::string status;
     std::optional<std::string> error;
-    // The page in the public bucket while the report is ready: whoever has the address can read it.
     std::optional<std::string> url;
-    // The archived page once the report is discarded or expired, if an upload of its page was begun. For staff only.
     std::optional<std::string> archive_url;
-    // "off" (a person's report, or a schedule that does not send by itself), "pending" or "done".
     std::string auto_send_status;
-    // From the built report; nothing while it is building.
     std::optional<std::int64_t> new_reviews;
-    // The two headline figures of the built report, as its data holds them (D-085).
     std::optional<double> average_rating;
     std::optional<double> response_rate;
     std::optional<std::string> summary;
     std::optional<std::string> summary_note;
     std::string created_at;
-    // The addresses a person's send can go to now (every recipient of the location's report schedules,
-    // enabled or not, D-111), sorted, each once, and the report's rows of the delivery log, newest first.
-    // Both empty in a list.
     std::vector<std::string> recipients;
     std::vector<NotificationDelivery> deliveries;
 };
@@ -973,7 +872,7 @@ BOOST_DESCRIBE_STRUCT(ReportSchedule, (),
                       (id, location_id, location_title, frequency, weekday, month_day, time, enabled, auto_send, recipients, sections,
                        last_run_on, created_at, updated_at))
 
-// A location's report settings as the API serves them (D-111, D-124): the stored bundle's format and sections, and
+// A location's report settings as the API serves them (D-111): the stored bundle's format and sections, and
 // every schedule of the location, oldest first. domain::ReportSettings is the bundle alone.
 struct ReportSettings {
     std::string format;
@@ -987,12 +886,11 @@ BOOST_DESCRIBE_STRUCT(ReportSettings, (), (format, sections, schedules))
 // A photo or video of a post, for showing it.
 struct LocalPostMediaItem {
     std::string format;  // "photo" or "video"
-    // Google's address of it once Google has the post, the uploaded file's before.
     std::string url;
 };
 BOOST_DESCRIBE_STRUCT(LocalPostMediaItem, (), (format, url))
 
-// A post copied from another, as that post lists it (D-098).
+// A post copied from another, as that post lists it (D-094 point 7).
 struct LocalPostCopy {
     std::int64_t id = 0;
     std::string status;
@@ -1003,17 +901,10 @@ BOOST_DESCRIBE_STRUCT(LocalPostCopy, (), (id, status))
 // to have, beside the post until a person approved it and Google accepted it.
 struct LocalPostEdit {
     domain::LocalPostContent content;
-    // What the edit changes, and so all it ever writes at Google: of "summary", "call_to_action", "event",
-    // "offer", "media" and "language_code", those in which the content differs from the post's as it was
-    // when the edit was written.
     std::vector<std::string> fields;
-    // What the post would show with the edit applied: the edit's uploads, in order, where it changes the
-    // media, what the post shows now where it does not.
     std::vector<LocalPostMediaItem> media;
-    // The checks on that content as of its last change.
     std::vector<domain::CheckResult> checks;
     std::string status;  // "draft", "approved" or "sending"
-    // Why the edit is a draft again, when it came back.
     std::optional<std::string> status_reason;
     std::string written_by;  // emails
     std::string written_at;
@@ -1033,10 +924,8 @@ struct LocalPost {
     std::optional<std::int64_t> client_id;  // for display only; nothing: the location has no client
     std::optional<std::string> client_name;
     std::string origin;  // "system" or "google"
-    // Ours: "draft", "approved", "sending", "sent", "unknown", "failed", "rejected" or "removed".
     std::string status;
     std::optional<std::string> status_reason;
-    // Google's, as last read: "processing", "scheduled", "live", "recurring" or "rejected".
     std::optional<std::string> google_state;
     std::optional<std::string> google_resource_name;
     std::optional<std::string> search_url;
@@ -1050,19 +939,13 @@ struct LocalPost {
     std::vector<std::int64_t> media_ids;
     std::optional<std::string> scheduled_time;
 
-    // What the post shows, in order: Google's copies once Google has the post, the uploads before.
     std::vector<LocalPostMediaItem> media;
-    // The checks on the content as of its last change; empty for a post made at Google.
     std::vector<domain::CheckResult> checks;
-    // The post this post was copied from (kept whatever becomes of the copy), and the posts copied
-    // from this one, newest first. Not content: nothing approves, sends or removes by them (D-098).
     std::optional<std::int64_t> copied_from_id;
     std::vector<LocalPostCopy> copies;
-    // The open edit of a post that is at Google, if it has one (D-099). The content above stays Google's.
     std::optional<LocalPostEdit> edit;
 
     std::optional<std::string> created_by;  // emails
-    // Who last edited the draft or, once Google accepted an edit of the post, who wrote that edit.
     std::optional<std::string> edited_by;
     std::optional<std::string> edited_at;
     std::optional<std::string> decided_by;  // who approved or rejected the draft

@@ -4,7 +4,7 @@
 // Every route states who may call it (Access) and names the action it
 // performs. Before a handler runs, the router asks the authorization hook
 // (architecture 4.5): the hook finds the signed-in user, refuses requests
-// that aren't allowed, and is the one place where roles will be added later.
+// that aren't allowed, and is the one place access is decided.
 #pragma once
 
 #include "core/mapped_file.hpp"
@@ -88,7 +88,7 @@ enum class Access {
 
 struct RouteInfo {
     Access access = Access::user;
-    // "<area>.<verb>", e.g. "reviews.list". What a role will later allow or deny.
+    // "<area>.<verb>", e.g. "reviews.list".
     std::string action;
     // The largest request body this route takes, in bytes; 0 is the server's
     // own limit (Router::kDefaultBodyLimit). Only a route that takes a file

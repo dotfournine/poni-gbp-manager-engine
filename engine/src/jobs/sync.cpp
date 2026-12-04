@@ -372,7 +372,7 @@ asio::awaitable<void> Sync::ingest_notification(std::string review_name) {
         co_return;
     }
     if (review.error().kind == ApiError::Kind::not_found) {
-        // Notified, then gone: deleted by its author or taken down by Google (spike B7).
+        // Notified, then gone: deleted by its author or taken down by Google.
         const bool marked = co_await db_.tx([location_id = location->id, review_id = name->review_id, now](pqxx::work& tx) {
             return repo::mark_review_removed(tx, location_id, review_id, repo::kSourceNotification, now);
         });

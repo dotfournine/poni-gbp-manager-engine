@@ -25,7 +25,7 @@ struct ContentSettings {
     // The only facts about the business the writer may rely on, as typed; empty for none.
     std::string business_facts;
     // One line the writer is given as the base of the style. Taking a voice
-    // template fills it with the template's label and description (D-080).
+    // template fills it with the template's label and description (D-107 point 12).
     std::string base_style;
     bool emoji_allowed = false;
     std::int64_t emoji_max = 0;
@@ -94,7 +94,7 @@ struct ReplySettings {
     bool auto_reply_enabled = false;
     // At most this many automatic replies in 24 hours, 1 to 1000.
     std::int64_t auto_reply_daily_cap = 100;
-    // This many drafts in a row with a failed reply check pause auto reply, 1 to 20 (D-076).
+    // This many drafts in a row with a failed reply check pause auto reply, 1 to 20 (D-110 point 2).
     std::int64_t auto_reply_pause_after_failures = 3;
 };
 BOOST_DESCRIBE_STRUCT(ReplySettings, (),

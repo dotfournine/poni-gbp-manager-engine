@@ -9,26 +9,11 @@
 //   reports.schedule  every few minutes: starts the report of every
 //                     schedule whose time has come.
 //
-// A ready report is sent by email (D-104): by a person, as often as they
-// like, to the location's recipients or some of them (send), and once by the
-// build itself where a person set the report's schedule to send by itself.
-// Each address gets its own email, one after another, and every address that
-// was tried gets its delivery row, sent or failed, once the last was tried.
-// No transaction is open while the emails go out.
-//
-// A report is withdrawn by a person's discard (D-104 point 6): "discarding"
-// and its archive's name on the row, the copy of its page to that name, the
-// delete of the original, then "discarded". Copy first: a step that fails
-// loses no page, and a later call finishes what an earlier one began.
-//
-// What is written outside the database is a report's page in the public
-// bucket, its archive there and the delete of the original, and its emails:
-// nothing here writes to Google Business Profile, and
-// the calls to the Performance API are GETs. A report is built without
-// visibility numbers when Google can't be asked and without a summary when
-// the model gives none; neither stops it. Without a public bucket no report
-// is started, none is built and none is sent, and a report with a page is
-// not discarded.
+// A ready report is sent by email by a person, or once by its schedule
+// (D-104 points 4 and 5), and withdrawn by a person's discard (D-104 point 6).
+// No transaction is open while the emails go out. Nothing here writes to
+// Google Business Profile. A report is built without visibility numbers when
+// Google can't be asked and without a summary when the model gives none.
 #pragma once
 
 #include "connectors/gbp/performance.hpp"
@@ -76,10 +61,9 @@ public:
     boost::asio::awaitable<repo::Result<model::Report>> send(std::int64_t report_id, std::optional<std::vector<std::string>> only,
                                                              audit::Actor actor);
 
-    // Withdraws a ready or failed report for good, for `actor`, a signed-in person: refused as
-    // repo::begin_discard refuses; then its page is copied to its archive name, the original is deleted only
-    // after that copy, and the report becomes "discarded". A copy or a delete that fails answers
-    // `storage_failed` and leaves the report "discarding": the next call starts again at the copy.
+    // Withdraws a ready or failed report for good, for `actor`, a signed-in person (repo::begin_discard,
+    // D-104 point 6). A copy or a delete that fails answers `storage_failed` and leaves the report
+    // "discarding": the next call starts again at the copy.
     boost::asio::awaitable<repo::Result<model::Report>> discard(std::int64_t report_id, audit::Actor actor);
 
     // Starts the reports that are due (repo::start_due_reports). Returns how many.

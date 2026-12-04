@@ -1,8 +1,7 @@
 // The reports part of the dashboard's API (FR-8, D-085, D-102, D-104, D-111):
-// a location's report settings with its report schedules (D-124), the list of
+// a location's report settings with its report schedules (D-111), the list of
 // reports, generating a location's report by hand, reading one, sending one by
-// email, discarding one. Paths, parameters and bodies are defined in
-// api/openapi.yaml; change that file first.
+// email, discarding one.
 //
 // Every route here needs a signed-in person. The engine serves no report's
 // page, to anyone: the page is an object in the public bucket, put there by
@@ -49,7 +48,7 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
     const std::string link_base = reporter.link_base();
     const auto settings_etag = [](const model::ReportSettings& settings) { return core::etag(repo::editable(settings)); };
 
-    // A location's report settings and its schedules (D-111, D-124): one document, replaced whole with If-Match (D-108).
+    // A location's report settings and its schedules (D-111): one document, replaced whole with If-Match (D-108).
     router.add(verb::get, "/api/locations/{id}/report-settings", {Access::user, "locations.read"},
                [api, settings_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);

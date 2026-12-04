@@ -22,7 +22,7 @@
 // The rule everything here protects: at most one PUT per approval, and no
 // PUT to a review while an earlier one is unconfirmed. "No reply visible on
 // Google" is never taken as permission to post again, because Google shows a
-// new reply only minutes after accepting it (spike B6). The open row in
+// new reply only minutes after accepting it. The open row in
 // reply_posts is what says "a reply may be on its way", and a unique index
 // allows one open row per review.
 #pragma once
@@ -81,16 +81,10 @@ Result<model::ReplyDraft> reject_draft(pqxx::transaction_base& tx, audit::Writer
 
 // ---- auto reply (D-069) --------------------------------------------------------
 
-// Called by the pipeline in the transaction that stored `draft_id`, for a
-// draft whose route is auto_reply. If a person switched auto reply on for
-// the location and this star rating, nothing is paused, the cap is not
-// reached and every other condition holds (see auto reply in
-// repo_posting.cpp), the draft becomes `scheduled` and the posting job is
-// enqueued for post_at: now plus the policy's random delay (`roll` in
-// [0, 1) picks the point in its range), moved into the posting window.
-// Otherwise the draft stays in the approval queue, with the reason unless
-// the switches simply don't ask for an auto reply here. True if it was
-// scheduled. The caller must hold the review's row lock.
+// Called by the pipeline in the transaction that stored `draft_id`, for a draft routed to auto_reply. If
+// auto_verdict allows it, the draft becomes `scheduled` for now plus the random delay (`roll` in [0, 1)),
+// moved into the posting window; otherwise it stays in the queue. True if scheduled. The caller holds
+// the review's row lock. See D-069, D-110.
 bool schedule_auto_reply(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePoint now, double roll);
 
 // A person takes a scheduled draft back: it waits in the approval queue
@@ -132,12 +126,8 @@ struct Claim {
 // refreshed it from Google), checks both kill switches, and then opens the
 // post and marks the draft `posting`. Anything else than `claimed` has
 // already been dealt with (the draft cancelled, superseded or returned to
-// the queue with the reason) and the caller must not post.
-//
-// A scheduled draft goes through the same checks and then through the
-// auto reply conditions again, as they are now: a switch flipped, a pause,
-// the cap or changed settings since it was scheduled stop it, and it goes to
-// the approval queue with the reason and an "approval needed" notification.
+// the queue with the reason) and the caller must not post. A scheduled draft
+// also goes through auto_verdict again, as things are now.
 Claim claim_post(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePoint now);
 
 // Google answered 200: the post and the draft become `posted`, in one transaction.

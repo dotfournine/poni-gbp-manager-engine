@@ -105,7 +105,7 @@ struct NewAnalysis {
 };
 
 // Stores the analysis and, when it found a language, updates reviews.language
-// (the analyzer replaces the guess made when the review was stored, D-044). Returns the stored row.
+// (the analyzer replaces the guess made when the review was stored, D-056 point 2). Returns the stored row.
 model::ReviewAnalysis store_analysis(pqxx::transaction_base& tx, const NewAnalysis& analysis, core::TimePoint now);
 
 struct NewDraft {

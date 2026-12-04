@@ -48,7 +48,7 @@ std::optional<domain::Day> day_of(const boost::json::object& date) {
     return sys_days{ymd};
 }
 
-// The query parameters are snake_case although the JSON is camelCase (spike B9).
+// The query parameters are snake_case although the JSON is camelCase.
 void add_date(boost::urls::url& url, std::string_view prefix, domain::Day day) {
     const year_month_day ymd{day};
     url.params().append({std::format("{}.year", prefix), std::to_string(static_cast<int>(ymd.year()))});

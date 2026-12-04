@@ -1,71 +1,14 @@
 // Outbound HTTP(S) client for the connectors. The interface keeps Beast and
 // OpenSSL inside client.cpp and lets tests replace the network with a fake.
 //
-// What the engine can do to the outside world is limited here, in code
-// (D-042, D-061, D-088, D-099, D-104). The engine changes a Google Business Profile
-// with four requests, each on the one address shape of the v4 API
-// (mybusiness.googleapis.com) that Google has for it:
-//
-//   PUT     .../accounts/{a}/locations/{l}/reviews/{r}/reply   a reply to a review
-//   POST    .../accounts/{a}/locations/{l}/localPosts          a new local post
-//   DELETE  .../accounts/{a}/locations/{l}/localPosts/{p}      that local post, and nothing else
-//   PATCH   .../accounts/{a}/locations/{l}/localPosts/{p}?updateMask=<fields>
-//                                                              an edit of that local post, in the fields named
-//
-// In its own public bucket at Cloud Storage (storage.googleapis.com) the
-// engine writes objects, and withdraws a report's page by copying it to its
-// archive name and deleting the original (D-104):
-//
-//   POST    /upload/storage/v1/b/{bucket}/o?uploadType=...     an upload, to any bucket
-//   POST    /storage/v1/b/{public}/o/r%2F{page}/rewriteTo/b/{public}/o/a%2F{archive}
-//                                                              the copy of a report's page to its archive
-//   DELETE  /storage/v1/b/{public}/o/r%2F{page}                that page, and nothing else
-//
-// where {public} is the configured public bucket, which the client is given
-// at its start: without one, neither the copy nor the delete is sent.
-//
-// What the client enforces, before a name is resolved: a PUT goes nowhere
-// but to a reply, a DELETE nowhere but to a local post or, at Cloud Storage,
-// a report's page in the public bucket, and a PATCH nowhere but to a local
-// post with its mask, on any host. A POST to the v4 host is refused unless it
-// is the create above or the read-only batchGetReviews, and a POST to Cloud
-// Storage unless it is an upload or the copy above. A POST to any other host
-// is not limited here: those are the engine's ordinary calls (OAuth tokens,
-// Pub/Sub, Gmail, the models), and that the engine sends no other POST to a
-// Google service is a rule for the code that calls this client (CLAUDE.md).
-//
-// An address that changes something is taken only as the engine itself
-// writes it: the ids are letters, digits, '-' and '_', and the address must
-// equal the one built from its own parts, so what is checked is what is
-// sent. Only the PATCH has a query, and it is one parameter: `updateMask=`
-// and one or more of six field names (summary, callToAction, event, offer,
-// media, languageCode), each once, joined by commas, with nothing encoded.
-// At Cloud Storage the copy and the delete are taken the same way: a
-// bucket's name as Cloud Storage has them, an object's name as a report's
-// page or archive is, the '/' of that name as %2F and nothing else encoded,
-// and no query.
-// No request names its host with other characters than letters,
-// digits, '.' and '-', carries a header that would change its method or its
-// host, or holds a line break in a header; a DELETE carries no body.
-//
-// To Apple's push service (D-097) the client sends one request and nothing
-// else, on either of its two hosts, over HTTP/2 (send_h2):
-//
-//   POST    https://api.push.apple.com/3/device/{token}     a notification to one device
-//
-// with the token in lower-case hex, and the address equal to the one built
-// from its parts, as for Google's writes.
-//
-// At Google's media hosts (googleusercontent.com and its subdomains) the
-// client takes one GET, a post's photo at its full size, for a copy (D-114):
-// https://lh<n>.googleusercontent.com/p/<id>=s0, with no token, its answer
-// read into a nameless file up to the caller's cap; nothing else goes there.
-//
-// Against the local mock of Google (PONI_GOOGLE_MOCK_URL, D-087) the callers
-// still address Google; this client sends what the mock stands in for to the
-// mock instead, and refuses every other Google address. The rules above are
-// checked on the Google address, before it is changed, so a write is the
-// same write in both modes.
+// What the engine can do to the outside world is limited here, in code, before
+// a name is resolved (D-042, D-088, D-097, D-099, D-104, D-106, D-109,
+// D-114): each allowed address is one predicate below, and why_refused combines
+// them. An address that changes something is taken only as the engine writes
+// it, equal to the one built from its parts. A POST to a host without a rule
+// here (OAuth tokens, Pub/Sub, Gmail, the models) is the caller's rule (CLAUDE.md).
+// Against the mock (D-087) the rules are checked on the Google address first,
+// so a write is the same write in both modes.
 #pragma once
 
 #include "core/mapped_file.hpp"
@@ -113,10 +56,7 @@ inline constexpr std::array<std::string_view, 6> kLocalPostUpdateFields{"summary
 // True for the only address a PATCH may go to, one local post with the
 // fields an edit changes (D-099):
 // https://mybusiness.googleapis.com/v4/accounts/{a}/locations/{l}/localPosts/{p}?updateMask=<names>
-// where <names> is one or more of kLocalPostUpdateFields, each at most once,
-// joined by commas. It is the one
-// address with a query that changes something, and the query is that one
-// parameter, written exactly so.
+// where <names> is one or more of kLocalPostUpdateFields, each at most once, joined by commas.
 bool is_local_post_update_url(const boost::urls::url& url);
 
 // True for GBP's read that travels as a POST:
@@ -177,9 +117,8 @@ bool is_storage_upload_url(const boost::urls::url& url);
 // True for the only copy the client sends Cloud Storage, a report's page to
 // its archive name with the same extension, both in `public_bucket` (D-104):
 // https://storage.googleapis.com/storage/v1/b/{public_bucket}/o/r%2F{token}.{ext}/rewriteTo/b/{public_bucket}/o/a%2F{token}.{ext}
-// The names' shape is storage::is_report_page and storage::is_report_archive,
-// held here a second time on purpose: what a store accepts may be widened,
-// what goes out may not follow it. Nothing with an empty `public_bucket`.
+// The names' shape is storage's, held here a second time on purpose (as
+// kLocalPostUpdateFields). Nothing with an empty `public_bucket`.
 bool is_report_page_copy_url(const boost::urls::url& url, std::string_view public_bucket);
 
 // True for the only DELETE the client sends Cloud Storage, a report's page

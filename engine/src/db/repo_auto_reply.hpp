@@ -1,4 +1,4 @@
-// Auto reply's own state (D-072, D-110): the pauses the engine puts on
+// Auto reply's own state (D-110): the pauses the engine puts on
 // itself, how a person lifts them, and the list of what was posted without a
 // person. A location's auto reply is served on the location (repo_catalog). Blocking calls on a
 // transaction the caller owns: run them through Database::run.
@@ -33,9 +33,9 @@ inline constexpr std::string_view kPausePostUnconfirmed = "post_unconfirmed";
 inline constexpr std::string_view kPausePostRefused = "post_refused";
 
 // How many drafts in a row with a failed reply check pause auto reply at a
-// location is the location's own reply setting (auto_reply_pause_after_failures, D-076).
+// location is the location's own reply setting (auto_reply_pause_after_failures, D-110 point 2).
 
-// What decides and starts a post no person approved, as the audit log names it (architecture 4.1, step 5).
+// What decides and starts a post no person approved, as the audit log names it (architecture 4.1, step 4).
 inline audit::Actor auto_reply() { return audit::Actor::system("auto-reply"); }
 
 // The daily cap counts the automatic replies of the last 24 hours.
@@ -58,7 +58,7 @@ model::AutoReplyStatus resume_all_auto_reply(pqxx::transaction_base& tx, audit::
 // ---- the engine pauses itself -----------------------------------------------------
 
 // Pauses auto reply at the location, or without one at every location at
-// once (D-072), and raises a system-problem notification. False if it was
+// once (D-110), and raises a system-problem notification. False if it was
 // paused already. Drafts already scheduled are stopped when their job
 // claims them.
 bool pause_auto_reply(pqxx::transaction_base& tx, std::optional<std::int64_t> location_id, std::string_view reason,

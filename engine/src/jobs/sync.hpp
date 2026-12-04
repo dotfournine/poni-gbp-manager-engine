@@ -6,18 +6,16 @@
 //   poll           every minute: one batchGetReviews call per account covers
 //                  every location whose poll is due, newest first, and stops
 //                  at the first page that holds nothing new. The main path.
-//   full sync      per location, on linking and then every hour or so: lists
-//                  every review, then checks our store against the list.
-//                  Catches what the poll can't see (a reply added outside the
-//                  system doesn't move a review's updateTime) and reviews
+//   full sync      per location, when it is switched on and then every hour or
+//                  so: lists every review, then checks our store against the
+//                  list. Catches what the poll can't see (a reply added outside
+//                  the system doesn't move a review's updateTime) and reviews
 //                  that vanished.
 //   notification   a Pub/Sub message names a review; it is fetched and stored.
-//                  A second source: the first notification measured took 15
-//                  minutes (spike B7).
+//                  A second source: a notification can take 15 minutes.
 //
 // A review is marked removed only when Google answers NOT_FOUND for that
-// review; a list that merely lacks it is never enough (and Google's
-// totalReviewCount is not trusted either, spike B4).
+// review (D-037).
 #pragma once
 
 #include "connectors/gbp/reader.hpp"
@@ -52,7 +50,7 @@ struct SyncOptions {
     // How often the poll job runs; it polls the locations that are due
     // (locations.next_review_poll_at).
     std::chrono::seconds poll_tick{60};
-    // How long after its last poll, or its last failed poll, a location is due again (D-112).
+    // How long after its last poll, or its last failed poll, a location is due again (D-037 point 5).
     std::chrono::seconds review_poll_interval{120};
     std::chrono::seconds full_sync_interval{3600};
     std::chrono::seconds notification_pull_interval{30};

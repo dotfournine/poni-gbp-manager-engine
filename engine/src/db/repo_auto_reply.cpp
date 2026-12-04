@@ -15,7 +15,7 @@ namespace {
 
 using OptString = std::optional<std::string>;
 
-// A pause is on one location, or on every location at once (D-072): the same
+// A pause is on one location, or on every location at once (D-110): the same
 // columns, in the location's row or in the one row of system_settings.
 struct PauseScope {
     // $1 of every statement about the pause; nothing: every location.

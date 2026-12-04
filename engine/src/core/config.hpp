@@ -36,7 +36,7 @@ struct LlmProvider {
     // The endpoint up to and including the version segment: the engine posts
     // to {base_url}/chat/completions, or to {base_url}/messages when the
     // protocol is anthropic. DashScope keys only work in their own region
-    // (D-010).
+    // (D-059 point 1).
     std::string base_url;
     // Comes from the environment; never logged.
     std::string api_key;
@@ -78,11 +78,9 @@ struct Config {
     // Eight keep up with the design point of 10,000 reviews a day, and run a go-live test eight cases at a time.
     unsigned job_workers = 8;
     std::chrono::milliseconds job_poll_interval{1000};
-    // A running job whose lock is older than this is handed to another worker,
-    // so it must be longer than the longest job: a go-live case can take 30
-    // minutes at the defaults (3 repeats x 2 calls x 3 attempts x 60 s, and
-    // the judge at 240 s x 3), and it must stay shorter than the 45 minutes
-    // after which a go-live test without progress is ended (kGoLiveStalledAfter).
+    // Longer than the longest job (a go-live case: 3 repeats x 2 calls x 3 x 60 s,
+    // plus the judge at 240 s x 3, about 30 minutes) and shorter than
+    // kGoLiveStalledAfter (45 minutes).
     std::chrono::seconds job_lock_timeout{2400};
     std::chrono::seconds heartbeat_interval{300};
     // Succeeded jobs are deleted after this many days.
@@ -101,7 +99,7 @@ struct Config {
     // flags and the Google redirect addresses ({public_url}/api/auth/google/callback).
     std::string public_url = "http://localhost:5173";
     // Only Google Workspace accounts of this domain may sign in (D-033,
-    // D-053).
+    // D-033 point 2).
     std::string signin_domain = "heyponi.com";
     // OAuth web client for dashboard sign-in. Empty: Google sign-in is off.
     std::string signin_oauth_client_id;
@@ -121,10 +119,9 @@ struct Config {
 
     // ---- Google Business Profile ----
 
-    // The Google OAuth client (a web client) through which the GBP managing
-    // account and the sending mailbox are connected on the dashboard's status
-    // page (D-079). Its redirect addresses must include
-    // <PONI_PUBLIC_URL>/api/connections/gbp/callback and .../gmail/callback.
+    // The Google OAuth client (a web client) through which the three accounts
+    // are connected on the dashboard's status page (D-079, D-106). Its redirect
+    // addresses must include <PONI_PUBLIC_URL>/api/connections/{gbp,gmail,workspace}/callback.
     std::string connections_oauth_client_id;
     std::string connections_oauth_client_secret;
     // PONI_GOOGLE_PLACES_API_KEY: a Google Maps Platform key restricted to the
@@ -135,20 +132,18 @@ struct Config {
     std::chrono::seconds location_discovery_interval{900};
     // How often the review poll job runs; it polls the locations whose poll is due.
     std::chrono::seconds review_poll_tick{60};
-    // How long after its last poll a location's reviews are polled again, for every location (D-112).
+    // How long after its last poll a location's reviews are polled again, for every location (D-037 point 5).
     std::chrono::seconds review_poll_interval{120};
     std::chrono::seconds review_full_sync_interval{3600};
     // How often the staff check reads the Workspace directory's list (D-106 point 4).
     std::chrono::seconds staff_check_interval{300};
-    // The Workspace's organizational unit of role accounts, a full path such as "/Role Accounts" (D-115): an account in
+    // The Workspace's organizational unit of role accounts, a full path such as "/Role Accounts" (D-106): an account in
     // it or in a unit under it is never offered or taken as an escalation's assignee. Unset: there are none.
     std::optional<std::string> directory_role_account_ou;
-    // Development only (D-087): the address of `poni-tools mock-google` on
-    // this machine, "http://127.0.0.1:8090". Set, the engine sends every call
-    // it makes to Google Business Profile, Google's token endpoint, the
-    // Performance API, Gmail and Google Places to the mock instead, refuses to talk to any
-    // other Google service, and only starts against a database marked as a
-    // mock database. Empty: Google, as in production.
+    // Development only (D-087): the loopback address of `poni-tools mock-google`,
+    // "http://127.0.0.1:8090". Set, the Google hosts the mock stands in for are
+    // sent to it (http::google_mock_address), every other Google address is
+    // refused, and only a database marked as a mock's is accepted.
     std::string google_mock_url;
     bool google_mock() const { return !google_mock_url.empty(); }
 
@@ -194,10 +189,8 @@ struct Config {
     // folder instead, for development. Empty: no report is built and no photo
     // or video can be uploaded for a post.
     std::string public_bucket;
-    // A value of public_bucket with a slash in it ("/tmp/poni-public",
-    // "./public") is a folder; any other names a bucket.
     bool public_bucket_is_folder() const { return public_bucket.contains('/'); }
-    // Development only (D-105): the address a local file server serves the
+    // Development only (D-104 point 15): the address a local file server serves the
     // folder of public_bucket at, "http://127.0.0.1:8088", so that the
     // dashboard can show a report's page. Only with a folder, on a loopback
     // address, and not with an https public_url. Empty: an object's address
@@ -206,9 +199,7 @@ struct Config {
 
     // ---- push to the phone app (D-097) ----
 
-    // PONI_APNS_ENVIRONMENT, PONI_APNS_KEY, PONI_APNS_KEY_ID, PONI_APNS_TEAM_ID
-    // and PONI_APNS_BUNDLE_ID, all or none. None: nothing is pushed, and a
-    // push rule is refused.
+    // PONI_APNS_*, all or none. None: nothing is pushed, and a push rule is refused.
     std::optional<ApnsSettings> apns;
 };
 

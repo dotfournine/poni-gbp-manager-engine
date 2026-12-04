@@ -37,7 +37,7 @@ struct DirectoryUser {
     std::string org_unit_path;        // Google's orgUnitPath, "/" for the top; empty when Google names none
 
     // In the unit that holds the Workspace's role accounts (PONI_DIRECTORY_ROLE_ACCOUNT_OU), or in one under it: a
-    // shared mailbox or the like, never offered or taken as an escalation's assignee (D-115). Nobody without that unit.
+    // shared mailbox or the like, never offered or taken as an escalation's assignee (D-106). Nobody without that unit.
     bool role_account(const std::optional<std::string>& role_account_unit) const {
         return role_account_unit && in_unit(org_unit_path, *role_account_unit);
     }

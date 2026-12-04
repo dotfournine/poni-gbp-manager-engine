@@ -1,6 +1,6 @@
 // Connecting the three Google accounts the engine works with, from the
 // dashboard (D-079): the GBP managing account, whose token reads reviews
-// and posts replies (D-043), the mailbox notifications are sent from
+// and posts replies (D-100 point 5), the mailbox notifications are sent from
 // (D-066), and an administrator of the Workspace, whose token reads the
 // directory's list of users and nothing else (D-106 point 2).
 //
@@ -63,12 +63,8 @@ notify::MailboxAddress stored_mailbox_address(db::Database& db);
 
 class ConnectService {
 public:
-    // Reads the public address (the OAuth client must list <public_url>/api/connections/gbp/callback,
-    // .../gmail/callback and .../workspace/callback among its redirect addresses), the OAuth client the
-    // three accounts sign in through (PONI_CONNECTIONS_OAUTH_CLIENT_ID and _SECRET), the key (without
-    // PONI_SECRET_KEY a token can't be encrypted, so nothing can be connected), the sign-in domain (the
-    // only ones "workspace" accepts an address of), the session lifetime and the Google mock (its consent
-    // page instead of Google's, D-087) from `config`, which must outlive the service.
+    // Reads the public address, the connections' OAuth client, the key, the sign-in domain, the
+    // session lifetime and the Google mock (D-087) from `config`, which must outlive the service.
     ConnectService(db::Database& db, const core::Clock& clock, Client& http, core::RateLimiter& limiter, const core::Config& config,
                    OnConnected on_connected);
 

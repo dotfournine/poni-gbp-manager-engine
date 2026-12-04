@@ -136,7 +136,7 @@ Result<model::Escalation> assign_escalation(pqxx::transaction_base& tx, audit::W
         if (assignee.empty() || assignee[0][0].as<std::string>() != "active") {
             return conflict("user_not_found", "There is no such user, or the user is disabled.");
         }
-        // A role account is no person (D-115); the staff check marks one from the directory's organizational unit.
+        // A role account is no person (D-106); the staff check marks one from the directory's organizational unit.
         if (assignee[0][1].as<bool>()) return conflict("user_role_account", "The user is a role account, not a person.");
     }
     if (before == assignee_id) {

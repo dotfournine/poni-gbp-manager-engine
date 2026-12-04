@@ -51,9 +51,7 @@ std::expected<std::optional<google::OAuthCredentials>, std::string> load_oauth_c
                                                                                            const core::SecretBox& box,
                                                                                            std::string_view name);
 
-// The GBP managing account's OAuth client and refresh token, encrypted with
-// `box`. Loading returns nothing if none is stored, and an error message if
-// the stored value can't be read with this key.
+// The same for the GBP managing account ("gbp"), saved without an address.
 void save_gbp_credentials(pqxx::transaction_base& tx, const core::SecretBox& box,
                           const google::OAuthCredentials& credentials, core::TimePoint now);
 std::expected<std::optional<google::OAuthCredentials>, std::string> load_gbp_credentials(pqxx::transaction_base& tx,
@@ -125,10 +123,6 @@ struct SessionUser {
     std::optional<std::string> csrf_token;
 };
 
-// The session's user if a session of this kind exists, hasn't expired, was
-// used within its kind's idle limit and belongs to an active user. Also notes
-// that it was just used. The caller says the kind from how the token came (a
-// cookie: browser; a bearer token: app), so neither is taken for the other.
 // The condition, in SQL, that the session `s` of the user `u` has not
 // ended: of its kind, not expired, used within its kind's idle limit, of an
 // active user. The arguments are the numbers of the parameters that hold
@@ -136,6 +130,10 @@ struct SessionUser {
 // session's life is written in SQL, for find_session and for push.
 std::string live_session_sql(int now, int idle_cutoff, int kind);
 
+// The session's user if a session of this kind exists, hasn't expired, was
+// used within its kind's idle limit and belongs to an active user. Also notes
+// that it was just used. The caller says the kind from how the token came (a
+// cookie: browser; a bearer token: app), so neither is taken for the other.
 std::optional<SessionUser> find_session(pqxx::transaction_base& tx, std::string_view token_hash, domain::SessionKind kind,
                                         core::TimePoint now, const domain::SessionLifetimes& lifetimes);
 

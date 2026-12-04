@@ -1,6 +1,6 @@
 // The engine's check at start that the database has exactly the migrations in
 // engine/migrations/ (D-079). The files are NNNN_name.sql, starting with
-// 0001_baseline.sql (D-091 point 10); `poni-tools migrate` applies them and
+// 0001_baseline.sql (D-117 point 5); `poni-tools migrate` applies them and
 // records each in schema_migrations with the SHA-256 of its bytes. The engine
 // applies none.
 #pragma once

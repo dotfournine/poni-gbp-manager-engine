@@ -28,8 +28,7 @@ void record(pqxx::transaction_base& tx, const Actor& actor, const Entry& entry, 
         return v.is_null() ? std::nullopt : std::optional(boost::json::serialize(v));
     };
     // The kinds are those of AuditEntry.location_id (api/openapi.yaml) and of
-    // the check in 0009_audit_location.sql, but report_share_link: its table is
-    // gone (D-104), and nothing writes such an entry any more.
+    // audit_log_location_check (0001_baseline.sql).
     tx.exec(
           R"sql(
         INSERT INTO audit_log (occurred_at, actor_type, actor_user_id, actor, action, object_type, object_id,

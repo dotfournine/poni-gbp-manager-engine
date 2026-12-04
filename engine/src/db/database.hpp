@@ -1,4 +1,4 @@
-// PostgreSQL access (D-014). libpqxx is blocking, so every database call runs
+// PostgreSQL access (D-001 point 2). libpqxx is blocking, so every database call runs
 // on a dedicated thread pool and the calling coroutine resumes on its own
 // executor when the call returns. Nearly every call is one transaction:
 //

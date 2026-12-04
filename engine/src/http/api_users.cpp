@@ -1,12 +1,10 @@
 // The users part of the dashboard's API: the list of users, and a person of
 // the Workspace directory found and made a user before their first sign-in,
-// so that they can be assigned an escalation (D-106 point 8). Paths,
-// parameters and bodies are defined in api/openapi.yaml; change that file
-// first.
+// so that they can be assigned an escalation (D-106 point 8).
 //
 // Both directory routes read the connector's one GET, the list of users, and
 // write nothing at Google. Neither offers nor makes a user of a role account,
-// an account in the Workspace's role accounts' unit (D-115). A user is made from the list's own entry for the
+// an account in the Workspace's role accounts' unit (D-106). A user is made from the list's own entry for the
 // id the request names: nothing about the person is taken from the request.
 // Nothing here writes a user's status (the staff check alone does).
 

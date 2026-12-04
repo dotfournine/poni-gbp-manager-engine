@@ -1,4 +1,4 @@
-// An industry profile (FR-3, D-023): the topics and item types the analyzer
+// An industry profile (FR-3, D-078 point 10): the topics and item types the analyzer
 // may use and the severity flags it may raise. The structs match the schemas in api/openapi.yaml.
 #pragma once
 
@@ -21,7 +21,7 @@ struct ItemType {
     std::string id;
     std::string description;
     // True: an item of this type is a staff member a reviewer named. A
-    // report lists such items as people, not as items (D-086). The analyzer
+    // report lists such items as people, not as items (D-085 point 12). The analyzer
     // is not told it, so it is in no prompt and no fingerprint. Absent in
     // most profiles, which is false.
     std::optional<bool> person;

@@ -1,10 +1,9 @@
 // The dashboard's API for the approval queue (edit,
 // regenerate, approve, reject a draft), escalations, notification rules and
-// the delivery log, and the posting and sending switches. Paths, parameters
-// and bodies are defined in api/openapi.yaml; change that file first.
+// the delivery log, and the posting and sending switches.
 //
-// Approving a draft is the only way a reply reaches Google, and all it does
-// here is mark the draft and enqueue the posting job (jobs/posting.hpp).
+// A person's approval here, or auto reply (D-062, D-069), enqueues the posting
+// job (jobs/posting.hpp); nothing here writes to Google itself.
 
 #include "core/etag.hpp"
 #include "core/text.hpp"
@@ -96,8 +95,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                                             draft_etag);
                });
 
-    // The one request that leads to a write on Google. It names its own
-    // action, so a role can later allow reading drafts without approving them.
+    // Enqueues the reply's PUT to Google (D-062).
     router.add(verb::post, "/api/reply-drafts/{id}/approve", {Access::user, "reply_drafts.approve"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
@@ -234,7 +232,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                                             rule_etag);
                });
 
-    // Our own row, not anything on Google: the engine never deletes there.
+    // Our own row only, nothing at Google.
     router.add(verb::delete_, "/api/notification-rules/{id}", {Access::user, "notification_rules.delete"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);

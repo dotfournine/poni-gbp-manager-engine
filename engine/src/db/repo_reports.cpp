@@ -470,7 +470,7 @@ model::ReportSchedule schedule_by_id(pqxx::transaction_base& tx, std::int64_t id
 
 // The order a save takes its locks in, which current_report_settings_etag takes too: the report_settings row, then
 // the schedules in id order, as the scheduler's tick locks them. Not the location's row: the tick holds schedules and
-// then needs FOR KEY SHARE on the location for what it inserts, so FOR UPDATE there would deadlock with it (D-124).
+// then needs FOR KEY SHARE on the location for what it inserts, so FOR UPDATE there would deadlock with it (D-111).
 bool lock_report_settings(pqxx::transaction_base& tx, std::int64_t location_id) {
     if (tx.exec("SELECT 1 FROM report_settings WHERE location_id = $1 FOR UPDATE", pqxx::params{location_id}).empty()) return false;
     tx.exec("SELECT id FROM report_schedules WHERE location_id = $1 ORDER BY id FOR UPDATE", pqxx::params{location_id});

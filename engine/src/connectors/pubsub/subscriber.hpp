@@ -1,4 +1,4 @@
-// Cloud Pub/Sub over REST (D-012): pull and acknowledge, nothing else.
+// Cloud Pub/Sub over REST (D-037 point 4): pull and acknowledge, nothing else.
 // GBP publishes a small message when a review is created or updated; the
 // message only names the review, which is then fetched through gbp::Reader.
 #pragma once

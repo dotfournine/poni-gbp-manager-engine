@@ -2,7 +2,7 @@
 // file (the ISO base media format: boxes of a length and a four-letter
 // type), how long it runs and its size in pixels. No I/O, no video library:
 // the engine stores a post's video exactly as it was uploaded (D-088 point
-// 9, D-090) and only has to know whether Google will take it. Nothing here
+// 9, D-101 point 6) and only has to know whether Google will take it. Nothing here
 // decodes a frame or looks at a codec.
 //
 // The bytes are untrusted. No box is believed to be longer than the bytes

@@ -59,7 +59,7 @@ struct RealReview {
     int stars = 0;
 };
 
-// The location's own recent praise (D-075): its newest 4 and 5 star reviews
+// The location's own recent praise (D-074 point 10): its newest 4 and 5 star reviews
 // with text. One without text never auto replies (D-110), so it tests nothing.
 std::vector<RealReview> real_reviews(pqxx::transaction_base& tx, std::int64_t location_id) {
     std::vector<RealReview> out;
@@ -99,8 +99,7 @@ void lock_location_no_key(pqxx::transaction_base& tx, std::int64_t location_id) 
     tx.exec("SELECT 1 FROM locations WHERE id = $1 FOR NO KEY UPDATE", pqxx::params{location_id});
 }
 
-// Ends a running test, and says whether it did. The engine's own act: only a
-// pass opens the gate, and a pass switches nothing on.
+// Ends a running test, and says whether it did.
 bool end_test(pqxx::transaction_base& tx, std::int64_t test_id, std::string_view status, const std::string& summary, core::TimePoint now) {
     const auto rows = tx.exec("UPDATE go_live_tests SET status = $2, summary = $3, finished_at = $4::timestamptz "
                               "WHERE id = $1 AND status = 'running' RETURNING fingerprint, location_id",
@@ -122,7 +121,7 @@ std::string plural(std::int64_t n, std::string_view one, std::string_view many) 
     return std::format("{} {}", n, n == 1 ? one : many);
 }
 
-// What the location's own reviews added to the test, for the summary (D-075).
+// What the location's own reviews added to the test, for the summary (D-074 point 10).
 std::string real_words(std::int64_t real) {
     if (real == 0) return "No real reviews were tested: the location has no reviews with 4 or 5 stars yet.";
     return std::format("{} of the location's own reviews were among the cases.", real);
@@ -222,7 +221,7 @@ void restart(pqxx::transaction_base& tx, std::int64_t old_test, std::int64_t loc
                   now);
 }
 
-// The status of the setup's configuration from the location's own tests of it (D-126, rule 3).
+// The status of the setup's configuration from the location's own tests of it (D-126 point 1).
 GoLiveStatus status_of(pqxx::transaction_base& tx, const GoLiveSetup& setup) {
     GoLiveStatus out{.status = std::string(domain::kGoLivePending), .reason = {}, .fingerprint = setup.fingerprint.hash, .pass_test_id = {}};
     std::optional<std::string> newest;
@@ -247,14 +246,14 @@ GoLiveStatus status_of(pqxx::transaction_base& tx, const GoLiveSetup& setup) {
         }
     }
     if (newest == domain::kTestRunning) {
-        // Before a pass: no pass counts while a newer test of the same configuration runs (the owner's decision, D-126).
+        // Before a pass: no pass counts while a newer test of the same configuration runs (D-126 point 4).
         out.status = domain::kGoLiveRunning;
         out.reason = "The go-live test of this location's configuration is still running.";
     } else if (pass) {
         out.status = domain::kGoLivePassed;
         out.pass_test_id = pass;
     } else if (failed && !narrower) {
-        // A failure newer than any pass; inconclusive or cancelled tests after it leave it standing (D-077 point 1).
+        // A failure newer than any pass; inconclusive or cancelled tests after it leave it standing (D-074 point 11).
         out.status = domain::kGoLiveFailed;
         out.reason = "This location's configuration failed its go-live test.";
     } else if (narrower) {
@@ -537,11 +536,9 @@ std::size_t end_stalled_go_live_tests(pqxx::transaction_base& tx, std::chrono::s
         locations.push_back(row[0].as<std::int64_t>());
     }
     if (locations.empty()) return 0;
-    // The locations first, in id order. A location that another transaction holds (discovery, a case finishing,
-    // a person's start, save or switch) is skipped, and the sweep ends its stalled test the next time it runs
-    // (every 5 minutes): it never waits on a location row, so it cannot deadlock with discovery, which locks in
-    // Google's order. Then the tests again: a case that finished meanwhile is not ended for want of progress,
-    // nor settled from an old count.
+    // The locations first, in id order, skipping one another transaction holds (the next sweep gets it): never
+    // waiting on a location row, the sweep cannot deadlock with discovery, which locks in Google's order. Then
+    // the tests again, so a case that finished meanwhile is seen.
     std::vector<std::int64_t> held;
     for (const auto& row : tx.exec("SELECT id FROM locations WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint) "
                                    "ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",

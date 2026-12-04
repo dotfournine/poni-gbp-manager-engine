@@ -396,7 +396,7 @@ std::string render_report(const ReportData& data) {
         out += "</div></section>\n";
     }
 
-    // ---- employee recognition (D-086) ----
+    // ---- employee recognition (D-085 point 12) ----
     if (has("employee_recognition") && data.staff) {
         const auto& staff = *data.staff;
         out += "<section><h2>Employee recognition</h2>\n";

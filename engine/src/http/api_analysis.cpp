@@ -1,7 +1,6 @@
 // The dashboard's API for drafts and re-analysis of a
 // review, the knowledge base (read-only, D-078), a location's content and reply
-// settings (D-107), the pipeline settings, and LLM usage. Paths, parameters and bodies are
-// defined in api/openapi.yaml; change that file first.
+// settings (D-107), the pipeline settings, and LLM usage.
 
 #include "core/etag.hpp"
 #include "core/json.hpp"

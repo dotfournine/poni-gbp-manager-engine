@@ -1,8 +1,7 @@
 // The dashboard's API for auto reply's own state (D-110): the global pause,
 // how a person lifts the pauses, the list of what was posted without a
 // person, and taking a scheduled reply back. A location's auto reply is
-// served on the location (Location::auto_reply). Paths, parameters and bodies are
-// defined in api/openapi.yaml; change that file first.
+// served on the location (Location::auto_reply).
 //
 // Nothing here posts, and nothing here switches auto reply on: that is a
 // person's save of the location's reply settings (repo::replace_reply_settings).

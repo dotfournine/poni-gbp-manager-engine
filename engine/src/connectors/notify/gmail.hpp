@@ -1,4 +1,4 @@
-// The email channel, through the Gmail API (D-026): users.messages.send as
+// The email channel, through the Gmail API (D-066 point 1): users.messages.send as
 // the sending mailbox, with an OAuth token that has the gmail.send scope and
 // nothing else. The token is stored encrypted like the GBP one
 // (connected on the dashboard's status page, D-079), and the mailbox is the

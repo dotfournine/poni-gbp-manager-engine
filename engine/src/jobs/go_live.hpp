@@ -1,4 +1,4 @@
-// The go-live test as jobs (D-074, D-075): one job per case of a test.
+// The go-live test as jobs (D-074): one job per case of a test.
 //
 //   golive.case   runs one case with the location's real configuration, as
 //                 often as the test says: analyzer call, writer call, reply

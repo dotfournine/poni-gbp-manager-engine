@@ -313,7 +313,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
     if (regeneration) input.staff_instructions = regeneration->instructions;
 
     std::optional<domain::GeneratorAnswer> answer;
-    // The writer's temperature is a reply setting (D-074), so a location may have its own: it is in the setup.
+    // The writer's temperature is a reply setting (D-107), so a location may have its own: it is in the setup.
     auto request = writer_request(setup, input, {.review_id = review_id, .go_live_test_id = {}});
     const auto result = co_await ask(std::move(request));
     if (!result) {
@@ -386,7 +386,7 @@ asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext&
     const bool stored = co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
         const auto id = repo::store_draft_if_wanted(tx, draft, std::nullopt, now);
         if (!id) return false;
-        // Checks that keep failing pause auto reply at the location (D-072).
+        // Checks that keep failing pause auto reply at the location (D-110).
         if (failed_a_check) repo::pause_if_checks_keep_failing(tx, setup.location_id, now);
         // The second way a reply gets on its way to Google (D-069): the
         // policy routed this draft to auto reply, and a person switched

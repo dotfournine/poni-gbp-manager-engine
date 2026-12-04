@@ -1,17 +1,5 @@
-// The local posts part of the dashboard's API (FR-14, D-088): the posts a
-// business publishes on its Google Business Profile. Paths, parameters and
-// bodies are defined in api/openapi.yaml; change that file first.
-//
-// Every route here needs a signed-in person. A post reaches Google in one
-// way: the approval of a signed-in person, which carries the content that
-// person read (D-088 point 3). A post that is at Google is changed there in
-// one way too: the approval of an edit of it, which carries the edit's
-// content as that person read it (D-099).
-//
-// The last three routes are the help with writing one (D-088 point 11): what
-// customers praised lately, from the stored analysis, and the model's ideas
-// and texts, which are asked for by a person, stored nowhere and published
-// by nothing.
+// The local posts part of the dashboard's API (FR-14, D-088, D-099). The last
+// three routes are the help with writing one (D-088 point 11).
 
 #include "connectors/google/media.hpp"
 #include "connectors/storage/store.hpp"
@@ -234,7 +222,6 @@ asio::awaitable<Response> refresh_post(const Api& api, const Request& request, s
 
 void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore* public_store, jobs::PostAdvisor& advisor,
                            google::MediaDownloader& media, jobs::LocalPosts& local_posts) {
-    // Where an uploaded photo is read from: the public bucket's address.
     // Where an uploaded photo of a local post is read from; empty without the bucket.
     const std::string media_base = public_store ? public_store->base_url() : std::string{};
 
@@ -393,12 +380,8 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    }), 202);
                });
 
-    // A photo or a video for posts: the body is the file. It goes into the public bucket exactly as
-    // it was uploaded, under a name nobody can guess, because Google takes a post's media only from
-    // a public address (D-088 point 9, D-090). The route's own body limit is the largest video
-    // Google takes; a photo's own limit is checked below. The server has put the file on disk
-    // (request.file, D-101): it is read through its mapping and sent to the bucket from there.
-    // A post with several files uploads them one by one, each with a request of its own.
+    // A photo or a video for posts, one file per request, stored exactly as uploaded under a name
+    // nobody can guess: Google takes a post's media only from a public address (D-088 point 9, D-101).
     router.add(verb::post, "/api/local-post-media", {Access::user, "local_posts.upload_media", domain::kVideoMaxBytes},
                [api, public_store](Request& request) -> asio::awaitable<Response> {
                    if (api.options.google_mock) co_return unavailable();

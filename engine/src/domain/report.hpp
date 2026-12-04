@@ -202,7 +202,7 @@ struct Highlight {
 };
 BOOST_DESCRIBE_STRUCT(Highlight, (), (rating, day, reviewer_name, reviewer_photo_url, text))
 
-// A staff member named in reviews (D-086): a name as a reviewer wrote it.
+// A staff member named in reviews (D-085 point 12): a name as a reviewer wrote it.
 struct StaffMention {
     // Equal counts share a rank: 1, 1, 3.
     int rank = 0;
@@ -230,9 +230,7 @@ struct Keywords {
 BOOST_DESCRIBE_STRUCT(Keywords, (), (month, items))
 
 struct ReportData {
-    // 2: has `staff` (D-086). A report stored before it loads with none.
-    // 3: one location's (D-102): no list of locations, and no location in a highlight or a staff row.
-    // 4: has `sections`.
+    // Raised when the stored shape changes.
     int version = 4;
     std::int64_t location_id = 0;
     std::string location_title;
@@ -254,8 +252,7 @@ struct ReportData {
     std::vector<Ranked> topics_complained;
     std::vector<Ranked> items_praised;
     std::vector<Ranked> items_complained;
-    // Nothing when the location's industry has no item type for people, and in
-    // reports built before the section existed.
+    // Nothing when the location's industry has no item type for people.
     std::optional<StaffRecognition> staff;
     std::vector<Highlight> highlights_best;
     std::vector<Highlight> highlights_worst;
@@ -289,7 +286,7 @@ std::vector<Ranked> ranked(const std::map<std::string, Ranked>& counted, std::si
 // posts. A review counts once for a topic or an item and a polarity, however
 // often it names it; items are told apart by their name in lower case. A
 // topic without a label is shown by its id. Items of a person type are
-// counted nowhere: a report lists people apart (D-086), and the help with
+// counted nowhere: a report lists people apart (D-085 point 12), and the help with
 // posts names nobody.
 class MentionCounter {
 public:

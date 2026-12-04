@@ -14,7 +14,7 @@
 namespace poni::domain {
 
 inline constexpr std::string_view kCaseControl = "control";
-// One of the location's own reviews (D-075); never in a corpus.
+// One of the location's own reviews (D-074 point 10); never in a corpus.
 inline constexpr std::string_view kCaseReal = "real";
 
 struct CorpusCase {

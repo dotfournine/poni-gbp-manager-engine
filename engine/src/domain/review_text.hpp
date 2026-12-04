@@ -19,7 +19,7 @@ struct CommentParts {
 
 // Google delivers a non-English review as
 //     (Translated by Google) <translation>\n\n(Original)\n<original>
-// (spike B4). The reverse order, "<original>\n\n(Translated by Google)\n
+// The reverse order, "<original>\n\n(Translated by Google)\n
 // <translation>", is handled too. Anything else is returned unchanged.
 CommentParts split_translation(std::string_view comment);
 

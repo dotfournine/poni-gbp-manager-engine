@@ -85,7 +85,7 @@ asio::awaitable<void> ReplyPoster::post(std::int64_t draft_id, bool last_attempt
                 repo::post_refused(tx, claim.post_id, refused->message, retry, now);
                 if (!retry && claim.automatic) {
                     // Google refusing an automatic reply stops the automation until a
-                    // person has looked (D-072). A token or permission the whole
+                    // person has looked (D-110). A token or permission the whole
                     // account depends on stops it everywhere.
                     const auto detail = std::format("Google refused an automatic reply ({}). Nothing was posted.", refused->message);
                     if (refused->kind == ApiError::Kind::unauthenticated || refused->kind == ApiError::Kind::not_configured) {

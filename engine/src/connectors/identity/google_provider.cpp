@@ -83,7 +83,7 @@ asio::awaitable<std::expected<Identity, std::string>> GoogleProvider::redeem(std
     if (!exchanged->tokens.id_token) co_return std::unexpected(std::string("Google returned no ID token"));
     if (!exchanged->id_token_claims) co_return std::unexpected(std::string("the token is malformed"));
     // The token is the token endpoint's own answer to this exchange, so its
-    // signature is not checked (D-091 point 12). Everything it claims is.
+    // signature is not checked (D-033 point 3). Everything it claims is.
     co_return identity_from_claims(*exchanged->id_token_claims, client_id_, nonce, clock_.now());
 }
 

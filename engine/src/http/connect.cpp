@@ -71,7 +71,7 @@ bool granted(std::string_view scopes, std::string_view scope) {
 }
 
 // The address of the account that signed in: the "email" claim of the ID token that came with the
-// engine's own code exchange (D-091 point 12), if Google says it is verified; empty otherwise.
+// engine's own code exchange (D-033 point 3), if Google says it is verified; empty otherwise.
 std::string verified_email(const std::optional<boost::json::object>& claims) {
     if (!claims) return {};
     const auto* email = claims->if_contains("email");
@@ -331,7 +331,7 @@ asio::awaitable<std::optional<std::string>> ConnectService::connect(const Attemp
         if (!address_in_domain(account_email, config_.signin_domain)) {
             co_return refuse("no_access", "the account is not of the sign-in domain");
         }
-        // The id the directory knows the account by, from the ID token of the engine's own exchange (D-091 point 12). Logged nowhere.
+        // The id the directory knows the account by, from the ID token of the engine's own exchange (D-033 point 3). Logged nowhere.
         const auto* claim = exchanged->id_token_claims ? exchanged->id_token_claims->if_contains("sub") : nullptr;
         std::string sub = claim && claim->is_string() ? std::string(claim->get_string()) : std::string();
         if (!is_plain_id(sub)) co_return refuse("no_access", "Google named no id for the account");  // an empty one is not

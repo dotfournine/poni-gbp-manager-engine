@@ -1,6 +1,5 @@
 // The dashboard's API: clients, locations, the review inbox, the audit log
-// and the system status. Paths, parameters and bodies are defined in
-// api/openapi.yaml; change that file first.
+// and the system status.
 #pragma once
 
 #include "core/clock.hpp"
@@ -30,7 +29,7 @@ struct ApiOptions {
     // The APNs environment the engine pushes to (D-097); nothing without the
     // APNs settings, when push rules and devices are refused.
     std::optional<core::ApnsEnvironment> push_environment;
-    // PONI_DIRECTORY_ROLE_ACCOUNT_OU: the directory's people in this unit are never offered or made users (D-115).
+    // PONI_DIRECTORY_ROLE_ACCOUNT_OU: the directory's people in this unit are never offered or made users (D-106).
     std::optional<std::string> role_account_unit;
 };
 
@@ -58,7 +57,7 @@ class Directory;
 namespace poni::http {
 
 // Everything passed by reference must outlive the router.
-// `pipeline` writes a draft again when staff ask; `reporter` sends and shares reports;
+// `pipeline` writes a draft again when staff ask; `reporter` sends and discards reports;
 // `advisor` asks the model for ideas and texts for local posts; `media` downloads the photos a post made at
 // Google shows, for its copy (D-114); `local_posts` reads one post from Google when a person asks (D-114 point 3).
 // `public_store` takes the photo of a local post; without one (no PONI_PUBLIC_BUCKET) a post can have no media.

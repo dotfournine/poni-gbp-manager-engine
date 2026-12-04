@@ -207,7 +207,6 @@ asio::awaitable<void> LocalPosts::remove(std::int64_t local_post_id, bool last_a
     // Read first, under the address the delete will use. It shows that the address is a post of this
     // location that exists, so that a NOT_FOUND afterwards is about the post and not about the address;
     // and it makes the row the last copy of what is about to be deleted.
-    // A NOT_FOUND for a post the engine has not just seen is "gone" only once the location's list confirms it.
     auto read = co_await read_post(reader_, name);
     Step step = std::move(read.step);
     std::optional<gbp::LocalPost> last_copy = std::move(read.post);

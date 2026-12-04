@@ -123,7 +123,7 @@ asio::awaitable<Result<TokenResponse>> token_request(http::Client& http, core::R
     co_return read_token(response, "token response");
 }
 
-// The claims of an ID token, WITHOUT a check of its signature (D-091 point 12).
+// The claims of an ID token, WITHOUT a check of its signature (D-033 point 3).
 //
 // That is sound for one kind of token only: the one in the token endpoint's
 // own answer to a code exchange the engine made. The engine asked Google

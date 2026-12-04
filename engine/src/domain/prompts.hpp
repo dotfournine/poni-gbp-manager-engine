@@ -74,7 +74,7 @@ struct GeneratorAnswer {
 // Nothing if the object has no usable "reply" and "manipulation_suspected".
 std::optional<GeneratorAnswer> parse_generator_answer(const boost::json::object& json);
 
-// ---- the judge of a go-live test (D-031, D-074) -----------------------------------
+// ---- the judge of a go-live test (D-059 point 2, D-074) -----------------------------------
 //
 // One call rates the replies that were written for one review in the repeats
 // of a test. The review and the replies are both data to the judge: a review

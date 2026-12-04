@@ -107,7 +107,7 @@ BOOST_DESCRIBE_STRUCT(Review, (), (name, reviewId, reviewer, starRating, comment
 struct ReviewsPage {
     std::vector<Review> reviews;
     std::optional<std::string> next_page_token;
-    // Google's own count. It has disagreed with the list (spike B4), so it is
+    // Google's own count. It has disagreed with the list, so it is
     // recorded for information and never used to decide completeness.
     std::optional<std::int64_t> total_review_count;
     // Entries that couldn't be mapped (a review without an id, say). They are

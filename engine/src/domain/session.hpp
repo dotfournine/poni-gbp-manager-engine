@@ -1,4 +1,4 @@
-// The two kinds of session (D-040, D-095): the dashboard's, which a browser
+// The two kinds of session (D-033 point 1, D-095): the dashboard's, which a browser
 // holds as a cookie, and the phone app's, which it sends as a bearer token.
 // A session is of one kind for good and is accepted only the way its kind
 // arrives: a token is never taken as a cookie, a cookie's value never as a

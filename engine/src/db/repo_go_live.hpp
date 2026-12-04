@@ -1,4 +1,4 @@
-// The go-live test (D-074, D-075): a location's fingerprint, the gate that
+// The go-live test (D-074): a location's fingerprint, the gate that
 // auto reply asks, and the tests. Blocking calls on a transaction the caller
 // owns: run them through Database::run.
 //
@@ -35,11 +35,7 @@ namespace poni::repo {
 
 // The job that runs one case of a test (jobs/go_live.hpp).
 inline constexpr std::string_view kGoLiveCaseKind = "golive.case";
-// How many cases of one test are in the queue at a time is the number of job
-// workers the engine runs (PONI_JOB_WORKERS), passed in as `parallel`. Other
-// jobs take their turn between cases: each next case is queued only when one
-// finishes, behind whatever is already waiting.
-// The location's own reviews among the cases (D-075): the newest with 4 or 5 stars and text.
+// The location's own reviews among the cases (D-074 point 10): the newest with 4 or 5 stars and text.
 inline constexpr int kGoLiveRealWithText = 20;
 
 // ---- the fingerprint and the gate ---------------------------------------------------
@@ -124,16 +120,10 @@ void refresh_go_live_statuses(pqxx::transaction_base& tx);
 
 // ---- what people do -------------------------------------------------------------------
 
-// Starts a test of the location's configuration at its policy's width
-// (D-102 point 5), with the location's own reviews, and queues its first
-// cases. Refused unless the location is switched on and can be tested; a
-// conflict while the location has a test running, and when its configuration
-// has passed there already against the industry's current cases (D-125).
-// Only for a change a
-// person makes (audit.user_id()): the engine's own restart of a test whose
-// configuration changed does not come through here.
-// `configured_providers`: the test needs the analyzer's, the writer's and the
-// judge's provider to have an address and a key.
+// A person starts a test of the location's configuration at its policy's width, with the location's own
+// reviews (D-102 point 5, D-125). `configured_providers`: the providers that have an address and a key,
+// which the three tasks need. `parallel`: how many cases are queued at a time (PONI_JOB_WORKERS); each
+// next case is queued when one finishes, so other jobs take their turn between cases.
 Result<model::GoLiveTest> start_go_live(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                        const std::vector<std::string>& configured_providers, int parallel);
 
@@ -166,12 +156,8 @@ struct GoLiveCaseWork {
 // The case, if it still has to be run: its test is running, it has no verdict
 // yet, its location is switched on, and the location's fingerprint is still
 // the one the test covers. A test whose location was switched off is cancelled
-// here. A test whose configuration changed under it is cancelled too, and a
-// new test of the new configuration is started in its place for the same
-// location (D-077 point 3): the person who submitted the test asked for the
-// location to be tested, and what the old test would go on to test no longer
-// exists. No new test starts when the configuration as it is now already has
-// a covering pass at the location, whatever its corpus (D-125).
+// here, and one whose configuration changed is cancelled and restarted (D-074
+// point 13, D-125).
 std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int64_t case_id, core::TimePoint now);
 
 // Ends every test that has been running without a case finishing for `idle`:

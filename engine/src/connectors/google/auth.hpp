@@ -2,9 +2,9 @@
 // tokens, and the one way a request with a token is sent (`send`).
 //
 // A token comes from a stored refresh token (the GBP managing account, the
-// sending mailbox, or gcloud's application-default credentials locally) or
-// from the metadata server (the VM's service account, in production). A
-// CachedTokenSource keeps it until shortly before it expires.
+// sending mailbox, the Workspace administrator, or gcloud's application-default
+// credentials locally) or from the metadata server (the VM's service account,
+// in production). A CachedTokenSource keeps it until shortly before it expires.
 #pragma once
 
 #include "core/clock.hpp"
@@ -54,12 +54,8 @@ inline bool worth_retrying(ApiError::Kind kind) {
     return kind == ApiError::Kind::rate_limited || kind == ApiError::Kind::unauthenticated || kind == ApiError::Kind::not_configured;
 }
 
-// A read with a transport failure (DNS, TLS, a timeout: an exception)
-// turned into an ApiError (unavailable, "network error: ..."), so that the
-// caller handles "Google can't be reached" and "Google said no" in one
-// place. Only for a call that changes nothing at Google: for a write, a
-// transport failure means its outcome is unknown, and must not read like a
-// refusal.
+// A transport failure turned into ApiError `unavailable`, so a caller handles
+// both in one place. Only for reads: for a write it means "outcome unknown".
 template <class T>
 boost::asio::awaitable<Result<T>> guarded(boost::asio::awaitable<Result<T>> call) {
     std::string failure;
@@ -165,22 +161,15 @@ TokenFetch service_account_fetch(http::Client& http, core::RateLimiter& limiter,
 // What the token endpoint answered when the engine redeemed an authorization code.
 struct CodeExchange {
     TokenResponse tokens;
-    // The claims of the ID token in that answer; nothing if it held none
-    // that can be read. Their signature was not checked and need not be
-    // (auth.cpp says why, at decode_claims). They are still only claims:
-    // whoever signs a person in on them checks issuer, audience, nonce and
-    // expiry (identity::identity_from_claims).
+    // The ID token's claims, unsigned (D-033 point 3, auth.cpp at decode_claims);
+    // identity::identity_from_claims checks them. Nothing if none can be read.
     std::optional<boost::json::object> id_token_claims;
 };
 
-// Redeems the code Google's consent page sent the browser back with (the
-// authorization code grant with PKCE), after a slot from the limiter under
-// `limiter_key`: sign-in has a key of its own, so that a run of sign-ins
-// cannot hold up a refresh of the engine's own tokens (kOAuthApi). The
-// two places that sign someone in at Google go through here: dashboard
-// sign-in (identity::GoogleProvider) and connecting an account
-// (http/connect). It is the only way to the claims of an ID token: there is
-// no function that takes a token from anywhere else.
+// Redeems the code of Google's consent page (authorization code with PKCE),
+// for sign-in (identity::GoogleProvider) and connecting an account
+// (http/connect). Sign-in has a limiter key of its own, so it cannot hold up
+// the engine's refreshes. The only way to an ID token's claims (D-033 point 3).
 boost::asio::awaitable<Result<CodeExchange>> exchange_code(http::Client& http, core::RateLimiter& limiter, std::string_view limiter_key,
                                                            std::string client_id, std::string client_secret, std::string code,
                                                            std::string redirect_uri, std::string code_verifier);
@@ -197,24 +186,12 @@ struct Api {
 };
 
 // Sends `request` with the account's bearer token, after a slot from the
-// limiter under `limiter_key` (one of the constants the connectors define).
-// Three things every caller relies on:
-//
-//  - Only a first 401 is tried again, once, with a new token: Google did
-//    nothing with a request whose token it refused. Nothing else is ever
-//    sent twice from here, so a write goes out once.
-//  - Any other answer outside 2xx comes back as an ApiError with Google's
-//    status in `http_status` and Google's words in the message (for a
-//    validation error of the v4 API also what it says field by field:
-//    "summary: Must be at most 1500 characters"). A rate limit also keeps
-//    every caller off that API for a minute. Without a token nothing is
-//    sent and the token source's own error is returned, with one change:
-//    its `not_found` (a token endpoint's 404) becomes `not_configured`,
-//    because nothing was asked about what the request names and callers
-//    read `not_found` as "it is gone" (a review, a local post, a report's page).
-//  - A transport failure throws (boost::system::system_error), as the
-//    client does. For a write that means "the outcome is unknown", and
-//    nothing here turns it into an error that reads like a refusal.
+// limiter under `limiter_key`. Only a first 401 is sent again, once, with a
+// new token: a write goes out once. Any other non-2xx is an ApiError with
+// Google's status and words (a 429 also keeps every caller off that API for a
+// minute). Without a token nothing is sent, and a token endpoint's not_found
+// becomes not_configured: callers read not_found as "it is gone". A transport
+// failure throws, which for a write means "the outcome is unknown".
 boost::asio::awaitable<Result<http::ClientResponse>> send(Api api, std::string_view limiter_key, http::ClientRequest request);
 
 // The member `key` of a JSON object if it is a list; nothing otherwise. Google

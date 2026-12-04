@@ -344,7 +344,7 @@ model::AiUsage llm_usage(pqxx::transaction_base& tx, core::TimePoint from, core:
     usage.by_model = rows("k.model", "k.model", "7 DESC, 1");
     usage.by_task = rows("k.task", "k.task", "1");
     usage.by_provider = rows("coalesce(k.provider, '')", "coalesce(k.provider, 'Not recorded')", "7 DESC, 1");
-    // One row per location (D-057); a client's cost is read location by location.
+    // One row per location (D-048 point 2); a client's cost is read location by location.
     usage.by_location = rows("coalesce(k.location_id::text, '')", "coalesce(l.title, 'No location')", "7 DESC, 2");
     return usage;
 }

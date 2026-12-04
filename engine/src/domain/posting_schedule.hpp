@@ -1,6 +1,6 @@
 // When an auto reply goes out (FR-5): a random delay, then moved into the
 // location's posting window. The window is in the location's local time, so
-// this is the one place that knows about time zones (D-029, D-071): cctz
+// this is the one place that knows about time zones (D-001 point 4, D-110): cctz
 // reads the operating system's time-zone database, which follows the IANA
 // rules through daylight-saving changes.
 //

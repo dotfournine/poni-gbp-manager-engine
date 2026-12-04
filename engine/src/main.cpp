@@ -5,7 +5,7 @@
 //   - migrations and the knowledge base are poni-tools' (tools/); the engine
 //     only checks at start that nothing is pending and that a knowledge base
 //     is seeded;
-//   - the two Google accounts are connected on the dashboard's status page
+//   - the three Google accounts are connected on the dashboard's status page
 //     (http/connect.hpp).
 //
 //   poni-gbp-engine [--config FILE]
@@ -138,7 +138,7 @@ bool database_ready(const core::Config& config) {
 }
 
 // Every outbound API's share of its quota, by limiter key. The Google ones
-// are half of each project quota (spike Step A), which leaves room for
+// are half of each project quota, which leaves room for
 // anything else that uses the same Google Cloud project.
 void configure_limits(core::RateLimiter& limiter) {
     const std::pair<std::string_view, core::RateLimiter::Limit> limits[] = {
@@ -196,7 +196,7 @@ int run(const core::Config& config) {
     core::RateLimiter limiter(io.get_executor(), clock);
     configure_limits(limiter);
 
-    // The GBP managing account: reviews, replies (D-061), local posts (D-088) and the Performance API.
+    // The GBP managing account: reviews, replies (D-042 point 1), local posts (D-088) and the Performance API.
     google::CachedTokenSource gbp_tokens(
         clock, google::refresh_fetch(http_client, limiter, http::stored_credentials(database, box, http::kConnectGbp),
                                      // Token health for the status page: every refresh, about once an hour.

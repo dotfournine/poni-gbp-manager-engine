@@ -80,7 +80,7 @@ private:
 };
 
 // Checks an ID token's claims (issuer, audience, expiry, nonce) and maps
-// them. No signature is checked, here or before (D-091 point 12): the claims
+// them. No signature is checked, here or before (D-033 point 3): the claims
 // must be those google::exchange_code returned, which are the token
 // endpoint's own answer to the engine's code exchange.
 std::expected<Identity, std::string> identity_from_claims(const boost::json::object& claims, std::string_view client_id,

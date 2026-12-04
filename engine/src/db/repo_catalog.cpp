@@ -117,7 +117,7 @@ std::optional<std::string> timing_problem(const domain::ReplySettings& settings,
 }
 
 // Fills in auto_reply.timing_problem from one read of the locations' reply settings, never one per location.
-// A location without its reply settings row has its settings shown as null and says so here (D-121).
+// A location without its reply settings row has its settings shown as null and says so here (D-110 point 6).
 // It reads only the four timing columns, because `domain::posting_timing` reads only those members; the rest of the struct is left at its defaults.
 void fill_timing_problems(pqxx::transaction_base& tx, std::span<model::Location> locations) {
     if (locations.empty()) return;
@@ -471,7 +471,6 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
                 RETURNING id)sql",
                 // Only the insert writes the zone: a known location keeps the one it was discovered with (D-109 point 7).
                 pqxx::params{fields, time_zone});
-            // Every location has its content and reply settings from the start, enabled or not (D-102, D-107).
             write_default_settings(tx, id, now);
             log.record("location.discovered", "location", id,
                        {.after = {{"title", title}, {"google_location_id", *location_id}, {"google_account_id", account_id}}});

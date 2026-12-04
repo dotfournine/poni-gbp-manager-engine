@@ -1,7 +1,7 @@
-// The LLM connector (D-010): one client behind an interface so tests use a
+// The LLM connector (D-059 point 1): one client behind an interface so tests use a
 // fake. Several providers can be configured at once (D-059); the provider and
 // the model are parameters of every call, because they are settings per task
-// (D-030). A provider speaks one of two protocols (D-074): the
+// (D-059 point 3). A provider speaks one of two protocols (D-074): the
 // OpenAI-compatible Chat Completions protocol, or Anthropic's Messages API.
 //
 // Every request asks for a JSON object and the answer is parsed before it is
@@ -55,7 +55,7 @@ using Result = std::expected<T, Error>;
 std::string_view to_string(Error::Kind kind);
 
 struct ChatRequest {
-    // "analyzer", "generator" or "judge": recorded with the call.
+    // The AI task (the domain llm_task): recorded with the call.
     std::string task;
     // The configured provider to ask, by name ("dashscope").
     std::string provider;

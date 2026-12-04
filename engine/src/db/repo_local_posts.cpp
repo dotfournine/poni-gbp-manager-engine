@@ -57,14 +57,11 @@ std::string local_post_select(std::string_view base) {
                            base, ids);
     };
     // media: what Google shows once it has the post; before that, the uploaded files.
-    // copies: the posts copied from this one, newest first (D-098).
+    // copies: the posts copied from this one, newest first (D-094 point 7).
     const auto post_media = std::format("CASE WHEN jsonb_array_length(p.google_media) > 0 THEN p.google_media ELSE {} END",
                                         uploads("p.content->'media_ids'"));
-    // edit: the open edit of a post that is at Google, as model::LocalPostEdit (D-099). Its content is the
-    // post as it would say with the edit applied now: the post's content, and over it the members the edit
-    // changes (domain::local_post_with_edit says the same in code, and an approval compares with that).
-    // Its media is what the post would show then: the edit's own uploads where it changes the media
-    // (nothing where it takes them away), and what the post shows now where it does not.
+    // edit: the post's open edit (D-099), its content the post with the edit's members laid over it, as
+    // domain::local_post_with_edit says in code.
     const auto edit = std::format(
         "(SELECT jsonb_build_object('content', p.content || coalesce((SELECT jsonb_object_agg(k.member, e.content->k.member) "
         "FROM unnest(e.fields) AS f(name) "
@@ -130,7 +127,7 @@ void notify(pqxx::transaction_base& tx, std::int64_t id, std::string key, std::s
 
 // ---- drafts, approval and the send --------------------------------------------------------
 
-// How long an uploaded file is used. The bucket removes it after 365 days.
+// Older uploads are refused: the clean-up script (work-items) is to delete uploads after this period (D-104 point 8).
 constexpr auto kMediaUsableFor = std::chrono::hours(24) * 360;
 
 // An uploaded file a post names.
@@ -498,7 +495,7 @@ Result<void> delete_local_post(pqxx::transaction_base& tx, audit::Writer& audit,
                              {"status", state->status},
                              {"status_reason", boost::json::value_from(gone[0].as<OptString>())},
                              {"created_by_user_id", boost::json::value_from(gone[1].as<std::optional<std::int64_t>>())},
-                             // Which post a deleted copy was a correction of (D-098).
+                             // Which post a deleted copy was a correction of (D-094 point 7).
                              {"copied_from_id", boost::json::value_from(gone[2].as<std::optional<std::int64_t>>())},
                              {"content", state->content}},
                   .location_id = state->location_id});  // the row is gone
@@ -611,22 +608,18 @@ LocalPostSendClaim claim_local_post_send(pqxx::transaction_base& tx, std::int64_
     if (state->google_resource_name || state->origin != "system") {
         return {.outcome = Outcome::not_approved, .detail = "the post has a name at Google or was not written here"};
     }
-    // An approval is carried out promptly or not at all: a job that ran late (the engine was down, the
-    // queue was behind, the database was restored from a backup) does not send what a person approved long ago.
     if (!state->approval_fresh) {
         const auto why = std::format("The approval was not carried out within {} minutes, so nothing was sent. Approve again.",
                                      approval_valid_for.count() / 60);
         cancel_send(tx, id, why, now);
         return {.outcome = Outcome::not_approved, .detail = "the approval is too old"};
     }
-    // A person's approval of exactly this content, or nothing goes out: the two values as the row holds them.
     if (!state->decided_by || state->approved_content.is_null() || state->approved_content != state->content) {
         cancel_send(tx, id, "The post's content is not the content that was approved. Read it again and approve it.", now);
         return {.outcome = Outcome::not_approved, .detail = "the content is not the approved content"};
     }
     const auto content = read_content(state->content);
     const auto location = sending_state(tx, state->location_id);
-    // The kill switches, read in the transaction that claims the send.
     if (!location || switch_obstacle(*location)) {
         const std::string off = location ? *switch_obstacle(*location) : std::string("The location no longer exists.");
         // Back to the drafts: a post never goes out later on its own because a switch was flipped back.
@@ -1030,7 +1023,6 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
     // `sending` belongs to an earlier run of the job, which settles it, or to an engine that stopped: the
     // sweep gives that one back once no job is left for it. Nothing is sent from here either way.
     if (edit->status != "approved") return refused(edit->status == "sending" ? "the edit is being sent already" : "the edit is a " + edit->status);
-    // An approval is carried out promptly or not at all, as for a first send.
     if (!edit->approval_fresh) {
         cancel_edit(tx, id,
                     std::format("The approval was not carried out within {} minutes, so nothing was sent. Approve again.",
@@ -1043,8 +1035,6 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
         cancel_edit(tx, id, *why, now, " The edit was not sent.");
         return refused(*why);
     }
-    // A person's approval of exactly what the post would say, or nothing goes out: the edit as the row
-    // holds it, over the post as the row holds it, against what was approved.
     const auto said = with_edit(*edit, read_content(post->content));
     if (!edit->decided_by || edit->approved_content.is_null() || !said || read_content(edit->approved_content) != *said) {
         cancel_edit(tx, id, "What the post would say is no longer what was approved: the edit or the post changed since. Read it again and approve it.",
@@ -1052,7 +1042,6 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
         return refused("the content is not the approved content");
     }
     const auto location = sending_state(tx, post->location_id);
-    // The kill switches, read in the transaction that claims the edit.
     if (!location || switch_obstacle(*location)) {
         const std::string off = location ? *switch_obstacle(*location) : std::string("The location no longer exists.");
         cancel_edit(tx, id, off, now, " The approval was not carried out; approve again when posting is on.");
@@ -1149,9 +1138,7 @@ LocalPostEditRequest prepare_local_post_edit(pqxx::transaction_base& tx, std::in
     // changed at Google since the approval would make it a post nobody approved as a whole.
     const auto said = with_edit(edit, current);
     if (!said || edit.approved_content.is_null() || read_content(edit.approved_content) != *said) {
-        // Which parts differ, by name: the approval was made from what the location's list said, and this
-        // is what a read of the one post says. Should the two ever disagree about a post nobody touched,
-        // the names show where.
+        // Which parts differ, by name: if the list and a read of the one post ever disagree, this shows where.
         std::vector<std::string> differing;
         if (said && !edit.approved_content.is_null()) {
             if (const auto fields = domain::local_post_edit_mask(read_content(edit.approved_content), *said); !fields) {
@@ -1211,9 +1198,8 @@ void local_post_edit_accepted(pqxx::transaction_base& tx, std::int64_t id, core:
     finish_edit(tx, id, edit, now);
     const auto after = content_of_post(tx, id);
 
-    // Nobody can rule out that Google accepts a field in the mask and leaves it as it was. What the
-    // answer says is on the row either way; where it does not say what was sent, in a field that was
-    // sent, staff are told. Nothing else about the answer is looked at.
+    // Google may accept a field in the mask and leave it as it was: staff are told, and nothing else about
+    // the answer is looked at.
     const auto not_shown = members_of(domain::edit_fields_not_shown(sent, mask, read_content(after)));
     audit::record(tx, engine_actor(),
                   {.action = "local_post.edit_applied",
@@ -1284,8 +1270,7 @@ void local_post_edit_unknown(pqxx::transaction_base& tx, std::int64_t id, core::
 
 std::vector<std::int64_t> release_orphaned_local_post_edits(pqxx::transaction_base& tx, core::TimePoint approved_before, core::TimePoint now) {
     std::vector<std::int64_t> released;
-    // The post's row first, as everywhere; its edit is locked below. Never by an edit's age alone: while a
-    // job for it is queued or running, that job may still be on its way to the request.
+    // The post's row first, as everywhere; its edit is locked below.
     for (const auto& row : tx.exec(std::format("SELECT p.id FROM local_posts p JOIN local_post_edits e ON e.local_post_id = p.id "
                                                "WHERE ((e.status = 'approved' AND e.decided_at <= $1::timestamptz) OR e.status = 'sending') "
                                                "AND NOT {} ORDER BY p.id FOR UPDATE OF p",
@@ -1376,9 +1361,7 @@ Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, 
     }
 
     const auto now = audit.now();
-    // An edit never stands in the way of a removal (D-099). A draft edit goes with the request, and the
-    // entry below keeps what it said. An approved one is stopped when its job claims it; one that is
-    // being sent cannot be called back, and its own bookkeeping settles it before the delete or after.
+    // A removal always wins over an edit (D-099): a draft edit goes, an approved one stops at its claim.
     boost::json::value discarded_edit = nullptr;
     if (const auto edit = lock_edit(tx, id); edit && edit->status == "draft") {
         tx.exec("DELETE FROM local_post_edits WHERE local_post_id = $1", pqxx::params{id}).no_rows();
@@ -1415,14 +1398,12 @@ std::expected<gbp::LocalPostName, std::string> local_post_removal_target(pqxx::t
                                                  pqxx::params{id, to_timestamptz(now - removal_valid_for)});
     if (!post) return std::unexpected("no such post");
     if (post->status == "removed") return std::unexpected("the post is removed already");
-    // Only a person's request deletes anything.
     if (!post->removal_requested_by) return std::unexpected("nobody asked for this post to be removed");
 
     const auto cancel = [&](std::string why) {
         local_post_removal_failed(tx, id, why, false, now);
         return std::unexpected(std::move(why));
     };
-    // A request is carried out promptly or not at all: a job that ran late deletes nothing a person asked for long ago.
     if (!post->fresh) {
         return cancel(std::format("the request was not carried out within {} minutes; ask again", removal_valid_for.count() / 60));
     }
@@ -1606,9 +1587,8 @@ AppliedLocalPost apply_local_post(pqxx::transaction_base& tx, std::int64_t locat
     if (existing[0][1].as<std::string>() == "removed") return {};
     const bool rejected_now = state == "rejected" && existing[0][2].as<OptString>() != "rejected";
 
-    // The content is Google's from now on, so a change made at Google shows.
-    // What was approved stays in approved_content and in the audit log. Which
-    // uploads the post carries stay too (the UPDATE keeps the row's own): that is ours to know, Google's post does not say.
+    // The content is Google's from now on, so a change made at Google shows; the row keeps its own
+    // media_ids, which Google's post does not say.
     tx.exec(std::format("UPDATE local_posts SET google_resource_name = $9, google_state = $2, search_url = $3, google_media = $4::jsonb, "
                         "google_media_names = {}, google_created_at = $5::timestamptz, google_updated_at = $6::timestamptz, "
                         "updated_at = CASE WHEN raw IS DISTINCT FROM $7::jsonb THEN $8::timestamptz ELSE updated_at END, "
@@ -1642,9 +1622,7 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
     for (const auto& row : tx.exec("SELECT google_resource_name FROM local_posts WHERE location_id = $1 AND google_resource_name IS NOT NULL", pqxx::params{location_id})) {
         taken.insert(row[0].as<std::string>());
     }
-    // A send, and the span in which Google can have created its post: from a
-    // little before the engine's clock says it started (the clocks differ) to
-    // the moment the engine gives it up.
+    // A send, and the span in which Google can have created its post.
     struct Send {
         std::int64_t id = 0;
         std::string status;

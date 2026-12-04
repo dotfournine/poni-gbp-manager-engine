@@ -1,12 +1,8 @@
 // Google Business Profile, local posts (FR-14, D-088): the posts a business
 // publishes on its profile. They exist only in the v4 API.
 //
-// Two interfaces. LocalPostReader lists and reads. LocalPostWriter is the
-// engine's second, third and fourth way to change a profile: it creates a
-// post, deletes a post, and updates a post in the fields an approved edit
-// changes (D-099), and nothing else. The writer is to be called only by the
-// jobs local_posts.publish, local_posts.remove and local_posts.edit
-// (CLAUDE.md).
+// Two interfaces. LocalPostReader lists and reads. LocalPostWriter creates,
+// deletes and updates a post (D-088, D-099), and nothing else.
 //
 // Payload structs mirror Google's JSON (camelCase names); nearly everything
 // is optional because Google omits what is empty or zero: a start time of
@@ -146,20 +142,11 @@ struct MediaSource {
 // any. The caller has checked the content: this only spells it Google's way.
 boost::json::object create_body(const domain::LocalPostContent& content, const std::vector<MediaSource>& media);
 
-// The body of an update of the post `at_google` (as Google returned it a
-// moment ago) to what `edit` says, in the fields `mask` names and in no
-// other (domain::local_post_edit_request). Each field is written whole, as
-// Google replaces it whole; a field named in the mask and left out of the
-// body is cleared at Google (the button taken away, an offer without its
-// three parts). Two things are Google's own and go back as they came:
-//   - an event's repeat (`recurrenceInfo`), which an edit does not change,
-//     with its weekdays or day of the month as Google holds them;
-//   - the days and times of an event's schedule that the edit does not
-//     change: Google leaves a time out that the engine reads as 00:00, and
-//     writing 00:00 back could give a time to an event that had none.
-// `media`: the edit's uploads, in order, when "media" is in the mask; Google
-// replaces the post's media with them whole, and an empty list takes the
-// post's media away.
+// The body of an update of the post `at_google` to what `edit` says, in the
+// fields `mask` names only; each written whole, as Google replaces it whole.
+// An event's repeat, and the days and times the edit does not change, go back
+// as Google holds them: Google leaves out a time the engine reads as 00:00,
+// and writing 00:00 back could give a time to an event that had none.
 boost::json::object update_body(const LocalPost& at_google, const domain::LocalPostContent& edit,
                                 const std::vector<std::string_view>& mask, const std::vector<MediaSource>& media);
 
@@ -182,8 +169,8 @@ public:
     virtual boost::asio::awaitable<Result<LocalPostsPage>> list_local_posts(std::string account_id, std::string location_id,
                                                                             std::optional<std::string> page_token) = 0;
 
-    // One post. ApiError::Kind::not_found means it is gone: only this marks a
-    // post removed, never a list that lacks it (D-088 point 8).
+    // One post. Only its not_found marks a post removed, never a list that
+    // lacks it (D-088 point 8, D-114 point 3).
     virtual boost::asio::awaitable<Result<LocalPost>> get_local_post(LocalPostName name) = 0;
 };
 
@@ -191,42 +178,26 @@ class LocalPostWriter {
 public:
     virtual ~LocalPostWriter() = default;
 
-    // POST .../localPosts. An ApiError other than `unavailable` or
-    // `invalid_response` means Google answered and refused: nothing was
-    // created, and for a validation error the message names the field and
-    // the limit. A 5xx (`unavailable`), a 2xx that can't be read
-    // (`invalid_response`) and a transport failure (which throws
-    // boost::system::system_error) say nothing certain about the outcome:
-    // the post may exist, and the caller must never send the create again
-    // (D-088 point 6).
+    // POST .../localPosts. Which answers are certain refusals is
+    // `definitely_refused` in jobs/local_posts.cpp (D-088 point 6); anything
+    // else, a transport failure (a throw) included, may have created the post:
+    // never send the create again.
     virtual boost::asio::awaitable<Result<LocalPost>> create_local_post(std::string account_id, std::string location_id,
                                                                         boost::json::object body) = 0;
 
-    // DELETE .../localPosts/{p}. `not_found` means the post is already gone,
-    // so a delete is safe to repeat (D-088 point 7).
+    // DELETE .../localPosts/{p}. A `not_found` proves the post gone only after
+    // a read of it under the same ids (D-088 point 7).
     virtual boost::asio::awaitable<Result<void>> delete_local_post(LocalPostName name) = 0;
 
-    // PATCH .../localPosts/{p}?updateMask=<mask>, with `body` holding the
-    // fields the mask names (update_body). Returns the post as Google has it
-    // after the edit. An ApiError other than `unavailable` or
-    // `invalid_response` means Google answered and refused: the post is as
-    // it was, and the message says what Google would not take (a field the
-    // mask may not name, a text too long). A 5xx (`unavailable`), a 2xx that
-    // can't be read (`invalid_response`) and a transport failure (which
-    // throws boost::system::system_error) say nothing certain about the
-    // outcome: the post may or may not have changed, and the caller must not
-    // send the update again for the same approval (D-099). Which statuses
-    // count as a certain refusal is the job's list (`definitely_refused`),
-    // the same as for a create. `mask` must hold names the outbound client
-    // takes (domain::kLocalPostEditFields); anything else throws
-    // std::invalid_argument and nothing is sent.
+    // PATCH .../localPosts/{p}?updateMask=<mask>, `body` from update_body;
+    // returns the post as Google has it after the edit. Certain refusals as
+    // for a create (`definitely_refused`); any other outcome is unknown and is
+    // never sent again for the same approval (D-099). A mask name outside
+    // domain::kLocalPostEditFields throws std::invalid_argument, nothing sent.
     virtual boost::asio::awaitable<Result<LocalPost>> update_local_post(LocalPostName name, std::vector<std::string_view> mask,
                                                                         boost::json::object body) = 0;
 };
 
-// The names an update's mask may hold are kept twice, by the rule for what
-// may go out and by the code that works a mask out, so that widening the
-// second does not widen the first. They are the same six, in the same order.
 static_assert(domain::kLocalPostEditFields == http::kLocalPostUpdateFields);
 
 // Rate limiter key for everything about local posts. Google publishes no

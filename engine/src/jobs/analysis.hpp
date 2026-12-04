@@ -1,4 +1,4 @@
-// The analysis and drafting pipeline as jobs (architecture 4.1, steps 2-4):
+// The analysis and drafting pipeline as jobs (architecture 4.1, steps 1-3):
 // every review of an enabled location with an industry gets an analysis, and
 // every review without a reply gets a draft and a route. A draft routed to
 // auto reply is scheduled for posting where a person switched auto reply

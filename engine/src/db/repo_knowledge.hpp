@@ -7,7 +7,7 @@
 // all of the tables in one transaction. So every function reads what it
 // needs in one statement, and the engine reads on each use and keeps
 // nothing in memory: a new version is in effect with the next read, with no
-// restart and nothing that watches for it (D-084).
+// restart and nothing that watches for it (D-078 point 13).
 //
 // Blocking calls on a transaction the caller owns: run them through Database::run.
 #pragma once

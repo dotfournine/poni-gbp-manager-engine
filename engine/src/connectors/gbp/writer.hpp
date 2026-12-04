@@ -1,9 +1,5 @@
-// Google Business Profile, write side for reviews. It is one call wide on
-// purpose: the engine can put a reply on a review (D-061). There is no
-// delete and no update of anything else here, and none is to be added: the
-// API reports canDelete even for a manager account (CLAUDE.md). The other
-// three writes, creating, deleting and editing a local post, have an
-// interface of their own (D-088, D-099).
+// Google Business Profile, write side for reviews: one call wide on purpose,
+// the reply to a review (D-042 point 1). Local posts have their own (local_posts.hpp).
 //
 // Google keeps one reply per review, so putting a reply on a review that
 // has one replaces it. Callers must have checked what is there first
@@ -22,11 +18,9 @@ class ReplyWriter {
 public:
     virtual ~ReplyWriter() = default;
 
-    // PUT .../reviews/{id}/reply. An ApiError means Google answered and
-    // refused: nothing was posted. A transport failure throws
-    // (boost::system::system_error) and says nothing about the outcome: the
-    // request may have arrived, so the caller must not treat it as "not
-    // posted".
+    // PUT .../reviews/{id}/reply. A 5xx (`unavailable`) or a transport failure
+    // (a throw) leaves the outcome unknown: never treat it as "not posted" and
+    // never send it again (D-062).
     virtual boost::asio::awaitable<Result<ReviewReply>> put_reply(ReviewName name, std::string comment) = 0;
 };
 

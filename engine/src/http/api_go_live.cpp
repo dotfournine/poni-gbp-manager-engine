@@ -1,9 +1,9 @@
 // The go-live test's part of the dashboard's API (D-074, D-125): a
 // location's tests, starting one, stopping one, and reading a test with its
-// cases. Paths, parameters and bodies are defined in
-// api/openapi.yaml; change that file first.
+// cases.
 //
-// A test starts only here, by a signed-in person. Starting one queues jobs
+// A test starts only here, by a signed-in person, or by the engine's restart
+// of D-074 after a setting changed under a running test. Starting one queues jobs
 // that call the models, which costs money; nothing here posts, and a pass
 // switches nothing on.
 
@@ -31,8 +31,7 @@ void add_go_live_routes(Router& router, const Api& api) {
                    co_return respond(co_await api.query([id = *id, page](pqxx::work& tx) { return repo::list_go_live_tests(tx, id, page); }));
                });
 
-    // The request that spends money on model calls. Its own action name, so
-    // a role can later allow reading and not this.
+    // The request that spends money on model calls.
     router.add(verb::post, "/api/locations/{id}/go-live-tests", {Access::user, "go_live.start"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);

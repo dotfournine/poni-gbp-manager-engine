@@ -450,7 +450,7 @@ std::expected<Config, std::string> load_config(const Environment& env, const std
     s.seconds("PONI_LLM_TIMEOUT_S", 5, c.llm_timeout);
     s.number("PONI_LLM_MAX_ATTEMPTS", 1, 10, [&](long long n) { c.llm_max_attempts = static_cast<unsigned>(n); });
     s.seconds("PONI_ANALYSIS_TICK_S", 10, c.analysis_tick);
-    // Google held the spike's reply for 4 to 6 minutes: less than 10 would give up on replies that are fine.
+    // Google has held a reply for 4 to 6 minutes: less than 10 would give up on replies that are fine.
     s.seconds("PONI_POST_CONFIRM_WINDOW_S", 600, c.post_confirm_window);
     s.text("PONI_EMAIL_FROM_NAME", c.email_from_name);
     s.text("PONI_PUBLIC_BUCKET", c.public_bucket);

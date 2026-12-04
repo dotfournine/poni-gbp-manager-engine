@@ -3,10 +3,8 @@
 // bucket, under names nobody can guess. A store writes an object, copies a
 // report's page to its archive name and deletes the original (D-104 point
 // 6), and does nothing else: there is no read and no list. `copy` and
-// `remove` take a report's names and no other, in every store, so that
-// nothing else in a bucket can be copied or deleted through them; the
-// outbound client holds the same two requests to the configured bucket
-// (http::is_report_page_copy_url, http::is_report_page_delete_url).
+// `remove` take a report's names and no other, in every store; the outbound
+// client holds the same rule again (http/client.hpp).
 //
 // A copy at Cloud Storage is one call: inside one bucket, without a change
 // of storage class, Google finishes a rewrite in the one request. An answer
@@ -98,7 +96,7 @@ private:
 
 // The files are small and this is for one developer's machine: it writes on
 // the calling thread. `served_at` is where a local file server serves the
-// folder (D-105); without it an object's address is the file:// one.
+// folder (D-104 point 15); without it an object's address is the file:// one.
 class FolderStore final : public ObjectStore {
 public:
     explicit FolderStore(std::filesystem::path folder, std::string served_at = {})

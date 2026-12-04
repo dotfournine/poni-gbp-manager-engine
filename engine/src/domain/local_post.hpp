@@ -29,12 +29,8 @@ inline constexpr std::array<std::string_view, 3> kPostTopicTypes{"standard", "ev
 
 // The post's button.
 struct LocalPostCallToAction {
-    // "book", "order", "shop", "learn_more", "sign_up" or "call" in a draft. A
-    // post made at Google may carry another value, in lower case.
     std::string action_type;
-    // An https address; none for "call", which dials the profile's number.
     std::optional<std::string> url;
-    // Sent whole, like the content it is part of (core/body.hpp): so are the structs below with a member that may be none.
     static constexpr bool sent_whole = true;
 
     bool operator==(const LocalPostCallToAction&) const = default;
@@ -57,8 +53,6 @@ BOOST_DESCRIBE_STRUCT(LocalPostSchedule, (), (start_date, start_time, end_date, 
 // start) or "monthly" (on its day of the month).
 struct LocalPostRecurrence {
     std::string frequency;
-    // When the series ends, a canonical timestamp. A draft needs one; a post
-    // made at Google may have none.
     std::optional<std::string> until;
     static constexpr bool sent_whole = true;
 
@@ -87,23 +81,17 @@ struct LocalPostOffer {
 BOOST_DESCRIBE_STRUCT(LocalPostOffer, (), (coupon_code, redeem_online_url, terms_conditions))
 
 struct LocalPostContent {
-    // "standard", "event" or "offer"; "alert" only on a post made at Google.
     std::string topic_type;
     std::string summary;
     std::string language_code;
     std::optional<LocalPostCallToAction> call_to_action;
-    // With "event" and "offer".
     std::optional<LocalPostEvent> event;
-    // With "offer".
     std::optional<LocalPostOffer> offer;
-    // The uploaded photos and videos, rows of local_post_media, in the order
-    // the post shows them (D-101). Empty: none.
+    // Rows of local_post_media, in the order the post shows them (D-101).
     std::vector<std::int64_t> media_ids;
-    // When Google is to publish the post, a canonical timestamp; none: at once.
     std::optional<std::string> scheduled_time;
 
-    // As a request body it travels whole, as the API answers with it: every
-    // member is there, an empty one as null (core/body.hpp).
+    // Travels whole, as the API answers with it (core/body.hpp), as do the parts above.
     static constexpr bool sent_whole = true;
 
     bool operator==(const LocalPostContent&) const = default;
@@ -111,7 +99,7 @@ struct LocalPostContent {
 BOOST_DESCRIBE_STRUCT(LocalPostContent, (),
                       (topic_type, summary, language_code, call_to_action, event, offer, media_ids, scheduled_time))
 
-// Google's limits, learned from its own validation errors (the spike of 2026-11-19).
+// Google's limits, learned from its own validation errors.
 inline constexpr std::size_t kLocalPostSummaryMax = 1500;
 inline constexpr std::size_t kLocalPostTitleMax = 58;
 // Photos and videos of one post, mixed: what Google's own interface takes
@@ -169,10 +157,6 @@ struct LocalPostCheckContext {
 };
 
 // The checks an approval needs (D-088 point 10), on normalized content.
-// Names, in the order they run:
-//   summary_length, title_length, no_phone, no_email, no_handle, button_url,
-//   offer_url, event_dates, recurrence_end, scheduled_in_future, language,
-//   media_usable.
 // A draft with a failed check is stored; it can't be approved.
 CheckReport run_local_post_checks(const LocalPostContent& content, const LocalPostCheckContext& context);
 
@@ -185,10 +169,8 @@ bool is_post_language_tag(std::string_view tag);
 
 // ---- an edit of a post that is at Google (D-099) ------------------------------------------
 
-// The fields of Google's LocalPost that an edit may change, by Google's
-// names, in the order a mask lists them. Nothing else is ever named in the
-// updateMask of the one PATCH the engine sends; the outbound client holds
-// the same six (http::kLocalPostUpdateFields).
+// The fields of Google's LocalPost that an edit may change, by Google's names,
+// in mask order. Twin of http::kLocalPostUpdateFields (a static_assert holds them equal).
 inline constexpr std::array<std::string_view, 6> kLocalPostEditFields{"summary", "callToAction", "event",
                                                                       "offer",   "media",        "languageCode"};
 // The same six, in the same order, by the API's names: what LocalPostEdit.fields lists.
@@ -200,19 +182,11 @@ std::string_view edit_member(std::string_view field);
 // Why there is no mask for an edit.
 struct EditObstacle {
     enum class Kind {
-        // The post, as the engine holds it, is not content a draft can hold
-        // (an alert, a button outside the six, an event without its dates):
-        // an edit, which is such content, could not say how to keep that
-        // part, so the post is not edited here at all.
+        // The post holds what a draft cannot (an alert, a button outside the six, an event without its dates).
         not_editable,
-        // The edit differs from the post in a part an edit does not change.
-        // `member` names it: "topic_type", "scheduled_time" or "event.recurrence".
+        // The edit differs in "topic_type", "scheduled_time" or "event.recurrence" (`member`).
         fixed_part,
-        // The post changed at Google since the edit was written, in a field
-        // the edit would write over: from local_post_edit_request, and for
-        // "media" also from the repository's comparison of the names of the
-        // items Google shows with those it showed at the edit's save (D-114).
-        // `member` names it by the API's name.
+        // `member` changed at Google since the edit was written (for "media", D-114).
         changed_at_google,
     };
     Kind kind = Kind::not_editable;
@@ -225,48 +199,21 @@ struct EditObstacle {
 // changed at Google since the edit was written, with the sentence that names it.
 EditObstacle changed_at_google(std::string_view member);
 
-// What an edit changes: the fields, out of kLocalPostEditFields and in that
-// order, in which `edit` differs from `post`, the post's content as the
-// engine held it when the edit was written (what Google returned, and in
-// `media_ids` the uploads the engine knows the post carries). `edit` has been
-// through normalize_local_post. The two are compared as a draft would hold
-// them, so space around a text is no difference. An empty mask: the edit
-// says what the post says.
-//
-// "media" is named only when the two name different lists of uploads (the
-// order counts, D-101): Google replaces a post's media whole. A post whose
-// photos are Google's own copies has no uploads, and an edit without any
-// leaves them alone.
-//
-// The kind of post, the time Google publishes it at and its repeat are not
-// among the six: an edit that differs there has no mask (fixed_part), and
-// neither has an edit of a post the engine cannot hold as a draft
-// (not_editable), so that no mask ever names a field whose content at
-// Google the engine could not write back.
+// What an edit changes (D-099): the fields of kLocalPostEditFields, in that
+// order, in which the normalized `edit` differs from `post`, the content the
+// edit was written against, both as a draft holds them. "media" only when the
+// upload lists differ (order counts, D-101). No mask for a change of kind,
+// time or repeat (fixed_part), or for a post no draft can hold (not_editable).
 std::expected<std::vector<std::string_view>, EditObstacle> local_post_edit_mask(const LocalPostContent& post, const LocalPostContent& edit);
 
-// The post as it would say with the edit applied now: `now`, the post's
-// content as the engine holds it now, with the fields the edit changes
-// (local_post_edit_mask(base, edit)) laid over it, and nothing else of the
-// edit. So a field the edit's author did not change always says what the
-// post says now, whatever it said when the edit was written, and the kind,
-// the time and the repeat are the post's. This is what the API shows as the
-// edit's content and what a person approves.
+// `now`, the post's content as it is, with the fields of
+// local_post_edit_mask(base, edit) laid over it and nothing else: what the API
+// shows as the edit's content and what a person approves (D-099).
 LocalPostContent local_post_with_edit(const LocalPostContent& base, const LocalPostContent& edit, const LocalPostContent& now);
 
-// What an approved edit sends: the mask of the one PATCH. `base` is the
-// post's content the edit was written against, `at_google` the post as
-// Google has it now. An edit never writes a field its author did not change,
-// so only the fields of local_post_edit_mask(base, edit) are looked at, and
-// for each of them:
-//   - Google has the edit's value already: not named, there is nothing to change;
-//   - Google's value is neither the edit's nor the base's: that same field
-//     was changed at Google since the edit was written, and the edit would
-//     write over a change its author never saw. No mask (changed_at_google);
-//   - otherwise it is named.
-// A field the edit does not change is never named, whatever Google holds
-// now. An empty mask: Google has everything the edit changes. The post must
-// still be content a draft can hold (not_editable).
+// The mask of the one PATCH (D-099): of local_post_edit_mask(base, edit), the
+// fields `at_google` does not have yet. A field Google holds differently from
+// both edit and base changed there since: changed_at_google, no mask.
 std::expected<std::vector<std::string_view>, EditObstacle> local_post_edit_request(const LocalPostContent& base, const LocalPostContent& edit,
                                                                                  const LocalPostContent& at_google);
 

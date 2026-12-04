@@ -1,15 +1,8 @@
-// A location's reports (FR-8, D-085, D-102, D-104): the reports themselves,
-// their sends, and the schedules that ask for them, which are saved with the
-// location's report settings (D-124). A report row is written
-// once as "building"; its job names its page, puts the page into the public
-// bucket and stores the numbers, after which neither changes. A send checks
-// first, under the report's row lock, and writes its delivery rows after its
-// emails went out; it changes nothing on the report. A discard is two steps
-// here, with the page's move in the bucket between them. Blocking calls on a
+// A location's reports (FR-8, D-085, D-104): the reports, their sends, and
+// the schedules, saved with the location's report settings (D-111). Nothing
+// here talks to a bucket, a mailbox or a model: jobs/reports.hpp does, and
+// records the outcome through these functions. Blocking calls on a
 // transaction the caller owns.
-//
-// Nothing here talks to a bucket, a mailbox or a model: jobs/reports.hpp
-// does, and records the outcome through these functions.
 #pragma once
 
 #include "core/body.hpp"
@@ -163,7 +156,7 @@ struct ReportFilter {
 model::ReportList list_reports(pqxx::transaction_base& tx, const ReportFilter& filter, std::string_view link_base);
 std::optional<model::Report> get_report(pqxx::transaction_base& tx, std::int64_t id, std::string_view link_base);
 
-// ---- report settings and schedules (D-111, D-124) -------------------------------------
+// ---- report settings and schedules (D-111) -------------------------------------
 
 // One schedule inside a save of the report settings: the whole schedule, and the id of the one it replaces.
 struct ScheduleInput {
@@ -195,13 +188,10 @@ Result<model::ReportSettings> served_report_settings(pqxx::transaction_base& tx,
 // members, in id order. Not last_run_on, which the engine writes, nor the times.
 boost::json::object editable(const model::ReportSettings& settings);
 // Locks what replace_report_settings writes, as it locks it (the location's report_settings row, then its schedules
-// in id order; never the location's row, D-124), and gives the ETag of what is stored, for api.change_if_match.
+// in id order; never the location's row, D-111), and gives the ETag of what is stored, for api.change_if_match.
 Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std::int64_t location_id);
-// Replaces the location's report settings and its schedules whole (D-124). Every schedule is checked first, and a
-// refusal (400) writes nothing: a member outside its limits, an id that is not one of the location's schedules or is
-// sent twice, and a new schedule while the location is switched off. Then, in id order, a schedule the input leaves
-// out is deleted (its reports stay), one it names is updated in place when it changed (a new updated_at, never
-// last_run_on), and the new ones are inserted; the format and sections last. A save that changes nothing records nothing.
+// Replaces the location's report settings and its schedules whole (D-111 point 6): everything is checked before
+// anything is written, and a save that changes nothing records nothing.
 Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                       const ReportSettingsInput& input);
 
@@ -211,10 +201,9 @@ Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx
 inline constexpr std::chrono::minutes kReportStalledAfter{60};
 int fail_stalled_reports(pqxx::transaction_base& tx, core::TimePoint now);
 
-// Builds the report of every enabled schedule of an enabled location whose
-// latest run has come and has not been built yet: one report per schedule and run day, however often
-// this is called, in the location's time zone and with the schedule's sections, if it has its own. A schedule
-// made or changed after a run's moment does not run for it. `link_base` as for create_report. Returns how many reports were started.
+// Starts the report of every enabled schedule of an enabled location whose latest run has come and was not
+// started yet: one per schedule and run day, however often this is called. A schedule made or changed after a
+// run's moment does not run for it. `link_base` as for create_report. Returns how many reports were started.
 int start_due_reports(pqxx::transaction_base& tx, std::string_view link_base, core::TimePoint now);
 
 }  // namespace poni::repo

@@ -83,7 +83,7 @@ inline constexpr std::array<std::string_view, 8> kLocalPostStatuses{"draft",   "
 inline constexpr std::array<std::string_view, 4> kLocalPostTopicTypes{"standard", "event", "offer", "alert"};
 
 // What the list's google_state filter takes: the values the CHECK on local_posts.google_state
-// allows, and `none` for a post without one (D-098). `none` is a word of the filter, never a state.
+// allows, and `none` for a post without one (D-094 point 6). `none` is a word of the filter, never a state.
 inline constexpr std::string_view kNoGoogleState = "none";
 inline constexpr std::array<std::string_view, 6> kLocalPostGoogleStateFilter{"processing", "scheduled", "live",
                                                                              "recurring",  "rejected",  kNoGoogleState};
@@ -153,7 +153,7 @@ struct NewLocalPostMedia;
 // (D-114); `media_left_out`: what of Google's files did not come, each named
 // (domain::media_left_out). Otherwise as create_local_post: the location must
 // be synced, and nothing is sent or queued. The copy's copied_from_id names
-// the post copied, which nothing else sets (D-098).
+// the post copied, which nothing else sets (D-094 point 7).
 Result<model::LocalPost> copy_local_post(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const CopySource& source,
                                          const std::vector<NewLocalPostMedia>& brought, const std::vector<std::string>& media_left_out,
                                          std::string_view media_base);
@@ -225,20 +225,10 @@ std::vector<std::int64_t> release_orphaned_local_post_approvals(pqxx::transactio
 
 // ---- an edit of a post that is at Google (D-099) ------------------------------------------
 
-// Writes the post's open edit, or replaces it while it is a draft: `content`
-// is the whole content the post is to have. Nothing goes to Google.
-// A post can have an edit while it is `sent`, has a name at Google, has no
-// removal requested and belongs to a synced location, and only if its
-// content is something a draft can hold. The post's content as the engine
-// holds it now becomes the edit's base, and the fields the edit changes are
-// those in which `content` differs from it: the caller has checked the
-// client's If-Match against the post's ETag first (D-108), which is what
-// says that this content is what the person saw when they wrote the edit.
-// An edit never writes another field. The content is normalized; a kind, a
-// time to publish at or a repeat other than the post's is refused (invalid,
-// naming the member). Every call rewrites
-// the edit whole, also one with the content the edit already has: its
-// writer, its time, its checks (a failed one included) and its base.
+// Writes the post's draft edit, or replaces it whole: `content` is the whole
+// content the post is to have. The post's content now becomes the edit's
+// base, so the caller must have checked If-Match against the post's ETag
+// first (D-108). Nothing goes to Google. See D-099.
 Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
                                                const domain::LocalPostContent& content, std::string_view media_base);
 
@@ -246,17 +236,9 @@ Result<model::LocalPost> write_local_post_edit(pqxx::transaction_base& tx, audit
 // post. The audit entry keeps what it said.
 Result<void> discard_local_post_edit(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id);
 
-// Approves the post's draft edit. `content` is what the person read: the
-// post as it would say with the edit applied (LocalPost.edit.content, which
-// is domain::local_post_with_edit of the post as it is now). Enqueues the
-// job that sends the edit, and is the only function that enqueues
-// local_posts.edit. Refuses unless `content` equals that, the post can still
-// have an edit, the edit changes something that Google does not have yet, no
-// field it changes was changed at Google since it was written
-// (domain::local_post_edit_request), every check passes as things are now,
-// both posting switches are on and the location is synced. What was approved
-// is kept: the claim and the job send nothing for a post that would say
-// anything else.
+// Approves the post's draft edit; the only function that enqueues
+// local_posts.edit. `content` is what the person read, LocalPost.edit.content
+// as served now, and must equal it. See D-099.
 Result<model::LocalPost> approve_local_post_edit(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
                                                  const domain::LocalPostContent& content, std::string_view media_base);
 
@@ -279,15 +261,10 @@ struct LocalPostEditClaim {
     std::string detail;
 };
 
-// The first step of carrying an approved edit out, in one transaction: locks
-// the post and its edit, checks that the approval is no older than
-// `approval_valid_for`, that what the post would say with the edit applied
-// is exactly what a person approved, that the post still is one that can
-// have an edit (sent, named, no removal requested, its name one of its
-// location's), reads both posting switches and the location, runs the
-// checks again, and then marks the edit `sending` as of `now`. Anything else
-// than `claimed` has been dealt with and the caller must not send. An edit
-// that is `sending` already is left exactly as it is.
+// The first step of carrying an approved edit out: checks the approval again
+// in one transaction (D-099) and marks the edit `sending` as of `now`.
+// Anything else than `claimed` has been dealt with and the caller must not
+// send; an edit that is `sending` already is left as it is.
 LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now, std::string_view media_base);
 
 struct LocalPostEditRequest {
@@ -308,19 +285,11 @@ struct LocalPostEditRequest {
     std::vector<std::string> changed_since_approval;
 };
 
-// The second step, with the post as Google returned it a moment ago. Like
-// the bookkeeping below it acts only on the edit as claimed at `claimed_at`:
-// an edit that was given back and claimed again since is another run's, and
-// nothing is sent for it from here. Nor for a claim older than
-// `approval_valid_for`. It stores the read on the post's row (as the sync
-// would), then works out what the edit writes against it
-// (domain::local_post_edit_request, with the edit's base). Nothing to write:
-// Google has what the edit changes, and the edit is done without a request.
-// A field the edit changes was changed at Google since it was written, the
-// post would no longer say what was approved (a field the edit leaves alone
-// changed at Google since the approval), a removal was requested meanwhile,
-// or the post holds what a draft cannot hold: the edit is a draft again with
-// the reason. Otherwise the mask and the body to send.
+// The second step, with the post as Google returned it a moment ago: stores
+// the read as the sync would, then works out the mask and body against it
+// (domain::local_post_edit_request). Acts only on the edit as claimed at
+// `claimed_at` and no later than `approval_valid_for`; anything that stops
+// the edit makes it a draft again with the reason. See D-099.
 LocalPostEditRequest prepare_local_post_edit(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint claimed_at, const gbp::LocalPost& read,
                                              core::TimePoint now, std::string_view media_base);
 
@@ -328,14 +297,10 @@ LocalPostEditRequest prepare_local_post_edit(pqxx::transaction_base& tx, std::in
 // edit only if it is `sending` under the claim made at `claimed_at`, and
 // does nothing otherwise.
 
-// Google accepted the update: the post's row takes Google's answer (through
-// apply_local_post), its edited_by and edited_at name the edit's author and
-// this moment, the edit's row goes, and the audit entry keeps the content
-// before and after and who approved. `sent` and `mask` are what was sent.
-// Where the answer does not say what was sent in a field of the mask
-// (domain::edit_fields_not_shown; nothing else about the answer counts),
-// staff are notified: the edit is settled all the same. The location is read
-// again 1, 5 and 15 minutes on.
+// Google accepted the update: the post's row takes Google's answer and names
+// the edit's author, and the edit's row goes. `sent` and `mask` are what was
+// sent; where the answer does not show them (domain::edit_fields_not_shown),
+// staff are notified.
 void local_post_edit_accepted(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint claimed_at, const domain::LocalPostContent& sent,
                               const std::vector<std::string_view>& mask, const gbp::LocalPost& updated, core::TimePoint now);
 
@@ -360,12 +325,9 @@ void local_post_edit_not_made(pqxx::transaction_base& tx, std::int64_t id, core:
 void local_post_edit_unknown(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint claimed_at, const std::string& error,
                              core::TimePoint now);
 
-// Edits on their way that no queued or running job will carry out (a job
-// that died for good, or ended without its bookkeeping). One approved at or
-// before `approved_before` returns to `draft`, nothing having been sent. One
-// that is `sending` returns to `draft` as an edit Google did not confirm, and
-// staff are notified. Never while a job for the edit is queued or running,
-// however long ago it was claimed: that job may still send. Returns their
+// Edits that no queued or running job will carry out return to `draft`: an
+// approved one as not sent, a `sending` one as not confirmed. Never while a
+// job for the edit is queued or running: it may still send. Returns their
 // posts' ids.
 std::vector<std::int64_t> release_orphaned_local_post_edits(pqxx::transaction_base& tx, core::TimePoint approved_before, core::TimePoint now);
 
@@ -389,30 +351,17 @@ model::LocalPostMedia create_local_post_media(pqxx::transaction_base& tx, audit:
 
 // ---- removal (D-088 point 7) ----------------------------------------------------------------
 
-// A signed-in person asks for a post to be deleted at Google: any post that
-// Google has, of an accessible location, also while it is switched off
-// (D-102), also one made in Google's own interface. The only function that enqueues local_posts.remove. It works
-// while posting is switched off: deleting is the only way to stop a
-// scheduled post or to take one down. The audit entry keeps a copy of the
-// post's content and of what it showed. Asking again while a removal is
-// under way, or for a post that is removed, changes nothing. An edit never
-// stands in its way (D-099): a draft edit of the post is discarded with the
-// request, its content kept in the same audit entry, and an approved one is
-// stopped when its job claims it.
+// A signed-in person asks for a post that Google has to be deleted there; the
+// only function that enqueues local_posts.remove. Works while the location or
+// posting is switched off, and discards a draft edit (D-088 point 7, D-099).
+// The audit entry keeps what the post said and showed.
 Result<model::LocalPost> request_local_post_removal(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
                                                     std::string_view media_base);
 
-// What the removal job is to delete, read with the post's row locked: only
-// a post whose removal a person asked for, by the location's own ids at
-// Google and the post's id from its name. Otherwise why nothing is deleted,
-// for the log: no person asked, the post is removed already, or the request
-// can't be carried out and was given back with the reason. A post whose name
-// does not belong to its location, or whose location is no longer accessible, is
-// not deleted. Nor is one whose request is older than `removal_valid_for`: a
-// job that ran late deletes nothing. An answer without a name may have
-// written (the request given back, its audit entry, the notification): the
-// caller commits either way, so run it in Database::tx, never as a refusal
-// that is rolled back.
+// What the removal job is to delete, with the post's row locked: the post a
+// person asked to remove, by its location's ids now (D-088 point 7);
+// otherwise why not, for the log. An answer without a name may have given the
+// request back, so the caller commits either way: run it in Database::tx.
 std::expected<gbp::LocalPostName, std::string> local_post_removal_target(pqxx::transaction_base& tx, std::int64_t id, core::TimePoint now);
 
 // The post as Google has it a moment before it is deleted, stored on its
@@ -483,13 +432,11 @@ struct LocalPostsSyncOutcome {
     std::vector<MissingLocalPost> missing;
 };
 
-// Stores a complete list of the location's posts as Google returned it, in
-// this order: settles sends whose outcome is unknown (a listed post that no
-// row has yet, with the content that was sent and created while that send
-// was open, is adopted by the send that started last before it; a send left
-// without one fails once kLocalPostFailAfter has passed), then inserts or updates every listed post by
-// its name, then marks the location read. Notifications for a failed send and a
-// post Google rejected are raised here. Nothing is marked removed.
+// Stores a complete list of the location's posts as Google returned it:
+// first settles sends of unknown outcome (adopted by the send that started
+// last before the post was created, or failed after kLocalPostFailAfter),
+// then stores every listed post by its name, and raises the notifications for
+// a failed send and a rejected post. Nothing is marked removed.
 LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t location_id,
                                         const std::vector<gbp::LocalPost>& posts, core::TimePoint now);
 

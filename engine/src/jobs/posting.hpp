@@ -1,26 +1,11 @@
 // Posting, approved by a person or decided by the policy (architecture 4.1,
-// step 5): the only code that writes a reply to
-// Google.
+// step 4): the only code that writes a reply to Google. The rules are in
+// db/repo_posting.hpp (D-062, D-069).
 //
-//   replies.post      one approved draft. Reads the review from Google
-//                     again and stops unless it still exists, is unchanged
-//                     since the draft was written and has no reply but the
-//                     engine's own; checks both kill switches; then sends
-//                     one PUT. Enqueued by the approval of a signed-in
-//                     person (repo::approve_draft) or, where a person
-//                     switched auto reply on, by the policy
-//                     (repo::schedule_auto_reply, D-069). Nothing else.
+//   replies.post      one approved or scheduled draft: reads the review from
+//                     Google again, claims it, sends one PUT.
 //   replies.confirm   every minute: reads the reviews that have an open
-//                     post and settles each one. Google shows a new reply
-//                     minutes after accepting it (spike B6), so "posted"
-//                     and "published" are different states.
-//
-// What can't be known is treated as possibly posted. A PUT that timed out,
-// a 5xx, a crash between the PUT and the bookkeeping: each leaves the post
-// open, and while a post is open the engine does not post to that review
-// again. The confirmation settles it by reading; if the reply has not shown
-// up when the window ends, the draft goes back to the approval queue for a
-// person to look at. Nothing here retries a PUT whose outcome is unknown.
+//                     post and settles each one.
 #pragma once
 
 #include "connectors/gbp/reader.hpp"
@@ -47,7 +32,7 @@ inline constexpr std::chrono::seconds kOrphanedApprovalAfter{15 * 60};
 
 struct PostingOptions {
     // How long a sent reply may stay invisible on Google before the engine
-    // gives up waiting. The spike saw 4 to 6 minutes.
+    // gives up waiting.
     std::chrono::seconds confirm_window{30 * 60};
 };
 

@@ -18,7 +18,7 @@
 namespace poni::repo {
 
 model::UserList list_users(pqxx::transaction_base& tx, std::string_view status) {
-    // A role account is no person: it is never offered as an assignee (D-115).
+    // A role account is no person: it is never offered as an assignee (D-106).
     const std::string select = "SELECT id, email, name, picture_url, status FROM users WHERE NOT role_account";
     const std::string order = " ORDER BY lower(name), id";
     if (status == "all") return {.items = db::rows_as<model::User>(tx, select + order)};
@@ -119,7 +119,7 @@ void follow_name(pqxx::transaction_base& tx, const LockedUser& user, const std::
                   now);
 }
 
-// Whether the directory puts the user in the role accounts' unit (D-115). Never without an entry: a user missing from
+// Whether the directory puts the user in the role accounts' unit (D-106). Never without an entry: a user missing from
 // the list keeps the flag they had.
 void follow_role_account(pqxx::transaction_base& tx, const LockedUser& user, bool role_account, core::TimePoint now) {
     if (role_account == user.role_account) return;

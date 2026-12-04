@@ -378,12 +378,7 @@ AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, core
         text, {.settings = *settings, .target_language = row[5].as<std::string>(), .mode = row[4].as<std::string>()});
     if (!report.passed()) return no(std::move(verdict), std::format("The reply fails a check ({}).", report.failed_names()));
 
-    // 5. The go-live test (D-074): this location's configuration, as it is
-    // now, has passed one that covers what its policy auto replies. A setting
-    // changed since the pass, at scheduling or between then and the claim,
-    // stops the post until a person has run the test again. The gate recomputes
-    // and stores the location's go-live status, and passes only at `passed`
-    // (D-126): not while a newer test of the same configuration runs.
+    // 5. The go-live gate, recomputed for the configuration as it is now (D-074, D-126).
     const auto go_live = go_live_gate(tx, verdict.location_id);
     if (!go_live.passed) return no(std::move(verdict), go_live.reason);
 
@@ -565,7 +560,6 @@ Claim claim_post(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePo
         }
         return {.outcome = Outcome::in_flight, .detail = "an earlier post to this review is unconfirmed"};
     }
-    // The kill switches, read in the transaction that opens the post.
     auto off = switch_obstacle(*state);
     if (!off && !state->synced) off = "The review's location is no longer synced.";
     if (off) {
@@ -604,7 +598,7 @@ Claim claim_post(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePo
                      automatic ? state->policy_version : OptString{}, automatic ? state->policy_snapshot : OptString{}, now_text});
     set_draft(tx, draft_id, "posting", std::nullopt, now);
     if (automatic) {
-        // Who stands behind this post: the policy, by its version (architecture 4.1, step 5).
+        // Who stands behind this post: the policy, by its version (architecture 4.1, step 4).
         audit::record(tx, auto_reply(),
                       {.action = "reply.post_started",
                        .object_type = "draft",

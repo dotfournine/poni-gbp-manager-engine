@@ -33,7 +33,7 @@ namespace poni::repo {
 // person's save. Nothing copies settings between locations, and a location's
 // client has nothing to do with them.
 
-// The location's two bundles as they are stored. Nothing is merged in and
+// The location's content and reply bundles as they are stored. Nothing is merged in and
 // nothing is filled in: the error says which bundle the location has no row
 // of, or which member a row lacks.
 std::expected<domain::ResolvedSettings, std::string> stored_settings(pqxx::transaction_base& tx, std::int64_t location_id);
@@ -48,7 +48,7 @@ Result<domain::ReportSettings> report_settings(pqxx::transaction_base& tx, std::
 
 // Replaces one bundle of the location with this, whole. A bundle equal to the stored one changes nothing.
 // The report settings are saved with the location's schedules (repo::replace_report_settings in
-// db/repo_reports.hpp, D-124), which writes their bundle through write_report_bundle.
+// db/repo_reports.hpp, D-111), which writes their bundle through write_report_bundle.
 Result<domain::ContentSettings> replace_content_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                          const domain::ContentSettings& settings);
 Result<domain::ReplySettings> replace_reply_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
@@ -59,7 +59,7 @@ Result<domain::ReportSettings> write_report_bundle(pqxx::transaction_base& tx, a
                                                    const domain::ReportSettings& settings);
 
 // What a bundle's ETag covers (D-108): every member, in member order. The report settings' ETag covers their
-// schedules too (repo::editable(const model::ReportSettings&), D-124); this one is what a save compares and records.
+// schedules too (repo::editable(const model::ReportSettings&), D-111); this one is what a save compares and records.
 boost::json::object editable(const domain::ContentSettings& settings);
 boost::json::object editable(const domain::ReplySettings& settings);
 boost::json::object editable(const domain::ReportSettings& settings);
