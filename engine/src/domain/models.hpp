@@ -905,59 +905,8 @@ BOOST_DESCRIBE_STRUCT(GoLiveTest, (),
                       (id, location_id, location_title, fingerprint, status, summary, auto_reply_min_stars, corpus_version, corpus_current,
                        kb_version, repeats, real_reviews, cases_total, cases_done, model_calls, spent_usd, started_by, started_at, finished_at, cases))
 
-// What a test of one configuration would take, from the number of cases and
-// repeats, the price settings and the recent model calls.
-struct GoLiveEstimate {
-    std::int64_t cases = 0;
-    std::int64_t real_reviews = 0;
-    // Requests to the analyzer and the writer, and at most this many to the judge.
-    std::int64_t model_calls = 0;
-    std::int64_t judge_calls = 0;
-    // Nothing when there are no recent calls to measure.
-    std::optional<std::int64_t> seconds;
-    std::optional<double> cost_usd;
-    // What the numbers leave out ("no price is set for ...").
-    std::vector<std::string> notes;
-};
-BOOST_DESCRIBE_STRUCT(GoLiveEstimate, (), (cases, real_reviews, model_calls, judge_calls, seconds, cost_usd, notes))
-
-// Where one location's configuration stands (D-102). Locations with the same
-// fingerprint share their tests and their pass, but each is submitted on its own.
-struct GoLiveLocation {
-    std::int64_t location_id = 0;
-    std::string location_title;
-    // The client it is grouped under, for display only.
-    std::optional<std::int64_t> client_id;
-    std::optional<std::string> client_name;
-    // Why this location can't be tested (no industry profile); nothing when it can.
-    std::optional<std::string> problem;
-    // Nothing when the location can't be tested.
-    std::optional<std::string> fingerprint;
-    // "not_tested", "running", "passed", "failed", "inconclusive" or "cancelled".
-    std::string state;
-    // Why, where the state alone doesn't say ("the policy auto replies more than the last pass covered").
-    std::optional<std::string> state_detail;
-    // The pass that lets this location auto reply, if there is one.
-    std::optional<GoLiveTest> pass;
-    // The newest test of its fingerprint.
-    std::optional<GoLiveTest> latest_test;
-    // Nothing when the location can't be tested.
-    std::optional<GoLiveEstimate> estimate;
-};
-BOOST_DESCRIBE_STRUCT(GoLiveLocation, (),
-                      (location_id, location_title, client_id, client_name, problem, fingerprint, state, state_detail, pass, latest_test,
-                       estimate))
-
-struct GoLiveOverview {
-    std::int64_t repeats = 0;
-    std::string judge_provider;
-    std::string judge_model;
-    // Every provider the three tasks name has an address and a key; filled in by the API.
-    bool providers_configured = false;
-    // Every enabled location, by title.
-    std::vector<GoLiveLocation> locations;
-};
-BOOST_DESCRIBE_STRUCT(GoLiveOverview, (), (repeats, judge_provider, judge_model, providers_configured, locations))
+// A location's tests, newest first, each without its cases (D-125).
+using GoLiveTestList = Paged<GoLiveTest>;
 
 // ---- reports (FR-8, D-085, D-104) --------------------------------------------------
 

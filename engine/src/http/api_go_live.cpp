@@ -1,6 +1,6 @@
-// The go-live test's part of the dashboard's API (D-074): where every
-// location's configuration stands, starting a test, stopping one, and reading
-// a test with its cases. Paths, parameters and bodies are defined in
+// The go-live test's part of the dashboard's API (D-074, D-125): a
+// location's tests, starting one, stopping one, and reading a test with its
+// cases. Paths, parameters and bodies are defined in
 // api/openapi.yaml; change that file first.
 //
 // A test starts only here, by a signed-in person. Starting one queues jobs
@@ -20,11 +20,15 @@ using boost::beast::http::verb;
 using namespace api_support;
 
 void add_go_live_routes(Router& router, const Api& api) {
-    router.add(verb::get, "/api/go-live", {Access::user, "go_live.read"},
-               [api](const Request&) -> asio::awaitable<Response> {
-                   co_return ok(co_await api.query([providers = api.options.llm_providers, parallel = api.options.job_workers](pqxx::work& tx) {
-                       return repo::go_live_overview(tx, providers, parallel);
-                   }));
+    router.add(verb::get, "/api/locations/{id}/go-live-tests", {Access::user, "go_live.read"},
+               [api](const Request& request) -> asio::awaitable<Response> {
+                   const auto id = path_id(request);
+                   if (!id) co_return not_found("location");
+                   const QueryParams query(request.query);
+                   db::Page page;
+                   bool bad = false;
+                   if (!read_page(query, page, bad)) co_return bad_query();
+                   co_return respond(co_await api.query([id = *id, page](pqxx::work& tx) { return repo::list_go_live_tests(tx, id, page); }));
                });
 
     // The request that spends money on model calls. Its own action name, so

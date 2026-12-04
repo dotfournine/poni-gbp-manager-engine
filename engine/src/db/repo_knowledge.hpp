@@ -72,9 +72,6 @@ struct KnowledgeDefaults {
 
 KnowledgeDefaults knowledge_defaults(pqxx::transaction_base& tx);
 
-// USD per million tokens; nothing for a model without a price.
-std::optional<model::ModelPrice> model_price(pqxx::transaction_base& tx, const std::string& model);
-
 // ---- for the dashboard ------------------------------------------------------------------
 
 // The whole knowledge base, read-only, without the corpus texts.

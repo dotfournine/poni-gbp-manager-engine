@@ -2,8 +2,8 @@
 // location's configuration, how wide a policy is, and what a test's cases
 // add up to.
 //
-// A location may auto reply only while its fingerprint has a passing test at
-// least as wide as its policy. The fingerprint holds everything that changes
+// A location may auto reply only while it has a passing test of its own
+// fingerprint (D-125) at least as wide as its policy. The fingerprint holds everything that changes
 // what the models are asked and what the code checks, and nothing else: a
 // settings edit that leaves the prompts alone changes nothing, and the daily
 // cap, the delay, the window and the time zone are not in it.

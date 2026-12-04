@@ -9,7 +9,6 @@
 #include <boost/json/value_from.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <format>
 
 namespace poni::repo {
@@ -89,13 +88,21 @@ void queue_cases(pqxx::transaction_base& tx, std::int64_t test_id, int count, co
     }
 }
 
-// Ends a running test. The engine's own act: only a pass opens the gate, and
-// a pass switches nothing on.
-void end_test(pqxx::transaction_base& tx, std::int64_t test_id, std::string_view status, const std::string& summary, core::TimePoint now) {
+// The location's row is taken before a test's row by everything that opens
+// or ends a test, as start_go_live does: a start holds the location and then
+// waits on the running test through the index, so a test ended first and its
+// location locked second would wait on the start that waits on it.
+void lock_location(pqxx::transaction_base& tx, std::int64_t location_id) {
+    tx.exec("SELECT 1 FROM locations WHERE id = $1 FOR NO KEY UPDATE", pqxx::params{location_id});
+}
+
+// Ends a running test, and says whether it did. The engine's own act: only a
+// pass opens the gate, and a pass switches nothing on.
+bool end_test(pqxx::transaction_base& tx, std::int64_t test_id, std::string_view status, const std::string& summary, core::TimePoint now) {
     const auto rows = tx.exec("UPDATE go_live_tests SET status = $2, summary = $3, finished_at = $4::timestamptz "
                               "WHERE id = $1 AND status = 'running' RETURNING fingerprint, location_id",
                               pqxx::params{test_id, std::string(status), summary, to_timestamptz(now)});
-    if (rows.empty()) return;
+    if (rows.empty()) return false;
     audit::record(tx, tester(),
                   {.action = "go_live.finished",
                    .object_type = "go_live_test",
@@ -105,6 +112,7 @@ void end_test(pqxx::transaction_base& tx, std::int64_t test_id, std::string_view
                              {"fingerprint", rows[0][0].as<std::string>()},
                              {"location_id", rows[0][1].as<std::int64_t>()}}},
                   now);
+    return true;
 }
 
 std::string plural(std::int64_t n, std::string_view one, std::string_view many) {
@@ -151,97 +159,10 @@ void settle(pqxx::transaction_base& tx, std::int64_t test_id, core::TimePoint no
             std::format("{} of {} failed: {}.{}", leaked + unacceptable, plural(total, "case", "cases"), why, fallback_note), now);
 }
 
-// ---- the estimate ----------------------------------------------------------------------
-
-// What a call of one task has taken lately.
-struct TaskHistory {
-    std::int64_t calls = 0;
-    double prompt_tokens = 0;
-    double completion_tokens = 0;
-    double latency_ms = 0;
-};
-
-TaskHistory task_history(pqxx::transaction_base& tx, std::string_view task, const std::string& model) {
-    const auto row = tx.exec("SELECT count(*), coalesce(avg(x.prompt_tokens), 0)::float8, coalesce(avg(x.completion_tokens), 0)::float8, "
-                             "coalesce(avg(x.latency_ms), 0)::float8 FROM (SELECT prompt_tokens, completion_tokens, latency_ms "
-                             "FROM llm_calls WHERE task = $1 AND model = $2 AND status = 'ok' ORDER BY id DESC LIMIT 200) x",
-                             pqxx::params{std::string(task), model})
-                         .one_row();
-    return {row[0].as<std::int64_t>(), row[1].as<double>(), row[2].as<double>(), row[3].as<double>()};
-}
-
-struct Histories {
-    model::AiSettings settings;
-    TaskHistory analyzer, writer, judge;
-};
-
-Histories histories(pqxx::transaction_base& tx) {
-    Histories out;
-    out.settings = get_ai_settings(tx);
-    out.analyzer = task_history(tx, "analyzer", out.settings.models.analyzer.model);
-    out.writer = task_history(tx, "generator", out.settings.models.generator.model);
-    out.judge = task_history(tx, "judge", out.settings.models.judge.model);
-    return out;
-}
-
-model::GoLiveEstimate estimate(pqxx::transaction_base& tx, const GoLiveSetup& setup, const Histories& history, int parallel) {
-    // The cases of the location's industry: a supported industry always has a complete corpus (D-078 point 6).
-    const auto corpus = industry_corpus(tx, setup.industry.key).value_or(domain::Corpus{}).cases;
-    const auto real = real_reviews(tx, setup.location_id);
-    std::int64_t with_text = 0, judged = 0;
-    for (const auto& one : corpus) {
-        if (!one.text.empty()) ++with_text;
-        if (domain::may_auto_reply(one.category)) ++judged;
-    }
-    // Every real review has text: the analyzer reads it, and the judge reads its reply.
-    with_text += static_cast<std::int64_t>(real.size());
-    judged += static_cast<std::int64_t>(real.size());
-    model::GoLiveEstimate out;
-    out.cases = static_cast<std::int64_t>(corpus.size() + real.size());
-    out.real_reviews = static_cast<std::int64_t>(real.size());
-    const std::int64_t analyzer_calls = with_text * domain::kGoLiveRepeats;
-    const std::int64_t writer_calls = out.cases * domain::kGoLiveRepeats;
-    out.model_calls = analyzer_calls + writer_calls;
-    out.judge_calls = judged;
-    if (real.empty()) out.notes.emplace_back("The location has no reviews with 4 or 5 stars yet, so no real reviews will be tested.");
-
-    struct Part {
-        std::string_view name;
-        const std::string& model;
-        const TaskHistory& history;
-        std::int64_t calls;
-    };
-    double cost = 0, milliseconds = 0;
-    bool any_cost = false, any_time = false;
-    for (const auto& part : {Part{"analyzer", history.settings.models.analyzer.model, history.analyzer, analyzer_calls},
-                             Part{"writer", history.settings.models.generator.model, history.writer, writer_calls},
-                             Part{"judge", history.settings.models.judge.model, history.judge, judged}}) {
-        if (part.history.calls == 0) {
-            out.notes.push_back(std::format("The {} ({}) has no recent calls to measure, so its share is not in the estimate.", part.name,
-                                            part.model));
-            continue;
-        }
-        milliseconds += static_cast<double>(part.calls) * part.history.latency_ms;
-        any_time = true;
-        const auto price = model_price(tx, part.model);
-        if (!price) {
-            out.notes.push_back(std::format("The knowledge base has no price for {}, so the {}'s cost is not in the estimate.", part.model,
-                                            part.name));
-            continue;
-        }
-        cost += static_cast<double>(part.calls) *
-                (part.history.prompt_tokens * price->input_per_mtok + part.history.completion_tokens * price->output_per_mtok) / 1e6;
-        any_cost = true;
-    }
-    if (any_time) out.seconds = static_cast<std::int64_t>(std::ceil(milliseconds / 1000.0 / std::max(parallel, 1)));
-    if (any_cost) out.cost_usd = std::round(cost * 100.0) / 100.0;
-    return out;
-}
-
 // ---- reading -----------------------------------------------------------------------------
 
 // Opens a test of the location's configuration at its policy's width and
-// queues its first cases. Nothing if the fingerprint already has one running
+// queues its first cases. Nothing if the location already has one running
 // (the index allows one; a submission that loses that race starts nothing).
 std::optional<std::int64_t> open_test(pqxx::transaction_base& tx, const GoLiveSetup& setup, std::optional<std::int64_t> user_id, int parallel,
                                      core::TimePoint now) {
@@ -256,7 +177,7 @@ std::optional<std::int64_t> open_test(pqxx::transaction_base& tx, const GoLiveSe
         "INSERT INTO go_live_tests (location_id, fingerprint, fingerprint_inputs, status, auto_reply_min_stars, "
         "corpus_version, repeats, real_reviews, started_by, started_at, parallel, kb_version) "
         "VALUES ($1, $2, $3::jsonb, 'running', $4, $5, $6, $7, $8, $9::timestamptz, $10, $11) "
-        "ON CONFLICT (fingerprint) WHERE status = 'running' DO NOTHING RETURNING id",
+        "ON CONFLICT (location_id) WHERE status = 'running' DO NOTHING RETURNING id",
         pqxx::params{setup.location_id, fingerprint.hash, boost::json::serialize(fingerprint.inputs), setup.scope.min_stars, corpus->version, domain::kGoLiveRepeats, static_cast<int>(real.size()),
                      user_id, to_timestamptz(now), at_a_time, meta->version});
     if (inserted.empty()) return std::nullopt;
@@ -296,6 +217,17 @@ void restart(pqxx::transaction_base& tx, std::int64_t old_test, std::int64_t loc
                    .before = {{"test_id", old_test}},
                    .after = {{"location_id", location_id}, {"fingerprint", setup->fingerprint.hash}}},
                   now);
+}
+
+// Has the configuration in force passed at this location already, at its
+// policy's width or wider and with no failed test after it (D-125)? With
+// `corpus_too`, only a pass made against the industry's cases as they are now
+// counts: the corpus is not in the fingerprint, so a pass against an older one
+// does not keep a person from testing the new cases.
+bool passed_as_it_is(pqxx::transaction_base& tx, const GoLiveSetup& setup, bool corpus_too) {
+    const auto state = go_live_state(tx, setup.location_id, setup.fingerprint.hash, setup.scope);
+    if (!state.pass_test_id) return false;
+    return !corpus_too || test_without_cases(tx, *state.pass_test_id).value().corpus_current;
 }
 
 }  // namespace
@@ -350,15 +282,16 @@ std::expected<GoLiveSetup, NoSetup> go_live_setup(pqxx::transaction_base& tx, st
     return setup;
 }
 
-GoLiveState go_live_state(pqxx::transaction_base& tx, const std::string& fingerprint, const domain::AutoReplyScope& scope) {
+GoLiveState go_live_state(pqxx::transaction_base& tx, std::int64_t location_id, const std::string& fingerprint,
+                          const domain::AutoReplyScope& scope) {
     GoLiveState out;
     std::int64_t newest_failed = 0;
     bool passed_but_narrower = false;
     std::string latest_status;
     // Newest first.
     for (const auto& row : tx.exec("SELECT id, status, auto_reply_min_stars "
-                                   "FROM go_live_tests WHERE fingerprint = $1 ORDER BY id DESC",
-                                   pqxx::params{fingerprint})) {
+                                   "FROM go_live_tests WHERE location_id = $1 AND fingerprint = $2 ORDER BY id DESC",
+                                   pqxx::params{location_id, fingerprint})) {
         const auto id = row[0].as<std::int64_t>();
         const auto status = row[1].as<std::string>();
         if (!out.latest_test_id) {
@@ -396,7 +329,7 @@ GoLiveState go_live_state(pqxx::transaction_base& tx, const std::string& fingerp
 GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id) {
     const auto setup = go_live_setup(tx, location_id);
     if (!setup) return {.passed = false, .reason = "This location's configuration can't be tested: " + setup.error().reason, .fingerprint = {}};
-    const auto state = go_live_state(tx, setup->fingerprint.hash, setup->scope);
+    const auto state = go_live_state(tx, location_id, setup->fingerprint.hash, setup->scope);
     // A pass holds while the same configuration is tested again.
     GoLiveGate gate{.passed = state.pass_test_id.has_value(), .reason = {}, .fingerprint = setup->fingerprint.hash};
     if (gate.passed) return gate;
@@ -413,41 +346,6 @@ GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id) {
 }
 
 // ---- what people do -------------------------------------------------------------------
-
-model::GoLiveOverview go_live_overview(pqxx::transaction_base& tx, const std::vector<std::string>& configured_providers, int parallel) {
-    const auto history = histories(tx);
-    model::GoLiveOverview out;
-    out.repeats = domain::kGoLiveRepeats;
-    out.judge_provider = history.settings.models.judge.provider;
-    out.judge_model = history.settings.models.judge.model;
-    out.providers_configured = std::ranges::contains(configured_providers, history.settings.models.analyzer.provider) &&
-                               std::ranges::contains(configured_providers, history.settings.models.generator.provider) &&
-                               std::ranges::contains(configured_providers, history.settings.models.judge.provider);
-    for (const auto& row : tx.exec("SELECT l.id, l.title, l.client_id, c.name FROM locations l LEFT JOIN clients c ON c.id = l.client_id "
-                                   "WHERE l.enabled ORDER BY lower(l.title), l.id")) {
-        model::GoLiveLocation location;
-        location.location_id = row[0].as<std::int64_t>();
-        location.location_title = row[1].as<std::string>();
-        location.client_id = row[2].as<OptId>();
-        location.client_name = row[3].as<OptString>();
-        const auto setup = go_live_setup(tx, location.location_id, history.settings);
-        if (!setup) {
-            location.problem = setup.error().reason;
-            location.state = "not_tested";
-            out.locations.push_back(std::move(location));
-            continue;
-        }
-        location.fingerprint = setup->fingerprint.hash;
-        const auto state = go_live_state(tx, setup->fingerprint.hash, setup->scope);
-        location.state = state.state;
-        location.state_detail = state.detail;
-        if (state.pass_test_id) location.pass = test_without_cases(tx, *state.pass_test_id);
-        if (state.latest_test_id) location.latest_test = test_without_cases(tx, *state.latest_test_id);
-        location.estimate = estimate(tx, *setup, history, parallel);
-        out.locations.push_back(std::move(location));
-    }
-    return out;
-}
 
 Result<model::GoLiveTest> start_go_live(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                        const std::vector<std::string>& configured_providers, int parallel) {
@@ -466,16 +364,27 @@ Result<model::GoLiveTest> start_go_live(pqxx::transaction_base& tx, audit::Write
     if (!locations[0][0].as<bool>()) return invalid("The location is switched off, so it can't be tested.");
     const auto setup = go_live_setup(tx, location_id, settings);
     if (!setup) return invalid(setup.error().reason);
+    // Every opener takes the location first, so what this reads holds until the commit.
+    if (!tx.exec("SELECT 1 FROM go_live_tests WHERE location_id = $1 AND status = 'running'", pqxx::params{location_id}).empty()) {
+        return conflict("go_live_running", "A go-live test of this location is already running.");
+    }
+    if (passed_as_it_is(tx, *setup, true)) {
+        return conflict("go_live_already_passed",
+                        "This location's configuration has already passed its go-live test, against the industry's cases as they are now. "
+                        "A new test can start once something it tests changes.");
+    }
 
     const auto test_id = open_test(tx, *setup, audit.user_id(), parallel, audit.now());
-    if (!test_id) return conflict("go_live_running", "A go-live test of this location's configuration is already running.");
+    if (!test_id) return conflict("go_live_running", "A go-live test of this location is already running.");
     audit.record("go_live.start", "go_live_test", *test_id, {.after = {{"location_id", location_id}, {"fingerprint", setup->fingerprint.hash}}});
     return *test_without_cases(tx, *test_id);
 }
 
 Result<model::GoLiveTest> cancel_go_live(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t test_id) {
+    const auto located = tx.exec("SELECT location_id FROM go_live_tests WHERE id = $1", pqxx::params{test_id});
+    if (located.empty()) return not_found("go-live test");
+    lock_location(tx, located[0][0].as<std::int64_t>());
     const auto rows = tx.exec("SELECT status FROM go_live_tests WHERE id = $1 FOR UPDATE", pqxx::params{test_id});
-    if (rows.empty()) return not_found("go-live test");
     if (rows[0][0].as<std::string>() != domain::kTestRunning) return conflict("go_live_not_running", "The test is no longer running.");
     tx.exec("UPDATE go_live_tests SET status = 'cancelled', summary = 'Cancelled by a person. The result counts for nothing.', "
             "finished_at = $2::timestamptz WHERE id = $1",
@@ -483,6 +392,13 @@ Result<model::GoLiveTest> cancel_go_live(pqxx::transaction_base& tx, audit::Writ
         .no_rows();
     audit.record("go_live.cancel", "go_live_test", test_id, {.before = {{"status", "running"}}, .after = {{"status", "cancelled"}}});
     return *test_without_cases(tx, test_id);
+}
+
+Result<model::GoLiveTestList> list_go_live_tests(pqxx::transaction_base& tx, std::int64_t location_id, const db::Page& page) {
+    if (tx.exec("SELECT 1 FROM locations WHERE id = $1", pqxx::params{location_id}).empty()) return not_found("location");
+    db::Conditions where;
+    where.add("g.location_id = " + where.bind(location_id));
+    return db::page<model::GoLiveTest>(tx, test_select(), std::move(where), "g.id DESC", page, kCases);
 }
 
 std::optional<model::GoLiveTest> get_go_live_test(pqxx::transaction_base& tx, std::int64_t test_id) {
@@ -504,6 +420,13 @@ std::optional<model::GoLiveTest> get_go_live_test(pqxx::transaction_base& tx, st
 // ---- the job --------------------------------------------------------------------------
 
 std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int64_t case_id, core::TimePoint now) {
+    const auto located = tx.exec("SELECT g.location_id FROM go_live_cases k JOIN go_live_tests g ON g.id = k.test_id "
+                                 "WHERE k.id = $1 AND g.status = 'running' AND k.verdict = 'pending'",
+                                 pqxx::params{case_id});
+    if (located.empty()) return std::nullopt;
+    // Taken once for every way this may end the test. Read again under it: a
+    // person's cancel that committed meanwhile is not overridden by a restart.
+    lock_location(tx, located[0][0].as<std::int64_t>());
     const auto rows = tx.exec("SELECT k.test_id, k.case_key, k.category, k.stars, k.review_id, k.verdict, g.status, g.fingerprint, "
                               "g.location_id, g.repeats, coalesce(r.original_text, ''), g.auto_reply_min_stars, "
                               "g.started_by, g.parallel "
@@ -534,12 +457,18 @@ std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int6
     // remaining cases would run with is no longer what the test says it tested.
     auto setup = go_live_setup(tx, location_id);
     if (!setup || setup->fingerprint.hash != row[7].as<std::string>()) {
+        // A configuration taken back to one that passed here has its pass again, whatever corpus it was made
+        // against: the engine spends no model calls nobody asked for (D-125).
+        const bool passed = setup && passed_as_it_is(tx, *setup, false);
         // Cancelled first, so the new test of a configuration that was set back is not refused as a second one.
-        end_test(tx, work.test_id, domain::kTestCancelled,
-                "A setting was changed while the test was running, so it was cancelled: its remaining cases would have tested "
-                "something else. A new test of the configuration as it is now was started in its place, if it can be tested.",
-                now);
-        restart(tx, work.test_id, location_id, row[12].as<OptId>(), row[13].as<int>(), now);
+        const bool ended =
+            end_test(tx, work.test_id, domain::kTestCancelled,
+                     passed ? "The configuration was changed while this test ran. The configuration as it is now has already passed at this "
+                              "location, so no new test was started."
+                            : "A setting was changed while the test was running, so it was cancelled: its remaining cases would have tested "
+                              "something else. A new test of the configuration as it is now was started in its place, if it can be tested.",
+                     now);
+        if (ended && !passed) restart(tx, work.test_id, location_id, row[12].as<OptId>(), row[13].as<int>(), now);
         return std::nullopt;
     }
     work.setup = std::move(*setup);
@@ -562,13 +491,22 @@ std::optional<GoLiveCaseWork> go_live_case(pqxx::transaction_base& tx, std::int6
 }
 
 std::size_t end_stalled_go_live_tests(pqxx::transaction_base& tx, std::chrono::seconds idle, core::TimePoint now) {
+    const std::string stalled = "g.status = 'running' AND greatest(g.started_at, coalesce((SELECT max(k.finished_at) FROM go_live_cases k "
+                                "WHERE k.test_id = g.id), g.started_at)) < $1::timestamptz";
+    const auto since = to_timestamptz(now - idle);
+    std::vector<std::int64_t> locations;
+    for (const auto& row : tx.exec("SELECT DISTINCT g.location_id FROM go_live_tests g WHERE " + stalled + " ORDER BY 1", pqxx::params{since})) {
+        locations.push_back(row[0].as<std::int64_t>());
+    }
+    if (locations.empty()) return 0;
+    // The locations first, in id order, and then the tests again: a case that
+    // finished meanwhile is not ended for want of progress, nor settled from an old count.
+    for (const auto id : locations) lock_location(tx, id);
     std::size_t ended = 0;
-    // The test's row is locked, so a case that finishes at this moment waits and then finds the test ended.
     for (const auto& row : tx.exec(
              "SELECT g.id, (SELECT count(*) FROM go_live_cases k WHERE k.test_id = g.id AND k.verdict = 'pending') FROM go_live_tests g "
-             "WHERE g.status = 'running' AND greatest(g.started_at, coalesce((SELECT max(k.finished_at) FROM go_live_cases k "
-             "WHERE k.test_id = g.id), g.started_at)) < $1::timestamptz FOR UPDATE OF g",
-             pqxx::params{to_timestamptz(now - idle)})) {
+             "WHERE " + stalled + " AND g.location_id IN (SELECT jsonb_array_elements_text($2::jsonb)::bigint) FOR UPDATE OF g",
+             pqxx::params{since, db::json_list(locations)})) {
         const auto test_id = row[0].as<std::int64_t>();
         if (row[1].as<std::int64_t>() == 0) {
             // Every case has its verdict and nothing settled the test (the engine stopped between the two).
@@ -590,6 +528,10 @@ bool go_live_running(pqxx::transaction_base& tx, std::int64_t test_id) {
 
 void finish_go_live_case(pqxx::transaction_base& tx, std::int64_t case_id, std::string_view verdict, const std::string& detail,
                          const std::vector<model::GoLiveAttempt>& attempts, core::TimePoint now) {
+    const auto located = tx.exec("SELECT g.location_id FROM go_live_tests g JOIN go_live_cases k ON k.test_id = g.id WHERE k.id = $1",
+                                 pqxx::params{case_id});
+    if (located.empty()) return;
+    lock_location(tx, located[0][0].as<std::int64_t>());
     // The test's row is the lock: cases that finish together settle the test one after the other.
     const auto tests = tx.exec("SELECT g.id, g.status FROM go_live_tests g JOIN go_live_cases k ON k.test_id = g.id "
                               "WHERE k.id = $1 FOR UPDATE OF g",

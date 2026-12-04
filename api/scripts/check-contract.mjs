@@ -666,13 +666,17 @@ try {
 
   // Phase 4.1: the go-live test. The check never starts one: a test calls the
   // models and costs money. It reads, and asks for things that don't exist.
-  const goLive = await call("GET", "/api/go-live");
-  check("GET /api/go-live", "/api/go-live", "GET", goLive);
-  // A finished test the overview shows, or else the one contract-seed.sql adds under a fixed id.
-  const shown = (goLive.json?.locations ?? [])
-    .flatMap((location) => [location.latest_test, location.pass])
-    .find((one) => one && one.status !== "running");
-  const test = await call("GET", `/api/go-live-tests/${shown?.id ?? SEEDED_GO_LIVE_TEST}`);
+  if (seededLocation) {
+    // The seeded location's tests: the one contract-seed.sql adds is among them.
+    const path = `/api/locations/${seededLocation.id}/go-live-tests`;
+    const tests = await call("GET", `${path}?per_page=5`);
+    check(`GET ${path}`, "/api/locations/{id}/go-live-tests", "GET", tests);
+    if (requireData && !(tests.json?.items ?? []).some((one) => one.id === SEEDED_GO_LIVE_TEST)) {
+      fail(`GET ${path}`, "the seeded go-live test is not in its location's list; was the seed applied?");
+    }
+  }
+  expectStatus("GET /api/locations/999999999/go-live-tests", await call("GET", "/api/locations/999999999/go-live-tests"), 404, "not_found");
+  const test = await call("GET", `/api/go-live-tests/${SEEDED_GO_LIVE_TEST}`);
   if (test.status === 200) {
     const path = `/api/go-live-tests/${test.json.id}`;
     check(`GET ${path}`, "/api/go-live-tests/{id}", "GET", test);
