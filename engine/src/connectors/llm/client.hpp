@@ -76,7 +76,7 @@ struct ChatRequest {
     // What the call is for; recorded, never sent.
     std::optional<std::int64_t> location_id;
     std::optional<std::int64_t> review_id;
-    std::optional<std::int64_t> go_live_run_id;
+    std::optional<std::int64_t> go_live_test_id;
 };
 
 struct ChatResult {
@@ -98,7 +98,7 @@ struct CallRecord {
     std::string model;
     std::optional<std::int64_t> location_id;
     std::optional<std::int64_t> review_id;
-    std::optional<std::int64_t> go_live_run_id;
+    std::optional<std::int64_t> go_live_test_id;
     int attempt = 1;
     bool ok = false;
     std::string error;

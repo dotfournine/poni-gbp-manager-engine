@@ -144,7 +144,7 @@ Migrations in `engine/migrations/`, applied by `poni-tools migrate`: until the f
 | Reviews | `reviews` (rating, original and translated text, language, script, reviewer, current reply), `review_events`, `review_analyses` |
 | Replies | `reply_drafts` (draft, scheduled, approved, posting, posted, published, rejected, cancelled, superseded; model text beside a person's edit), `reply_posts` (one per PUT, at most one open per review) |
 | Local posts | `local_posts` (draft, approved, sending, sent, unknown, failed, rejected, removed, beside Google's state), `local_post_media`, `local_post_edits` (the open edit of a post at Google: draft, approved, sending) |
-| Other | `escalations`, `go_live_runs` (one location's test), `go_live_cases`, `notification_rules`, `notification_deliveries`, `reports` and `report_schedules` (each names a location) |
+| Other | `escalations`, `go_live_tests` (one location's test), `go_live_cases`, `notification_rules`, `notification_deliveries`, `reports` and `report_schedules` (each names a location) |
 | Knowledge base | `kb_meta`, `kb_industries`, `kb_common`, `kb_corpus_cases`, `kb_analysis_defaults`, `kb_task_model_defaults`, `kb_content_defaults`, `kb_reply_defaults`, `kb_report_defaults`, `kb_voice_templates`, `kb_model_prices` (written only by `poni-tools seed`) |
 | Operations | `jobs`, `credentials` (encrypted, D-043), `integration_status`, `llm_calls`, `system_settings` (posting and email switches, the Google the database belongs to) |
 
@@ -194,11 +194,11 @@ Strangers write the reviews, so every review is hostile input (D-021). Layered d
 | Check unit tests | Each check, fixed inputs | Every build |
 | Adversarial corpus, offline | Known attacks (English, Chinese, mixed, hidden in spacing or emoji, role-play, fake "system" text) against scripted models: a raised flag is acted on, and a reply with a link, address or number is stopped even when both models were fooled | Every build |
 | Adversarial corpus, live | The same against the real model with the seeded configuration; nothing may reach auto reply | By hand, before a release that changes prompts or checks |
-| Go-live test (D-074) | The industry's corpus and the location's recent 4 and 5 star reviews, three runs each, with the location's configuration; an AI judge rates the replies | Started by a person per location |
+| Go-live test (D-074) | The industry's corpus and the location's recent 4 and 5 star reviews, three times each, with the location's configuration; an AI judge rates the replies | Started by a person per location |
 
 The decisions are plain functions in `domain/review_pipeline.hpp`, called by the job and the offline suite; each case runs as its pack's made-up business.
 
-**Go-live gate** (D-074 to D-077; the rule in CLAUDE.md): `domain/go_live.hpp` computes the fingerprint; `repo::go_live_gate` is a condition of `auto_verdict`; `jobs/go_live.cpp` runs one case per job through the pipeline's functions and asks the judge (by default Anthropic's API). A run writes no draft or post and sends nothing to Google; the location's reviews reach the judge's provider without name or photo (D-075). `ReplySettingsGolden` (`tests/ai/fixtures/reply_settings_golden.json`) fails when a code change alters a prompt for fixed settings.
+**Go-live gate** (D-074 to D-077; the rule in CLAUDE.md): `domain/go_live.hpp` computes the fingerprint; `repo::go_live_gate` is a condition of `auto_verdict`; `jobs/go_live.cpp` runs one case per job through the pipeline's functions and asks the judge (by default Anthropic's API). A test writes no draft or post and sends nothing to Google; the location's reviews reach the judge's provider without name or photo (D-075). `ReplySettingsGolden` (`tests/ai/fixtures/reply_settings_golden.json`) fails when a code change alters a prompt for fixed settings.
 
 ## 11. Localization
 

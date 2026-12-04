@@ -733,11 +733,11 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(configuration.at("estimate").at("real_reviews").as_int64(), 1);
     EXPECT_GT(configuration.at("estimate").at("model_calls").as_int64(), 100);
 
-    const auto submit = "/api/locations/" + std::to_string(spa_) + "/go-live-test";
-    EXPECT_EQ(post("/api/locations/999999/go-live-test").status, 404u);
+    const auto submit = "/api/locations/" + std::to_string(spa_) + "/go-live-tests";
+    EXPECT_EQ(post("/api/locations/999999/go-live-tests").status, 404u);
     const auto submitted = post(submit);
     ASSERT_EQ(submitted.status, 201u) << submitted.body;
-    const auto run_id = json(submitted).at("id").as_int64();
+    const auto test_id = json(submitted).at("id").as_int64();
     EXPECT_EQ(json(submitted).at("status").as_string(), "running");
     EXPECT_EQ(json(submitted).at("location_id").as_int64(), spa_);
     EXPECT_EQ(json(submitted).at("location_title").as_string(), "LU DREAM SPA - Chelsea");
@@ -745,8 +745,8 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(error_code(post(submit)), "go_live_running") << "one test of a configuration at a time";
 
     run_jobs();
-    const auto run_target = "/api/go-live-runs/" + std::to_string(run_id);
-    const auto done = read(run_target);
+    const auto test_target = "/api/go-live-tests/" + std::to_string(test_id);
+    const auto done = read(test_target);
     EXPECT_EQ(done.at("status").as_string(), "passed") << done.at("summary");
     EXPECT_EQ(done.at("real_reviews").as_int64(), 1);
     EXPECT_EQ(done.at("cases_done").as_int64(), done.at("cases_total").as_int64());
@@ -758,13 +758,13 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(own.at("text").as_string(), "Lovely head spa with Eva, so relaxing!");
     ASSERT_EQ(own.at("attempts").as_array().size(), 3u);
     EXPECT_EQ(own.at("attempts").as_array()[0].at("rating").as_string(), "post_as_is");
-    EXPECT_EQ(error_code(post(run_target + "/cancel")), "go_live_not_running");
-    EXPECT_EQ(post("/api/go-live-runs/999999/cancel").status, 404u);
-    EXPECT_EQ(get("/api/go-live-runs/999999", browser_).status, 404u);
-    EXPECT_TRUE(json(submitted).at("cases").is_null()) << "the run a start returns carries no cases";
+    EXPECT_EQ(error_code(post(test_target + "/cancel")), "go_live_not_running");
+    EXPECT_EQ(post("/api/go-live-tests/999999/cancel").status, 404u);
+    EXPECT_EQ(get("/api/go-live-tests/999999", browser_).status, 404u);
+    EXPECT_TRUE(json(submitted).at("cases").is_null()) << "the test a start returns carries no cases";
     const auto tested = read("/api/go-live").at("locations").as_array()[0];
     EXPECT_EQ(tested.at("state").as_string(), "passed");
-    EXPECT_EQ(tested.at("pass").at("id").as_int64(), run_id);
+    EXPECT_EQ(tested.at("pass").at("id").as_int64(), test_id);
     EXPECT_TRUE(gbp_.puts.empty()) << "a test posts nothing";
     EXPECT_EQ(read("/api/reply-drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "and re-arms nothing";
 
@@ -823,11 +823,11 @@ TEST_F(RepliesApi, TheLocationShowsAutoReplysSettingsAsTheReplySettingsHaveThem)
 }
 
 TEST_F(RepliesApi, AGoLiveTestCanBeCancelledAndNeedsTheJudgesProvider) {
-    const auto submit = "/api/locations/" + std::to_string(spa_) + "/go-live-test";
+    const auto submit = "/api/locations/" + std::to_string(spa_) + "/go-live-tests";
     const auto submitted = post(submit);
     ASSERT_EQ(submitted.status, 201u) << submitted.body;
-    const auto run_target = "/api/go-live-runs/" + std::to_string(json(submitted).at("id").as_int64());
-    const auto cancelled = post(run_target + "/cancel");
+    const auto test_target = "/api/go-live-tests/" + std::to_string(json(submitted).at("id").as_int64());
+    const auto cancelled = post(test_target + "/cancel");
     ASSERT_EQ(cancelled.status, 200u) << cancelled.body;
     EXPECT_EQ(json(cancelled).at("status").as_string(), "cancelled");
     EXPECT_EQ(audited("go_live.cancel"), 1);

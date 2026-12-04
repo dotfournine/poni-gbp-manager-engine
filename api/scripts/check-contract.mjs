@@ -42,8 +42,8 @@ import { parse } from "yaml";
 
 const baseUrl = (process.env.PONI_API_BASE_URL ?? "http://127.0.0.1:8080").replace(/\/$/, "");
 const requireData = process.env.PONI_CONTRACT_REQUIRE_DATA === "1";
-// The finished go-live run contract-seed.sql inserts under a fixed id: no configuration shows its made-up fingerprint.
-const SEEDED_GO_LIVE_RUN = 900000001;
+// The finished go-live test contract-seed.sql inserts under a fixed id: no configuration shows its made-up fingerprint.
+const SEEDED_GO_LIVE_TEST = 900000001;
 const specPath = fileURLToPath(new URL("../openapi.yaml", import.meta.url));
 const spec = parse(readFileSync(specPath, "utf8"));
 
@@ -668,21 +668,21 @@ try {
   // models and costs money. It reads, and asks for things that don't exist.
   const goLive = await call("GET", "/api/go-live");
   check("GET /api/go-live", "/api/go-live", "GET", goLive);
-  // A finished run the overview shows, or else the one contract-seed.sql adds under a fixed id.
+  // A finished test the overview shows, or else the one contract-seed.sql adds under a fixed id.
   const shown = (goLive.json?.locations ?? [])
-    .flatMap((location) => [location.latest_run, location.pass])
-    .find((run) => run && run.status !== "running");
-  const run = await call("GET", `/api/go-live-runs/${shown?.id ?? SEEDED_GO_LIVE_RUN}`);
-  if (run.status === 200) {
-    const path = `/api/go-live-runs/${run.json.id}`;
-    check(`GET ${path}`, "/api/go-live-runs/{id}", "GET", run);
-    check(`POST ${path}/cancel (not running)`, "/api/go-live-runs/{id}/cancel", "POST", await call("POST", `${path}/cancel`));
+    .flatMap((location) => [location.latest_test, location.pass])
+    .find((one) => one && one.status !== "running");
+  const test = await call("GET", `/api/go-live-tests/${shown?.id ?? SEEDED_GO_LIVE_TEST}`);
+  if (test.status === 200) {
+    const path = `/api/go-live-tests/${test.json.id}`;
+    check(`GET ${path}`, "/api/go-live-tests/{id}", "GET", test);
+    check(`POST ${path}/cancel (not running)`, "/api/go-live-tests/{id}/cancel", "POST", await call("POST", `${path}/cancel`));
   } else if (requireData) {
-    fail("GET /api/go-live-runs/{id}", "no finished go-live test to check; was the seed applied?");
+    fail("GET /api/go-live-tests/{id}", "no finished go-live test to check; was the seed applied?");
   }
-  expectStatus("GET /api/go-live-runs/999999999", await call("GET", "/api/go-live-runs/999999999"), 404, "not_found");
-  expectStatus("POST /api/go-live-runs/999999999/cancel", await call("POST", "/api/go-live-runs/999999999/cancel"), 404, "not_found");
-  expectStatus("POST /api/locations/999999999/go-live-test", await call("POST", "/api/locations/999999999/go-live-test"), 404, "not_found");
+  expectStatus("GET /api/go-live-tests/999999999", await call("GET", "/api/go-live-tests/999999999"), 404, "not_found");
+  expectStatus("POST /api/go-live-tests/999999999/cancel", await call("POST", "/api/go-live-tests/999999999/cancel"), 404, "not_found");
+  expectStatus("POST /api/locations/999999999/go-live-tests", await call("POST", "/api/locations/999999999/go-live-tests"), 404, "not_found");
 
   for (const action of ["approve", "reject", "regenerate"]) {
     const body = action === "reject" ? { reason: "x" } : action === "approve" ? { text: "x" } : { instructions: "x" };

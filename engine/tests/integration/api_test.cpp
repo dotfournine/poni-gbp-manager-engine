@@ -387,7 +387,7 @@ TEST_F(Api, LocationsAreGroupedUnderClientsAndTheLinkChangesNothingElse) {
     EXPECT_EQ(read("/api/audit-log?action=location.unlink").at("total").as_int64(), 1);
     EXPECT_EQ(value<std::string>(std::format("SELECT concat(next_review_poll_at, next_full_sync_at) FROM locations WHERE id = {}", spa)), syncs)
         << "a link starts no sync";
-    EXPECT_EQ(count("go_live_runs"), 0);
+    EXPECT_EQ(count("go_live_tests"), 0);
 }
 
 // A location's auto reply state is its switch and its own pause; the global pause is not counted (D-110).

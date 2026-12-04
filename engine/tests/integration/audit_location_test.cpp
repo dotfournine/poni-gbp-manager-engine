@@ -89,7 +89,7 @@ TEST_F(AuditLocation, EachKindOfObjectIsRecordedWithItsLocation) {
     const auto spa_report = report(spa_);
     become_test_clients();  // a go-live setup needs the location's industry
     certify(buffet_);
-    const auto run = value<std::int64_t>("SELECT max(id) FROM go_live_runs");
+    const auto test_id = value<std::int64_t>("SELECT max(id) FROM go_live_tests");
 
     EXPECT_EQ(recorded("location", std::to_string(buffet_)), buffet_);
     EXPECT_EQ(recorded("review", std::to_string(spa_review)), spa_);
@@ -98,7 +98,7 @@ TEST_F(AuditLocation, EachKindOfObjectIsRecordedWithItsLocation) {
     EXPECT_EQ(recorded("local_post", std::to_string(local_post(buffet_))), buffet_);
     EXPECT_EQ(recorded("report", std::to_string(spa_report)), spa_);
     EXPECT_EQ(recorded("report_schedule", std::to_string(schedule(buffet_))), buffet_);
-    EXPECT_EQ(recorded("go_live_run", std::to_string(run)), buffet_);
+    EXPECT_EQ(recorded("go_live_test", std::to_string(test_id)), buffet_);
     EXPECT_EQ(recorded("notification_rule", std::to_string(rule(std::to_string(spa_)))), spa_);
 
     // About no one location.

@@ -310,7 +310,7 @@ llm::ChatRequest judge_request() {
             .schema = boost::json::object{{"type", "object"}},
             .extras = boost::json::object{{"fallbacks", "default"}, {"output_config", boost::json::object{{"effort", "medium"}}}},
             .timeout = 240s,
-            .go_live_run_id = 12};
+            .go_live_test_id = 12};
 }
 
 }  // namespace
@@ -350,7 +350,7 @@ TEST_F(LlmClient, AnAnthropicProviderIsAskedThroughTheMessagesApi) {
     ASSERT_EQ(records_.size(), 1u);
     EXPECT_EQ(records_[0].task, "judge");
     EXPECT_EQ(records_[0].provider, "anthropic");
-    EXPECT_EQ(records_[0].go_live_run_id, 12);
+    EXPECT_EQ(records_[0].go_live_test_id, 12);
     EXPECT_EQ(records_[0].prompt_tokens, 2100);
     EXPECT_TRUE(records_[0].ok);
 }
