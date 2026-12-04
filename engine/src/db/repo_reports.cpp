@@ -54,13 +54,16 @@ std::string report_select(std::string_view base) {
                CASE WHEN p.status = 'ready' AND {0}::text <> '' THEN {0} || p.page_object END AS url,
                CASE WHEN p.status IN ('discarded', 'expired') AND {0} <> '' AND p.archive_object IS NOT NULL
                     THEN {0} || p.archive_object END AS archive_url,
-               p.auto_send_status, (p.data->'reviews'->>'new_reviews')::bigint AS new_reviews,
+               p.auto_send_status,
+               (SELECT {2} FROM notification_deliveries d WHERE d.report_id = p.id AND d.status = 'sent' ORDER BY d.sent_at DESC LIMIT 1)
+                   AS last_sent_at,
+               (p.data->'reviews'->>'new_reviews')::bigint AS new_reviews,
                (p.data->'reviews'->>'average_rating')::float8 AS average_rating,
                (p.data->'reviews'->>'response_rate')::float8 AS response_rate, p.data->>'summary' AS summary,
                nullif(p.data->>'summary_note', '') AS summary_note, {1} AS created_at
           FROM reports p
           JOIN locations l ON l.id = p.location_id)sql",
-                       base, iso("p.created_at"));
+                       base, iso("p.created_at"), iso("d.sent_at"));
 }
 
 boost::json::value report_json(const model::Report& report) {

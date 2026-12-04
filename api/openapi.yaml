@@ -7620,6 +7620,7 @@ components:
         - url
         - archive_url
         - auto_send_status
+        - last_sent_at
         - new_reviews
         - average_rating
         - response_rate
@@ -7696,6 +7697,14 @@ components:
             `off`: a person's report, or one of a schedule without "send
             automatically". `pending`: its schedule sends it by itself and
             has not sent it. `done`: its schedule sent it, once.
+        last_sent_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When a send of the report last reached at least one recipient,
+            a person's or its schedule's; null until one has. A send whose
+            every address failed does not move it, and nothing clears it.
+            It says nothing of `status`: a sent report stays `ready`.
         new_reviews:
           type: [integer, "null"]
           format: int64

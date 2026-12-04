@@ -9,6 +9,7 @@
 
 #include "api_fixture.hpp"
 #include "db/repo_reports.hpp"
+#include "db/sql.hpp"
 #include "jobs/notifications.hpp"
 #include "jobs/reports.hpp"
 
@@ -1160,6 +1161,10 @@ TEST_F(Reports, AnAddressGmailDoesNotTakeIsFailedAndTheOthersAreStillTried) {
     EXPECT_EQ(outcome("b@spa.example"), "failed: Gmail is limiting the mailbox");
     EXPECT_EQ(outcome("c@spa.example"), "sent: ");
     EXPECT_EQ(count(std::format("notification_deliveries WHERE report_id = {} AND status = 'failed' AND sent_at IS NULL", id)), 2);
+    // One address reached is a send.
+    EXPECT_EQ(json(sent).at("last_sent_at").as_string(),
+              value<std::string>(std::format("SELECT {} FROM notification_deliveries WHERE report_id = {} AND status = 'sent'",
+                                             db::iso("sent_at"), id)));
     // Nothing is retried.
     run_jobs();
     EXPECT_EQ(channel_.sent.size(), 1u);
@@ -1184,6 +1189,7 @@ TEST_F(Reports, AChannelThatThrowsLeavesEachAddressFailed) {
         EXPECT_EQ(delivery.at("status_reason").as_string(), "The engine could not hand this message to Gmail; its log says why.");
     }
     EXPECT_EQ(count(std::format("notification_deliveries WHERE report_id = {} AND status = 'failed'", id)), 2);
+    EXPECT_TRUE(answer.at("last_sent_at").is_null());  // no address reached
 }
 
 TEST_F(Reports, TheRecipientsAreTheUnionOfTheLocationsSchedules) {
@@ -1658,6 +1664,8 @@ TEST_F(Reports, AScheduleSendsByItselfOnceAndOnlyWhereAPersonSaidSo) {
     EXPECT_EQ(report(sent).at("auto_send_status").as_string(), "done");
     EXPECT_EQ(value<std::string>(std::format("SELECT auto_send_status FROM reports WHERE schedule_id = {}", waits)), "off");
     EXPECT_EQ(report(by_hand).at("auto_send_status").as_string(), "off");
+    EXPECT_TRUE(report(sent).at("last_sent_at").is_string());  // the schedule's send counts
+    EXPECT_TRUE(report(by_hand).at("last_sent_at").is_null());
     EXPECT_EQ(count("reports WHERE status = 'ready'"), 3);
 
     // Its schedule's recipients, each once, in the schedule's name.
@@ -1689,6 +1697,7 @@ TEST_F(Reports, AReportItsScheduleCouldNotSendWaitsForAPerson) {
     const auto id = value<std::int64_t>("SELECT id FROM reports");
     EXPECT_EQ(status(id), "ready");
     EXPECT_EQ(report(id).at("auto_send_status").as_string(), "pending");
+    EXPECT_TRUE(report(id).at("last_sent_at").is_null());
     EXPECT_TRUE(channel_.sent.empty());
     EXPECT_EQ(count("notification_deliveries"), 0);
     EXPECT_EQ(count("audit_log WHERE action = 'report.send'"), 0);
@@ -1703,6 +1712,14 @@ TEST_F(Reports, AReportItsScheduleCouldNotSendWaitsForAPerson) {
     ASSERT_EQ(sent.status, 200u) << sent.body;
     EXPECT_EQ(channel_.sent.size(), 1u);
     EXPECT_EQ(json(sent).at("auto_send_status").as_string(), "pending");  // what its schedule did
+    const auto first = std::string(json(sent).at("last_sent_at").as_string());
+    EXPECT_EQ(status(id), "ready");
+    // A later send moves it, in the list as in the report.
+    clock_.advance(1h);
+    ASSERT_EQ(post(std::format("/api/reports/{}/send", id)).status, 200u);
+    const auto again = std::string(report(id).at("last_sent_at").as_string());
+    EXPECT_GT(again, first);
+    EXPECT_EQ(json(get("/api/reports", browser_)).at("items").at(0).at("last_sent_at").as_string(), again);
 }
 
 TEST_F(Reports, AScheduledReportGoesToItsOwnSchedulesRecipients) {
