@@ -88,7 +88,7 @@ bool mark_review_removed(pqxx::transaction_base& tx, std::int64_t location_id, s
 // Ids of the location's reviews that aren't marked removed.
 std::vector<std::string> active_review_ids(pqxx::transaction_base& tx, std::int64_t location_id);
 
-// Notes that Google just listed these reviews.
+// Notes that Google just listed these reviews; a stamp less than a day old is kept.
 void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, const std::vector<std::string>& google_review_ids,
                        core::TimePoint now);
 

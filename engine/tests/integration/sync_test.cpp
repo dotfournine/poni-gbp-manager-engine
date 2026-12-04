@@ -366,6 +366,9 @@ TEST_F(SyncTest, SyncingTwiceChangesNothing) {
     seed_reviews(60);
     await(sync_->full_sync(spa));
     const auto changed_before = value<std::string>("SELECT max(last_changed_at)::text FROM reviews");
+    // A row's xmin moves when it is rewritten, its xmax when it is locked.
+    const std::string versions = "SELECT string_agg(xmin::text || ':' || xmax::text, ',' ORDER BY id) FROM reviews";
+    const auto versions_before = value<std::string>(versions);
 
     clock_.advance(1h);
     await(sync_->full_sync(spa));
@@ -374,7 +377,13 @@ TEST_F(SyncTest, SyncingTwiceChangesNothing) {
     EXPECT_EQ(count("reviews"), 60);
     EXPECT_EQ(count("review_events"), 60);
     EXPECT_EQ(value<std::string>("SELECT max(last_changed_at)::text FROM reviews"), changed_before);
+    EXPECT_EQ(value<std::string>(versions), versions_before) << "an unchanged review is neither written nor locked";
+    EXPECT_EQ(count("reviews WHERE last_seen_at > first_seen_at"), 0) << "seen less than a day ago";
+
+    clock_.advance(24h);
+    await(sync_->full_sync(spa));
     EXPECT_EQ(count("reviews WHERE last_seen_at > first_seen_at"), 60) << "seen again, but not changed";
+    EXPECT_EQ(count("review_events"), 60);
 }
 
 TEST_F(SyncTest, StoresTheWholeReviewIncludingGooglesTranslationSplit) {

@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <format>
+#include <set>
+#include <utility>
 
 namespace poni::repo {
 
@@ -241,13 +243,44 @@ std::optional<ApplyResult> apply_review(pqxx::transaction_base& tx, std::int64_t
 
 PageResult apply_reviews(pqxx::transaction_base& tx, const std::vector<SyncLocation>& locations,
                          const std::vector<gbp::Review>& reviews, std::string_view source, core::TimePoint now) {
-    PageResult page;
+    std::vector<const SyncLocation*> location_of;
+    boost::json::array listed;
     for (const auto& review : reviews) {
         const auto name = gbp::parse_review_name(review.name);
         const auto location = name ? std::ranges::find(locations, name->location_id, &SyncLocation::google_location_id)
                                    : locations.end();
-        if (location == locations.end()) {
+        location_of.push_back(location == locations.end() ? nullptr : &*location);
+        if (location_of.back() && !review.reviewId.empty()) {
+            listed.push_back(boost::json::object{{"location_id", location->id}, {"review_id", review.reviewId}, {"raw", review.raw}});
+        }
+    }
+
+    // Nearly every review of a listing is stored exactly as Google sends it, and apply_review
+    // would lock each one to find that out: a lock is a write. One read without a lock finds
+    // them instead; a stored row with the same payload yields no event, as every compared
+    // column comes from that payload.
+    std::set<std::pair<std::int64_t, std::string>> unchanged;
+    if (!listed.empty()) {
+        for (const auto& row : tx.exec(R"sql(
+            SELECT r.location_id, r.google_review_id
+              FROM jsonb_array_elements($1::jsonb) x
+              JOIN reviews r ON r.location_id = (x->>'location_id')::bigint AND r.google_review_id = x->>'review_id'
+             WHERE r.removed_at IS NULL AND r.raw = x->'raw')sql",
+                                       pqxx::params{boost::json::serialize(listed)})) {
+            unchanged.emplace(row[0].as<std::int64_t>(), row[1].as<std::string>());
+        }
+    }
+
+    PageResult page;
+    for (std::size_t i = 0; i < reviews.size(); ++i) {
+        const auto& review = reviews[i];
+        const auto* location = location_of[i];
+        if (!location) {
             ++page.skipped;
+            continue;
+        }
+        if (unchanged.contains({location->id, review.reviewId})) {
+            ++page.unchanged;
             continue;
         }
         const auto result = apply_review(tx, location->id, review, source, now);
@@ -289,8 +322,10 @@ std::vector<std::string> active_review_ids(pqxx::transaction_base& tx, std::int6
 void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, const std::vector<std::string>& google_review_ids,
                        core::TimePoint now) {
     if (google_review_ids.empty()) return;
+    // At most once a day: an update rewrites the whole row, and the full sync lists every review hourly.
     tx.exec("UPDATE reviews SET last_seen_at = $3::timestamptz WHERE location_id = $1 "
-            "AND google_review_id IN (SELECT jsonb_array_elements_text($2::jsonb))",
+            "AND google_review_id IN (SELECT jsonb_array_elements_text($2::jsonb)) "
+            "AND last_seen_at < $3::timestamptz - interval '1 day'",
             pqxx::params{location_id, db::json_list(google_review_ids), to_timestamptz(now)})
         .no_rows();
 }
