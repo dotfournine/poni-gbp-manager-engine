@@ -56,7 +56,7 @@ TEST(Config, TheJobLockTimeoutOutlastsTheLongestJob) {
     // A go-live case at the defaults: 3 repeats x 2 calls x 3 attempts x 60 s, and the judge at 240 s x 3.
     const auto longest_case = 3 * 2 * c->llm_max_attempts * c->llm_timeout + 3 * 240s;
     EXPECT_GT(c->job_lock_timeout, longest_case);
-    EXPECT_LT(c->job_lock_timeout, poni::jobs::kGoLiveStalledAfter) << "a run whose case is still running is not ended as stalled";
+    EXPECT_LT(c->job_lock_timeout, poni::jobs::kGoLiveStalledAfter) << "a test whose case is still running is not ended as stalled";
 }
 
 TEST(Config, EnvironmentOverridesDefaults) {

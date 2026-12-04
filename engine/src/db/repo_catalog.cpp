@@ -118,6 +118,7 @@ std::optional<std::string> timing_problem(const domain::ReplySettings& settings,
 
 // Fills in auto_reply.timing_problem from one read of the locations' reply settings, never one per location.
 // A location without its reply settings row has its settings shown as null and says so here (D-121).
+// It reads only the four timing columns, because `domain::posting_timing` reads only those members; the rest of the struct is left at its defaults.
 void fill_timing_problems(pqxx::transaction_base& tx, std::span<model::Location> locations) {
     if (locations.empty()) return;
     std::vector<std::int64_t> ids;

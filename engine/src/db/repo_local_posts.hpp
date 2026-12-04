@@ -115,7 +115,7 @@ Result<model::LocalPost> create_local_post(pqxx::transaction_base& tx, audit::Wr
 // Replaces the content of a post that is still a draft.
 Result<model::LocalPost> edit_local_post(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
                                          const domain::LocalPostContent& content, std::string_view media_base);
-// What PUT /api/local-posts/{id} sets, the post's content as edit_local_post compares it, in
+// What PUT /api/local-posts/{id}/content sets, the post's content as edit_local_post compares it, in
 // LocalPostContent's order: what the post's ETag covers (D-108).
 boost::json::object editable(const model::LocalPost& post);
 // Locks the post's row (FOR UPDATE, the lock edit_local_post and delete_local_post take) and gives the ETag of

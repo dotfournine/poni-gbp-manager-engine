@@ -62,7 +62,7 @@ TEST_F(GoLiveDomain, TheSameConfigurationHasTheSameFingerprint) {
     // One target per language: Chinese is not split by script (D-074 point 1).
     EXPECT_TRUE(prompts.contains("writer:positive:zh"));
     for (const auto& prompt : prompts) EXPECT_FALSE(std::string_view(prompt.key()).starts_with("writer:positive:zh-")) << prompt.key();
-    // The prompts are in it as hashes: no business fact and no example reply is copied into a run's record.
+    // The prompts are in it as hashes: no business fact and no example reply is copied into a test's record.
     EXPECT_THAT(boost::json::serialize(first.inputs), Not(HasSubstr(spa_.business_name)));
 }
 
