@@ -207,17 +207,22 @@ CREATE UNIQUE INDEX jobs_idempotency_key_idx ON jobs (kind, idempotency_key) WHE
 
 -- ---- clients and locations (D-102) ------------------------------------------------
 
--- A client only groups locations: a name, its email addresses, notes and an
--- archived flag. The addresses are bookkeeping: nothing sends to them (D-102 point 11).
+-- A client only groups locations: a name, its email addresses, its account
+-- manager, notes and an archived flag. The addresses are bookkeeping: nothing
+-- sends to them (D-102 point 11). The account manager is a person of PONI's
+-- Workspace directory, as the directory named them when they were chosen; no
+-- user row is needed, and nothing but people reads it (D-102 point 12).
 CREATE TABLE clients (
-    id                bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name              text        NOT NULL CHECK (btrim(name) <> ''),
-    email             text        NOT NULL CHECK (email <> ''),
-    additional_emails text_list   NOT NULL DEFAULT '{}' CHECK (cardinality(additional_emails) <= 20),
-    notes             text        NOT NULL DEFAULT '',
-    archived          boolean     NOT NULL DEFAULT false,
-    created_at        timestamptz NOT NULL,
-    updated_at        timestamptz NOT NULL
+    id                    bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name                  text        NOT NULL CHECK (btrim(name) <> ''),
+    email                 text        NOT NULL CHECK (email <> ''),
+    additional_emails     text_list   NOT NULL DEFAULT '{}' CHECK (cardinality(additional_emails) <= 20),
+    account_manager_email text        NOT NULL CHECK (account_manager_email <> ''),
+    account_manager_name  text        NOT NULL DEFAULT '',
+    notes                 text        NOT NULL DEFAULT '',
+    archived              boolean     NOT NULL DEFAULT false,
+    created_at            timestamptz NOT NULL,
+    updated_at            timestamptz NOT NULL
 );
 CREATE UNIQUE INDEX clients_name_idx ON clients (lower(name));
 

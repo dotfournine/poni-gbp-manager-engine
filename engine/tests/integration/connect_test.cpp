@@ -42,6 +42,7 @@ protected:
     void SetUp() override {
         ApiTest::SetUp();
         if (HasFatalFailure()) return;
+        exec("DELETE FROM credentials WHERE name = 'workspace'");  // the fixture's, for clients' account managers: these tests connect it
         for (const auto api : {google::kOAuthApi, gbp::kAccountsApi, gbp::kLocationsApi, workspace::kDirectoryApi}) {
             limiter_.configure(std::string(api), {.per_minute = 6000, .burst = 100});
         }

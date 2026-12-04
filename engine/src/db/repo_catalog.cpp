@@ -43,7 +43,7 @@ std::string trimmed(std::string_view s) {
 
 std::string client_select() {
     return std::format(R"sql(
-        SELECT c.id, c.name, c.email, c.additional_emails, c.notes, c.archived,
+        SELECT c.id, c.name, c.email, c.additional_emails, c.account_manager_email, c.account_manager_name, c.notes, c.archived,
                (SELECT count(*) FROM locations l WHERE l.client_id = c.id) AS location_count,
                (SELECT coalesce(jsonb_agg(l.id ORDER BY l.id), '[]') FROM locations l WHERE l.client_id = c.id) AS location_ids,
                {} AS created_at, {} AS updated_at
@@ -179,7 +179,7 @@ std::optional<model::Client> get_client(pqxx::transaction_base& tx, std::int64_t
     return db::row_as<model::Client>(tx, client_select() + " WHERE c.id = $1", pqxx::params{id});
 }
 
-Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& audit, const NewClient& client) {
+Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& audit, const NewClient& client, const AccountManager& manager) {
     const auto clean = trimmed(client.name);
     const auto notes = client.notes.value_or("");
     if (clean.empty() || clean.size() > 200 || notes.size() > 5000) return invalid(std::string(kClientLimits));
@@ -188,16 +188,17 @@ Result<model::Client> create_client(pqxx::transaction_base& tx, audit::Writer& a
     if (client_name_taken(tx, clean, 0)) return conflict("name_taken", "Another client already has this name.");
 
     const auto id = tx.query_value<std::int64_t>(
-        std::format("INSERT INTO clients (name, email, additional_emails, notes, created_at, updated_at) "
-                    "VALUES ($1, $2, {}, $4, $5::timestamptz, $5::timestamptz) RETURNING id",
+        std::format("INSERT INTO clients (name, email, additional_emails, notes, created_at, updated_at, account_manager_email, "
+                    "account_manager_name) VALUES ($1, $2, {}, $4, $5::timestamptz, $5::timestamptz, $6, $7) RETURNING id",
                     db::text_array("$3")),
-        pqxx::params{clean, emails->email, db::json_list(emails->additional), notes, to_timestamptz(audit.now())});
+        pqxx::params{clean, emails->email, db::json_list(emails->additional), notes, to_timestamptz(audit.now()), manager.email, manager.name});
     auto created = *get_client(tx, id);
     audit.record("client.create", "client", id, {.after = editable(created)});
     return created;
 }
 
-Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const ClientPatch& patch) {
+Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id, const ClientPatch& patch,
+                                    const std::optional<AccountManager>& new_manager) {
     if (tx.exec("SELECT 1 FROM clients WHERE id = $1 FOR UPDATE", pqxx::params{id}).empty()) return not_found("client");
     const auto old = *get_client(tx, id);
 
@@ -208,17 +209,20 @@ Result<model::Client> update_client(pqxx::transaction_base& tx, audit::Writer& a
     const auto emails = clean_client_emails(patch.email.value_or(old.email), patch.additional_emails.value_or(old.additional_emails));
     if (!emails) return invalid(std::string(kClientEmails));
     if (name != old.name && client_name_taken(tx, name, id)) return conflict("name_taken", "Another client already has this name.");
+    const auto manager = new_manager.value_or(AccountManager{old.account_manager_email, old.account_manager_name});
 
     if (name == old.name && notes == old.notes && archived == old.archived && emails->email == old.email &&
-        emails->additional == old.additional_emails) {
+        emails->additional == old.additional_emails && manager.email == old.account_manager_email &&
+        manager.name == old.account_manager_name) {
         audit.nothing_changed();
         return old;
     }
     // Archiving changes the grouping only: its locations keep everything (D-102).
     tx.exec(std::format("UPDATE clients SET name = $2, email = $3, additional_emails = {}, notes = $5, archived = $6, "
-                        "updated_at = $7::timestamptz WHERE id = $1",
+                        "updated_at = $7::timestamptz, account_manager_email = $8, account_manager_name = $9 WHERE id = $1",
                         db::text_array("$4")),
-            pqxx::params{id, name, emails->email, db::json_list(emails->additional), notes, archived, to_timestamptz(audit.now())})
+            pqxx::params{id, name, emails->email, db::json_list(emails->additional), notes, archived, to_timestamptz(audit.now()),
+                         manager.email, manager.name})
         .no_rows();
     auto updated = *get_client(tx, id);
     audit.record(archived != old.archived ? (archived ? "client.archive" : "client.restore") : "client.update", "client", id,
@@ -230,6 +234,7 @@ boost::json::object editable(const model::Client& client) {
     return {{"name", client.name},
             {"email", client.email},
             {"additional_emails", boost::json::value_from(client.additional_emails)},
+            {"account_manager_email", client.account_manager_email},
             {"notes", client.notes},
             {"archived", client.archived}};
 }

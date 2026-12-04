@@ -1,7 +1,9 @@
 #include "http/api.hpp"
 
 #include "http/api_support.hpp"
+#include "connectors/workspace/directory.hpp"
 #include "core/etag.hpp"
+#include "core/text.hpp"
 #include "core/version.hpp"
 #include "db/audit.hpp"
 #include "db/repo_catalog.hpp"
@@ -24,6 +26,22 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                     const std::string& signin_domain) {
     const Api api{db, clock, std::move(options)};
 
+    // A client's account manager is whoever the Workspace directory lists under the address given, checked as a
+    // colleague made a user is (D-102 point 12); their address and name are the directory's, never the request's.
+    const auto account_manager = [api, &directory, signin_domain](std::string email) -> asio::awaitable<repo::Result<repo::AccountManager>> {
+        email = text::ascii_lower(text::trim(email));
+        auto person = co_await find_staff_member(api, directory, signin_domain, [email](const workspace::DirectoryUser& p) {
+            return text::ascii_lower(p.primary_email) == email;
+        });
+        if (!person) {
+            if (person.error().kind == repo::Failure::Kind::not_found) {
+                co_return repo::invalid("\"account_manager_email\" must be the address of a person in PONI's Workspace directory.");
+            }
+            co_return std::unexpected(person.error());
+        }
+        co_return repo::AccountManager{.email = text::ascii_lower(person->primary_email), .name = person->full_name};
+    };
+
     // ---- clients -----------------------------------------------------------------
 
     router.add(verb::get, "/api/clients", {Access::user, "clients.list"},
@@ -38,11 +56,13 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                });
 
     router.add(verb::post, "/api/clients", {Access::user, "clients.create"},
-               [api](const Request& request) -> asio::awaitable<Response> {
+               [api, account_manager](const Request& request) -> asio::awaitable<Response> {
                    const auto client = body_as<repo::NewClient>(request);
                    if (!client) co_return client.error();
-                   co_return respond(co_await api.change(request, [client = *client](pqxx::work& tx, audit::Writer& audit) {
-                       return repo::create_client(tx, audit, client);
+                   auto manager = co_await account_manager(client->account_manager_email);
+                   if (!manager) co_return respond(manager.error());
+                   co_return respond(co_await api.change(request, [client = *client, manager = *manager](pqxx::work& tx, audit::Writer& audit) {
+                       return repo::create_client(tx, audit, client, manager);
                    }), 201);
                });
 
@@ -52,15 +72,24 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
     add_get_by_id(router, api, "/api/clients/{id}", "clients.read", "client", repo::get_client, client_etag);
 
     router.add(verb::patch, "/api/clients/{id}", {Access::user, "clients.update"},
-               [api, client_etag](const Request& request) -> asio::awaitable<Response> {
+               [api, client_etag, account_manager](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("client");
                    const auto patch = body_as<repo::ClientPatch>(request);
                    if (!patch) co_return patch.error();
+                   // The stored manager is kept without asking the directory: one who has since left stays (D-102 point 12).
+                   std::optional<repo::AccountManager> manager;
+                   const auto stored = co_await api.query([id = *id](pqxx::work& tx) { return repo::get_client(tx, id); });
+                   if (patch->account_manager_email && !(stored && stored->account_manager_email ==
+                                                                       text::ascii_lower(text::trim(*patch->account_manager_email)))) {
+                       auto found = co_await account_manager(*patch->account_manager_email);
+                       if (!found) co_return respond(found.error());
+                       manager = std::move(*found);
+                   }
                    co_return respond_tagged(co_await api.change_if_match(
                                                 request, [id = *id](pqxx::work& tx) { return repo::current_client_etag(tx, id); },
-                                                [id = *id, patch = *patch](pqxx::work& tx, audit::Writer& audit) {
-                                                    return repo::update_client(tx, audit, id, patch);
+                                                [id = *id, patch = *patch, manager](pqxx::work& tx, audit::Writer& audit) {
+                                                    return repo::update_client(tx, audit, id, patch, manager);
                                                 }),
                                             client_etag);
                });

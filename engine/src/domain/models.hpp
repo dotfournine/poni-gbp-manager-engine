@@ -61,6 +61,9 @@ struct Client {
     std::string name;
     std::string email;
     std::vector<std::string> additional_emails;  // in the order given, without `email`
+    // The staff member who looks after the client (D-102 point 12): the Workspace directory's address and name for them.
+    std::string account_manager_email;
+    std::string account_manager_name;
     std::string notes;
     // A group of locations for bookkeeping only (D-102): archiving changes nothing about them.
     bool archived = false;
@@ -69,7 +72,7 @@ struct Client {
     std::string created_at;
     std::string updated_at;
 };
-BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, notes, archived, location_count, location_ids, created_at, updated_at))
+BOOST_DESCRIBE_STRUCT(Client, (), (id, name, email, additional_emails, account_manager_email, account_manager_name, notes, archived, location_count, location_ids, created_at, updated_at))
 
 using ClientList = Paged<Client>;
 
