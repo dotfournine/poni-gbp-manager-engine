@@ -6,6 +6,7 @@
 #include "db/audit.hpp"
 #include "db/repo_catalog.hpp"
 #include "db/repo_reviews.hpp"
+#include "domain/go_live.hpp"
 
 #include <algorithm>
 #include <format>
@@ -84,7 +85,7 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    filter.client_id = query.integer("client_id", bad);
                    filter.enabled = query.boolean("enabled", bad);
                    read_choice(query, "auto_reply", repo::kAutoReplyStates, filter.auto_reply, bad);
-                   read_choice(query, "go_live_status", repo::kGoLiveStatuses, filter.go_live_status, bad);
+                   read_choice(query, "go_live_status", domain::kGoLiveStatuses, filter.go_live_status, bad);
                    filter.q = query.get("q").value_or("");
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
                    co_return ok(co_await api.query(

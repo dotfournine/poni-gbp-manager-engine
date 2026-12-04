@@ -54,7 +54,12 @@ void add_report_routes(Router& router, const Api& api, jobs::Reporter& reporter)
                [api, settings_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("location");
-                   co_return respond_tagged(co_await api.query([id = *id](pqxx::work& tx) { return repo::served_report_settings(tx, id); }),
+                   co_return respond_tagged(co_await api.query([id = *id](pqxx::work& tx) {
+                       // One snapshot for the settings and their schedules, which are two statements: a save between them would give a mix
+                       // of both and a tag that matches neither (D-108).
+                       tx.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").no_rows();
+                       return repo::served_report_settings(tx, id);
+                   }),
                                             settings_etag);
                });
 

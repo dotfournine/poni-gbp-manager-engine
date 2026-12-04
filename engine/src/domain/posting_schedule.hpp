@@ -33,6 +33,7 @@ struct PostingTiming {
 // The timing the reply settings ask for, or what is wrong with its delay or its
 // window as a pair. A save is refused for it (domain::check_reply_settings); a
 // stored row is not a save's word, so settings like that never auto reply.
+// It reads the two delays and the two window ends and nothing else: `repo::fill_timing_problems` fills only those, so a member read here must be read there too.
 std::expected<PostingTiming, std::string> posting_timing(const ReplySettings& settings);
 
 // True if the operating system's database knows this IANA name.

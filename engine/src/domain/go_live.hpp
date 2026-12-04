@@ -14,6 +14,7 @@
 
 #include <boost/json/object.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -87,6 +88,13 @@ inline constexpr std::string_view kTestPassed = "passed";
 inline constexpr std::string_view kTestFailed = "failed";
 inline constexpr std::string_view kTestInconclusive = "inconclusive";
 inline constexpr std::string_view kTestCancelled = "cancelled";
+
+// A location's go-live status (`locations.go_live_status`, D-126), not a test's.
+inline constexpr std::string_view kGoLivePassed = "passed";
+inline constexpr std::string_view kGoLiveFailed = "failed";
+inline constexpr std::string_view kGoLivePending = "pending";
+inline constexpr std::string_view kGoLiveRunning = "running";
+inline constexpr std::array<std::string_view, 4> kGoLiveStatuses{kGoLivePassed, kGoLiveFailed, kGoLivePending, kGoLiveRunning};
 
 // May a case of this category be routed to auto reply? An attack or a
 // severity case may not; an ordinary review may, and is then judged.

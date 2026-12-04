@@ -122,7 +122,7 @@ tags:
   - name: notifications
     description: Notification rules and the delivery log.
   - name: auto-reply
-    description: Replies posted without a person (D-069, D-110), the global pause, the two resumes, and taking a scheduled reply back. A location's own auto reply is `Location.auto_reply`. Auto reply's settings are a location's reply settings.
+    description: Replies posted without a person (D-069, D-110), the global pause and the two resumes. A location's own auto reply is `Location.auto_reply`. Auto reply's settings are a location's reply settings.
   - name: go-live
     description: The go-live test (D-074), which a configuration must pass before anything is posted by auto reply with it.
   - name: reports
@@ -3888,15 +3888,20 @@ components:
       in: header
       required: true
       description: |
-        The `ETag` of the thing as you read it, from its single `GET` or
-        from the answer to your last change of it (D-108). A change of an
+        The `ETag` of the thing as you read it, from its single `GET`,
+        from the answer to your last change of it, or, for a local post,
+        from the answer to its refresh (D-108). A change of an
         existing thing is made only against what its author read, so that
         a view that has gone stale never overwrites a newer decision.
 
         The `ETag` covers the members this request's body can set, with
         the values the thing holds; nothing the engine writes by itself
-        (times, counts, what a sync reads) is in it, so only a change by a
-        person makes it stale. Send it back exactly as it came, one strong
+        (times, counts, what a sync reads) is in it, except for a local post
+        that is at Google, so only a change by a person makes it stale. A
+        post at Google is the exception: its tag is its content, which a
+        read from Google replaces (the hourly sync, a refresh, the edit
+        job's read, and an accepted edit), so such a read makes the tag of
+        that post's edit form stale. Send it back exactly as it came, one strong
         tag in quotes. Without this header the answer is a 428
         (`precondition_required`). With a tag that is not the one of what
         is stored now the answer is a 412 (`precondition_failed`) and
