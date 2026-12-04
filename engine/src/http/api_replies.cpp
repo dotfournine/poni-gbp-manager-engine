@@ -39,6 +39,12 @@ struct TextBody {
 };
 BOOST_DESCRIBE_STRUCT(TextBody, (), (text))
 
+// The PATCH of a draft: a body without `text` changes nothing.
+struct DraftUpdateBody {
+    std::optional<std::string> text;
+};
+BOOST_DESCRIBE_STRUCT(DraftUpdateBody, (), (text))
+
 struct ReasonBody {
     std::string reason;
 };
@@ -80,13 +86,13 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
     // A draft's ETag covers its text (D-108); the approval carries the text it approves and needs none.
     const auto draft_etag = [](const model::ReplyDraft& draft) { return core::etag(repo::editable(draft)); };
 
-    add_get_by_id(router, api, "/api/drafts/{id}", "drafts.read", "draft", repo::get_draft, draft_etag);
+    add_get_by_id(router, api, "/api/reply-drafts/{id}", "reply_drafts.read", "draft", repo::get_draft, draft_etag);
 
-    router.add(verb::patch, "/api/drafts/{id}", {Access::user, "drafts.edit"},
+    router.add(verb::patch, "/api/reply-drafts/{id}", {Access::user, "reply_drafts.edit"},
                [api, draft_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
-                   const auto body = body_as<TextBody>(request);
+                   const auto body = body_as<DraftUpdateBody>(request);
                    if (!body) co_return body.error();
                    co_return respond_tagged(co_await api.change_if_match(
                                                 request, [id = *id](pqxx::work& tx) { return repo::current_draft_etag(tx, id); },
@@ -98,7 +104,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
 
     // The one request that leads to a write on Google. It names its own
     // action, so a role can later allow reading drafts without approving them.
-    router.add(verb::post, "/api/drafts/{id}/approve", {Access::user, "drafts.approve"},
+    router.add(verb::post, "/api/reply-drafts/{id}/approve", {Access::user, "reply_drafts.approve"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
@@ -109,7 +115,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    }), 202);
                });
 
-    router.add(verb::post, "/api/drafts/{id}/reject", {Access::user, "drafts.reject"},
+    router.add(verb::post, "/api/reply-drafts/{id}/reject", {Access::user, "reply_drafts.reject"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");
@@ -120,7 +126,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                    }));
                });
 
-    router.add(verb::post, "/api/drafts/{id}/regenerate", {Access::user, "drafts.regenerate"},
+    router.add(verb::post, "/api/reply-drafts/{id}/regenerate", {Access::user, "reply_drafts.regenerate"},
                [api, &pipeline](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");

@@ -613,7 +613,7 @@ BOOST_DESCRIBE_STRUCT(AiSettings, (),
 
 // ---- LLM usage -------------------------------------------------------------------
 
-struct LlmUsageRow {
+struct AiUsageRow {
     // The day ("2026-11-11"), the model, the task, the provider or the location's id, by grouping.
     std::string key;
     std::string label;
@@ -627,23 +627,23 @@ struct LlmUsageRow {
     std::int64_t unpriced_calls = 0;
     std::int64_t average_latency_ms = 0;
 };
-BOOST_DESCRIBE_STRUCT(LlmUsageRow, (),
+BOOST_DESCRIBE_STRUCT(AiUsageRow, (),
                       (key, label, calls, errors, prompt_tokens, completion_tokens, cost_usd, unpriced_calls,
                        average_latency_ms))
 
-struct LlmUsage {
+struct AiUsage {
     std::string from;
     std::string to;
-    LlmUsageRow total;
-    std::vector<LlmUsageRow> by_day;
-    std::vector<LlmUsageRow> by_model;
-    std::vector<LlmUsageRow> by_task;
-    std::vector<LlmUsageRow> by_location;
-    std::vector<LlmUsageRow> by_provider;
+    AiUsageRow total;
+    std::vector<AiUsageRow> by_day;
+    std::vector<AiUsageRow> by_model;
+    std::vector<AiUsageRow> by_task;
+    std::vector<AiUsageRow> by_location;
+    std::vector<AiUsageRow> by_provider;
 };
-BOOST_DESCRIBE_STRUCT(LlmUsage, (), (from, to, total, by_day, by_model, by_task, by_location, by_provider))
+BOOST_DESCRIBE_STRUCT(AiUsage, (), (from, to, total, by_day, by_model, by_task, by_location, by_provider))
 
-struct LlmCall {
+struct AiCall {
     std::int64_t id = 0;
     std::string occurred_at;
     std::string task;
@@ -661,11 +661,11 @@ struct LlmCall {
     std::int64_t latency_ms = 0;
     std::optional<double> estimated_cost_usd;
 };
-BOOST_DESCRIBE_STRUCT(LlmCall, (),
+BOOST_DESCRIBE_STRUCT(AiCall, (),
                       (id, occurred_at, task, provider, model, location_id, review_id, attempt, status, error,
                        http_status, prompt_tokens, completion_tokens, latency_ms, estimated_cost_usd))
 
-using LlmCallList = Paged<LlmCall>;
+using AiCallList = Paged<AiCall>;
 
 // ---- escalations, notifications, the switches ----------------------------
 

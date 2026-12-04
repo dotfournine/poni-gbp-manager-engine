@@ -53,7 +53,7 @@ void add_auto_reply_routes(Router& router, const Api& api) {
                });
 
     // A person takes a reply out of auto reply before it goes out.
-    router.add(verb::post, "/api/drafts/{id}/unschedule", {Access::user, "drafts.unschedule"},
+    router.add(verb::post, "/api/reply-drafts/{id}/unschedule", {Access::user, "reply_drafts.unschedule"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("draft");

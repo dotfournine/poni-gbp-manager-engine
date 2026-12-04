@@ -49,21 +49,21 @@ const std::map<std::string, std::string> kRoutesWithBody = {
     {"PUT /api/locations/{id}/reply-settings", "reply_languages"},
     {"PUT /api/locations/{id}/report-settings", "format"},
     {"PATCH /api/ai/settings", "enabled"},
-    {"PATCH /api/drafts/{id}", "text"},
-    {"POST /api/drafts/{id}/approve", "text"},
-    {"POST /api/drafts/{id}/reject", "reason"},
-    {"POST /api/drafts/{id}/regenerate", "instructions"},
+    {"PATCH /api/reply-drafts/{id}", "text"},
+    {"POST /api/reply-drafts/{id}/approve", "text"},
+    {"POST /api/reply-drafts/{id}/reject", "reason"},
+    {"POST /api/reply-drafts/{id}/regenerate", "instructions"},
     {"POST /api/locations/{id}/reports", "period_start"},
     {"POST /api/reports/{id}/send", "recipients"},
     {"POST /api/locations/{id}/report-settings/schedules", "frequency"},
     {"PUT /api/locations/{id}/report-settings/schedules/{sid}", "frequency"},
-    {"PUT /api/local-posts/{id}", "topic_type"},
+    {"PUT /api/local-posts/{id}/content", "topic_type"},
     {"POST /api/local-posts/{id}/approve", "topic_type"},
     {"PUT /api/local-posts/{id}/edit", "content"},
     {"POST /api/local-posts/{id}/edit/approve", "topic_type"},
     {"POST /api/local-posts/{id}/reject", "reason"},
     {"POST /api/locations/{id}/local-posts", "topic_type"},
-    {"POST /api/locations/{id}/local-post-drafts", "topic_type"},
+    {"POST /api/locations/{id}/local-post-suggestions", "topic_type"},
     {"POST /api/escalations/{id}/assign", ""},
     {"POST /api/escalations/{id}/close", "reason"},
     {"POST /api/users", "directory_id"},
@@ -80,7 +80,7 @@ const std::vector<std::string> kRoutesWithoutBody = {
     "POST /api/locations/discover",
     "POST /api/reviews/{id}/unignore",
     "POST /api/reviews/{id}/analyze",
-    "POST /api/drafts/{id}/unschedule",
+    "POST /api/reply-drafts/{id}/unschedule",
     "POST /api/system/auto-reply/resume",
     "POST /api/locations/{id}/auto-reply/resume",
     "POST /api/locations/{id}/go-live-test",
@@ -257,7 +257,7 @@ TEST_F(Bodies, APostsContentTravelsWhole) {
     expect_refused(post(target, boost::json::serialize(content)), "media_ids", "a member left out");
     // The approval carries every member too: a part of the content is no approval of it.
     expect_refused(post(std::format("/api/local-posts/{}/approve", id), boost::json::serialize(content)), "media_ids", "an approval in part");
-    expect_refused(put(std::format("/api/local-posts/{}", id), boost::json::serialize(content)), "media_ids", "an edit in part");
+    expect_refused(put(std::format("/api/local-posts/{}/content", id), boost::json::serialize(content)), "media_ids", "an edit in part");
 
     content = boost::json::parse(kPost).as_object();
     content["call_to_action"] = boost::json::object{{"action_type", "call"}};
@@ -268,13 +268,13 @@ TEST_F(Bodies, APostsContentTravelsWhole) {
     EXPECT_EQ(post(target, boost::json::serialize(content)).status, 201u);
 
     // The model's help: the title is sent, as null where there is none.
-    expect_refused(post(spa_path("/local-post-drafts"), R"({"topic_type": "standard", "language_code": "en", "brief": "x", "summary": ""})"),
+    expect_refused(post(spa_path("/local-post-suggestions"), R"({"topic_type": "standard", "language_code": "en", "brief": "x", "summary": ""})"),
                    "title", "a draft request without its title member");
 }
 
 TEST_F(Bodies, MembersOfAnotherBodyAreNotTaken) {
     // Each of these was ignored until D-092: the caller believed it was saved.
-    expect_refused(post("/api/drafts/999999999/reject", R"({"reason": "x", "note": "y"})"), "note", "a note on a draft's rejection");
+    expect_refused(post("/api/reply-drafts/999999999/reject", R"({"reason": "x", "note": "y"})"), "note", "a note on a draft's rejection");
     expect_refused(patch("/api/notification-rules/999999999", R"({"enabled": true, "location_id": 3})"), "location_id", "a rule's location");
     expect_refused(patch("/api/notification-rules/999999999", R"({"event_type": "escalation"})"), "event_type", "a rule's event");
     // A schedule travels whole (D-111): a missing member and one it does not have are each refused, by name.

@@ -72,7 +72,7 @@ struct EditRequestBody {
 };
 BOOST_DESCRIBE_STRUCT(EditRequestBody, (), (content, based_on))
 
-// The limits of LocalPostDraftRequest, in code points.
+// The limits of LocalPostSuggestionRequest, in code points.
 constexpr std::size_t kBriefMax = 2000;
 constexpr std::size_t kCurrentTextMax = 6000;
 constexpr std::size_t kCurrentTitleMax = 200;
@@ -271,7 +271,7 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    }), 201);
                });
 
-    router.add(verb::put, "/api/local-posts/{id}", {Access::user, "local_posts.update"},
+    router.add(verb::put, "/api/local-posts/{id}/content", {Access::user, "local_posts.update"},
                [api, media_base, post_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("local post");
@@ -485,7 +485,7 @@ void add_local_post_routes(Router& router, const Api& api, storage::ObjectStore*
                    co_return respond(co_await advisor.ideas(*id));
                });
 
-    router.add(verb::post, "/api/locations/{id}/local-post-drafts", {Access::user, "local_posts.suggest_draft"},
+    router.add(verb::post, "/api/locations/{id}/local-post-suggestions", {Access::user, "local_posts.suggest_text"},
                [api, &advisor](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("location");

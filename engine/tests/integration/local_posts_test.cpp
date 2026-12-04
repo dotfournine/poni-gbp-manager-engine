@@ -238,7 +238,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     // An edit replaces the whole content; a failed check is saved with it and says what was found.
     auto with_phone = boost::json::parse(kStandard).as_object();
     with_phone["summary"] = "Call (212) 555-0100 to book.";
-    const auto edited = put_current(target, boost::json::serialize(with_phone));
+    const auto edited = put(target + "/content", boost::json::serialize(with_phone), if_match(etag(target, browser_)));
     ASSERT_EQ(edited.status, 200u) << edited.body;
     EXPECT_EQ(json(edited).at("edited_by").as_string(), "staff@heyponi.com");
     bool phone_failed = false;
@@ -251,7 +251,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     EXPECT_EQ(error_code(blocked), "checks_failed");
 
     // Fixed; then the approval carries the content the person read.
-    const auto fixed = put_current(target, kStandard);
+    const auto fixed = put(target + "/content", kStandard, if_match(etag(target, browser_)));
     ASSERT_EQ(fixed.status, 200u);
     const auto stale = post(target + "/approve", boost::json::serialize(with_phone));
     EXPECT_EQ(stale.status, 409u);
@@ -262,7 +262,7 @@ TEST_F(LocalPosts, ADraftIsWrittenEditedAndApprovedThroughTheApi) {
     EXPECT_EQ(json(approved).at("decided_by").as_string(), "staff@heyponi.com");
     EXPECT_EQ(count("jobs WHERE kind = 'local_posts.publish'"), 1);
 
-    EXPECT_EQ(error_code(put_current(target, kStandard)), "local_post_not_open");
+    EXPECT_EQ(error_code(put(target + "/content", kStandard, if_match(etag(target, browser_)))), "local_post_not_open");
     EXPECT_EQ(error_code(post(target + "/reject", "")), "local_post_not_open");
 
     // The post's page shows who did what, newest first.
@@ -282,16 +282,16 @@ TEST_F(LocalPosts, ADraftIsSavedAndDeletedOnlyAgainstItsCurrentEtag) {
     auto changed_content = boost::json::parse(kStandard).as_object();
     changed_content["summary"] = "Fall specials start Tuesday.";
 
-    EXPECT_EQ(error_code(put(target, kStandard)), "precondition_required");
+    EXPECT_EQ(error_code(put(target + "/content", kStandard)), "precondition_required");
     EXPECT_EQ(error_code(del(target)), "precondition_required");
-    EXPECT_EQ(put(target, kStandard, if_match(read_tag)).status, 200u) << "a save that changes nothing";
+    EXPECT_EQ(put(target + "/content", kStandard, if_match(read_tag)).status, 200u) << "a save that changes nothing";
     EXPECT_EQ(etag(target, browser_), read_tag);
-    const auto saved = put(target, boost::json::serialize(changed_content), if_match(read_tag));
+    const auto saved = put(target + "/content", boost::json::serialize(changed_content), if_match(read_tag));
     ASSERT_EQ(saved.status, 200u) << saved.body;
     EXPECT_NE(header(saved, "ETag"), read_tag);
     EXPECT_EQ(header(saved, "ETag"), etag(target, browser_));
 
-    const auto stale = put(target, kStandard, if_match(read_tag));
+    const auto stale = put(target + "/content", kStandard, if_match(read_tag));
     EXPECT_EQ(stale.status, 412u);
     EXPECT_EQ(error_code(stale), "precondition_failed");
     EXPECT_EQ(error_code(del(target, if_match(read_tag))), "precondition_failed") << "a delete by someone who has not seen the save";
@@ -342,7 +342,7 @@ TEST_F(LocalPosts, WhatIsNotAPostIsRefusedWithAMessageThatSaysWhy) {
 
     EXPECT_EQ(post("/api/locations/999999/local-posts", kStandard).status, 404u);
     EXPECT_EQ(call(verb::post, target, {}, kStandard).status, 401u);
-    EXPECT_EQ(put("/api/local-posts/999999", kStandard).status, 404u);
+    EXPECT_EQ(put("/api/local-posts/999999/content", kStandard).status, 404u);
     EXPECT_EQ(post("/api/local-posts/999999/approve", kStandard).status, 404u);
 }
 
@@ -813,7 +813,8 @@ TEST_F(LocalPosts, WhatADraftCannotHoldIsLeftOutOfACopyAndNamed) {
     EXPECT_THAT(reason, testing::HasSubstr("the button \"get_offer\""));
     EXPECT_THAT(reason, testing::HasSubstr("the time to publish at, which has passed"));
     // The copy is a draft like any other: it can be edited, and its reason goes with the edit.
-    const auto saved = put_current(std::format("/api/local-posts/{}", copy.at("id").as_int64()), kStandard);
+    const auto copy_path = std::format("/api/local-posts/{}", copy.at("id").as_int64());
+    const auto saved = put(copy_path + "/content", kStandard, if_match(etag(copy_path, browser_)));
     ASSERT_EQ(saved.status, 200u) << saved.body;
     EXPECT_TRUE(json(saved).at("status_reason").is_null());
 }
@@ -1460,7 +1461,8 @@ TEST_F(LocalPostEdits, AnEditIsWrittenReplacedAndApprovedThroughTheApi) {
     EXPECT_EQ(error_code(del(target(id))), "local_post_edit_not_open");
     EXPECT_EQ(error_code(post(target(id) + "/approve", boost::json::serialize(json(replaced).at("edit").at("content")))), "local_post_edit_not_open");
     // The draft's own route still does not take a post that is at Google.
-    EXPECT_EQ(error_code(put_current(std::format("/api/local-posts/{}", id), kStandard)), "local_post_not_open");
+    const auto post_path = std::format("/api/local-posts/{}", id);
+    EXPECT_EQ(error_code(put(post_path + "/content", kStandard, if_match(etag(post_path, browser_)))), "local_post_not_open");
 
     // The post's page shows who did what, newest first.
     const auto log = read(std::format("/api/audit-log?object_type=local_post&object_id={}", id)).at("items").as_array();

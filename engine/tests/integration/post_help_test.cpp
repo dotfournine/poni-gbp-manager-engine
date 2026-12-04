@@ -55,7 +55,7 @@ protected:
 
     http::Response ideas(std::int64_t location) { return post(std::format("/api/locations/{}/local-post-ideas", location)); }
     http::Response draft(std::int64_t location, const std::string& body = R"({"topic_type": "standard", "language_code": "en", "brief": "Say that lunch is back.", "summary": "", "title": null})") {
-        return post(std::format("/api/locations/{}/local-post-drafts", location), body);
+        return post(std::format("/api/locations/{}/local-post-suggestions", location), body);
     }
     boost::json::value highlights(std::int64_t location) { return read(std::format("/api/locations/{}/review-highlights", location)); }
 
@@ -347,7 +347,7 @@ TEST_F(PostHelp, ATextIsWrittenFromABriefOrFromTheCurrentText) {
 }
 
 TEST_F(PostHelp, ARequestThatIsNotOneIsRefusedBeforeAnyModelIsAsked) {
-    const auto target = std::format("/api/locations/{}/local-post-drafts", buffet_);
+    const auto target = std::format("/api/locations/{}/local-post-suggestions", buffet_);
     const auto with = [](std::string_view kind, std::string_view language, std::string_view brief, std::string_view summary) {
         return boost::json::serialize(boost::json::object{{"topic_type", kind}, {"language_code", language}, {"brief", brief},
                                                           {"summary", summary}, {"title", nullptr}});

@@ -26,7 +26,7 @@ using namespace api_support;
 void add_analysis_routes(Router& router, const Api& api) {
     // ---- a review's drafts and re-analysis ---------------------------------------
 
-    add_get_by_id(router, api, "/api/reviews/{id}/drafts", "reviews.read", "review",
+    add_get_by_id(router, api, "/api/reviews/{id}/reply-drafts", "reviews.read", "review",
                   [](pqxx::work& tx, std::int64_t id) -> std::optional<model::ReplyDraftList> {
                       if (!repo::get_review(tx, id)) return std::nullopt;
                       return repo::list_review_drafts(tx, id);
@@ -132,7 +132,7 @@ void add_analysis_routes(Router& router, const Api& api) {
 
     // ---- LLM usage ---------------------------------------------------------------
 
-    router.add(verb::get, "/api/llm/usage", {Access::user, "llm.usage"},
+    router.add(verb::get, "/api/ai/usage", {Access::user, "ai.usage"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const QueryParams query(request.query);
                    using std::chrono::days;
@@ -157,7 +157,7 @@ void add_analysis_routes(Router& router, const Api& api) {
                    }));
                });
 
-    router.add(verb::get, "/api/llm/calls", {Access::user, "llm.calls"},
+    router.add(verb::get, "/api/ai/calls", {Access::user, "ai.calls"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const QueryParams query(request.query);
                    db::Page page;

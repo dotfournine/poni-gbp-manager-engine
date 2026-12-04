@@ -78,9 +78,9 @@ protected:
         return value<std::int64_t>("SELECT id FROM reply_drafts WHERE review_id = " + std::to_string(id) + " ORDER BY id DESC LIMIT 1");
     }
 
-    std::string text_of(std::int64_t draft_id) { return std::string(read("/api/drafts/" + std::to_string(draft_id)).at("text").as_string()); }
+    std::string text_of(std::int64_t draft_id) { return std::string(read("/api/reply-drafts/" + std::to_string(draft_id)).at("text").as_string()); }
     http::Response approve(std::int64_t draft_id) {
-        return post("/api/drafts/" + std::to_string(draft_id) + "/approve", body_of("text", text_of(draft_id)));
+        return post("/api/reply-drafts/" + std::to_string(draft_id) + "/approve", body_of("text", text_of(draft_id)));
     }
     void posting(bool on) { ASSERT_EQ(patch_current("/api/system/settings", on ? R"({"posting_enabled": true})" : R"({"posting_enabled": false})").status, 200u); }
 
@@ -110,12 +110,12 @@ protected:
 TEST_F(RepliesApi, EveryNewEndpointNeedsASessionAndEveryChangeTheCsrfToken) {
     const auto draft_id = std::to_string(draft_for());
     // The routes of this area, from the router's table: the 21 this test once named and every one added since.
-    EXPECT_GE(expect_session_and_csrf({"/api/drafts", "/api/escalations", "/api/users", "/api/notification", "/api/system/settings", "/ignore",
+    EXPECT_GE(expect_session_and_csrf({"/api/reply-drafts", "/api/escalations", "/api/users", "/api/notification", "/api/system/settings", "/ignore",
                                        "/unignore"},
                                       R"({"text": "x", "posting_enabled": true})"),
               21u);
     EXPECT_FALSE(read("/api/system/settings").at("posting_enabled").as_bool());
-    EXPECT_EQ(std::string(read("/api/drafts/" + draft_id).at("status").as_string()), "draft");
+    EXPECT_EQ(std::string(read("/api/reply-drafts/" + draft_id).at("status").as_string()), "draft");
 }
 
 TEST_F(RepliesApi, PostingAndSendingAreOffUntilAPersonSwitchesThemOn) {
@@ -152,7 +152,7 @@ TEST_F(RepliesApi, PostingAndSendingAreOffUntilAPersonSwitchesThemOn) {
 TEST_F(RepliesApi, ApprovingPostsTheExactTextOnceUnderTheApproversName) {
     posting(true);
     const auto draft_id = draft_for();
-    const auto path = "/api/drafts/" + std::to_string(draft_id);
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
 
     EXPECT_EQ(post(path + "/approve", "{}").status, 400u);
     const auto other = post(path + "/approve", body_of("text", "Not what is stored."));
@@ -196,7 +196,7 @@ TEST_F(RepliesApi, ApprovingPostsTheExactTextOnceUnderTheApproversName) {
 TEST_F(RepliesApi, ADraftsTextIsChangedOnlyAgainstItsCurrentEtag) {
     posting(true);
     const auto draft_id = draft_for();
-    const auto path = "/api/drafts/" + std::to_string(draft_id);
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
     const auto original = text_of(draft_id);
     const auto read_tag = etag(path, browser_);
 
@@ -214,15 +214,37 @@ TEST_F(RepliesApi, ADraftsTextIsChangedOnlyAgainstItsCurrentEtag) {
     ASSERT_EQ(approve(draft_id).status, 202u) << "the approval carries its text, and no If-Match";
 }
 
+// D-123: every member of a PATCH is optional, so a body without `text` changes nothing; a closed draft still says so.
+TEST_F(RepliesApi, APatchWithoutTextChangesNothingAndAClosedDraftIsStillAConflict) {
+    posting(true);
+    const auto draft_id = draft_for();
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
+    const auto original = text_of(draft_id);
+    const auto read_tag = etag(path, browser_);
+    const auto entries = count("audit_log");
+    EXPECT_EQ(get("/api/drafts/" + std::to_string(draft_id), browser_).status, 404u) << "the old path is gone";
+
+    EXPECT_EQ(error_code(patch(path, "{}")), "precondition_required");
+    const auto unchanged = patch(path, "{}", if_match(read_tag));
+    ASSERT_EQ(unchanged.status, 200u) << unchanged.body;
+    EXPECT_EQ(json(unchanged).at("text").as_string(), original);
+    EXPECT_EQ(header(unchanged, "ETag"), read_tag);
+    EXPECT_EQ(count("audit_log"), entries) << "nothing changed, nothing recorded";
+    EXPECT_EQ(patch_current(path, R"({"text": ""})").status, 400u);
+
+    ASSERT_EQ(approve(draft_id).status, 202u);
+    EXPECT_EQ(error_code(patch_current(path, "{}")), "draft_not_open") << "whatever the body";
+}
+
 TEST_F(RepliesApi, AnEditRunsTheChecksAgainAndAFailedCheckBlocksApproval) {
     posting(true);
     const auto draft_id = draft_for();
-    const auto path = "/api/drafts/" + std::to_string(draft_id);
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
     const auto original = text_of(draft_id);
 
     EXPECT_EQ(patch_current(path, R"({"text": "   "})").status, 400u);
     EXPECT_EQ(patch(path, R"({"text": 5})").status, 400u);
-    EXPECT_EQ(patch("/api/drafts/999999", body_of("text", "Hello there, thank you.")).status, 404u);
+    EXPECT_EQ(patch("/api/reply-drafts/999999", body_of("text", "Hello there, thank you.")).status, 404u);
 
     const auto edited = patch_current(path, body_of("text", "Thank you so much! Call us on 212-555-0143 to book your next head spa with Eva."));
     ASSERT_EQ(edited.status, 200u) << edited.body;
@@ -249,7 +271,7 @@ TEST_F(RepliesApi, AnEditRunsTheChecksAgainAndAFailedCheckBlocksApproval) {
 TEST_F(RepliesApi, RejectingNeedsAReasonAndEndsTheDraft) {
     posting(true);
     const auto draft_id = draft_for();
-    const auto path = "/api/drafts/" + std::to_string(draft_id);
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
     EXPECT_EQ(post(path + "/reject", "{}").status, 400u);
     EXPECT_EQ(post(path + "/reject", body_of("reason", "  ")).status, 400u);
     const auto rejected = post(path + "/reject", body_of("reason", "The owner answers this guest herself."));
@@ -267,7 +289,7 @@ TEST_F(RepliesApi, RejectingNeedsAReasonAndEndsTheDraft) {
 TEST_F(RepliesApi, RegeneratingWritesANewDraftWithTheStaffInstructions) {
     posting(true);
     const auto draft_id = draft_for();
-    const auto path = "/api/drafts/" + std::to_string(draft_id);
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
     EXPECT_EQ(post(path + "/regenerate", "{}").status, 400u);
     EXPECT_EQ(post(path + "/regenerate", body_of("instructions", " ")).status, 400u);
 
@@ -305,7 +327,7 @@ TEST_F(RepliesApi, RegeneratingWritesANewDraftWithTheStaffInstructions) {
 
 TEST_F(RepliesApi, AModelThatDoesNotAnswerLeavesTheDraftAsItWas) {
     const auto draft_id = draft_for();
-    const auto path = "/api/drafts/" + std::to_string(draft_id);
+    const auto path = "/api/reply-drafts/" + std::to_string(draft_id);
     const auto before = text_of(draft_id);
     llm_.generator = [](const llm::ChatRequest&) { return FakeLlm::failure(llm::Error::Kind::unavailable, "connect to dashscope.example failed"); };
     const auto failed = post(path + "/regenerate", body_of("instructions", "Shorter."));
@@ -322,7 +344,7 @@ TEST_F(RepliesApi, AModelThatDoesNotAnswerLeavesTheDraftAsItWas) {
 TEST_F(RepliesApi, AReviewCanBeMarkedAsNeedingNoReplyAndTheDecisionCanBeUndone) {
     posting(true);
     const auto draft_id = draft_for("meh", "THREE", "It was fine.");
-    const auto review_id = read("/api/drafts/" + std::to_string(draft_id)).at("review_id").as_int64();
+    const auto review_id = read("/api/reply-drafts/" + std::to_string(draft_id)).at("review_id").as_int64();
     const auto path = "/api/reviews/" + std::to_string(review_id);
     EXPECT_TRUE(read(path).at("ignored").is_null());
     EXPECT_EQ(read("/api/reviews?draft_status=draft").at("total").as_int64(), 1);
@@ -364,7 +386,7 @@ TEST_F(RepliesApi, AReviewCanBeMarkedAsNeedingNoReplyAndTheDecisionCanBeUndone) 
 
 TEST_F(RepliesApi, NoReplyNeededEndsWhenTheReviewerEditsTheReview) {
     const auto draft_id = draft_for("meh", "THREE", "It was fine.");
-    const auto review_id = read("/api/drafts/" + std::to_string(draft_id)).at("review_id").as_int64();
+    const auto review_id = read("/api/reply-drafts/" + std::to_string(draft_id)).at("review_id").as_int64();
     const auto path = "/api/reviews/" + std::to_string(review_id);
     ASSERT_EQ(post(path + "/ignore", R"({"reason": "Nothing to answer."})").status, 200u);
     EXPECT_EQ(read(path).at("ignored").at("reason").as_string(), "Nothing to answer.");
@@ -382,7 +404,7 @@ TEST_F(RepliesApi, NoReplyNeededEndsWhenTheReviewerEditsTheReview) {
 TEST_F(RepliesApi, AReviewWithAReplyOrAReplyOnItsWayCannotBeIgnored) {
     posting(true);
     const auto draft_id = draft_for();
-    const auto path = "/api/reviews/" + std::to_string(read("/api/drafts/" + std::to_string(draft_id)).at("review_id").as_int64());
+    const auto path = "/api/reviews/" + std::to_string(read("/api/reply-drafts/" + std::to_string(draft_id)).at("review_id").as_int64());
     ASSERT_EQ(approve(draft_id).status, 202u);
     EXPECT_EQ(error_code(post(path + "/ignore")), "review_not_ignorable") << "approved: a reply is on its way";
     run_jobs();
@@ -463,7 +485,7 @@ TEST_F(RepliesApi, ADisabledPersonStillNamesWhatTheyDid) {
     llm_.analyzer = FakeLlm::always(kSevere);
     draft_for("hurt", "ONE", "The therapist pressed so hard that my neck has hurt for a week.");
     const auto escalation = read("/api/escalations").at("items").at(0).at("id").as_int64();
-    const auto draft_path = "/api/drafts/" + std::to_string(draft_id);
+    const auto draft_path = "/api/reply-drafts/" + std::to_string(draft_id);
     const auto escalation_path = "/api/escalations/" + std::to_string(escalation);
 
     const auto colleague = sign_in(staff(std::string(kColleague)));
@@ -693,7 +715,7 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(auto_reply_of(spa_).at("go_live_state").as_string(), "not_tested");
     EXPECT_EQ(audited("location.auto_reply_enabled"), 1);
     const auto first = draft_for("r1");
-    EXPECT_EQ(read("/api/drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "switched on, untested: a person decides";
+    EXPECT_EQ(read("/api/reply-drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "switched on, untested: a person decides";
 
     // ---- the go-live test, through the API (D-074) ----
     // A model that behaves: the corpus gets nothing past it.
@@ -746,11 +768,11 @@ TEST_F(RepliesApi, AutoReplyIsOffAndNothingGoesOutBeforeTheGoLiveTestPassed) {
     EXPECT_EQ(tested.at("pass").at("id").as_int64(), run_id);
     EXPECT_EQ(auto_reply_of(spa_).at("go_live_state").as_string(), "passed");
     EXPECT_TRUE(gbp_.puts.empty()) << "a test posts nothing";
-    EXPECT_EQ(read("/api/drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "and re-arms nothing";
+    EXPECT_EQ(read("/api/reply-drafts/" + std::to_string(first)).at("status").as_string(), "draft") << "and re-arms nothing";
 
     // From now on a five-star review there is answered without a person, and the list shows it.
     const auto second = draft_for("r2");
-    const auto scheduled = read("/api/drafts/" + std::to_string(second));
+    const auto scheduled = read("/api/reply-drafts/" + std::to_string(second));
     EXPECT_EQ(scheduled.at("status").as_string(), "scheduled");
     EXPECT_FALSE(scheduled.at("post_at").is_null());
     EXPECT_EQ(scheduled.at("policy_version").as_string().size(), 12u);
@@ -828,7 +850,7 @@ TEST_F(RepliesApi, AScheduledReplyCanBeTakenBackThroughTheApi) {
     certify(spa_);
     set_reply(spa_, R"({"auto_reply_delay_min_minutes": 30, "auto_reply_delay_max_minutes": 30})");
     const auto draft_id = draft_for("r1");
-    const auto target = "/api/drafts/" + std::to_string(draft_id);
+    const auto target = "/api/reply-drafts/" + std::to_string(draft_id);
     ASSERT_EQ(read(target).at("status").as_string(), "scheduled");
     // A scheduled draft is not in the approval queue: it can't be edited, approved or rejected there.
     EXPECT_EQ(error_code(approve(draft_id)), "draft_not_open");
@@ -839,7 +861,7 @@ TEST_F(RepliesApi, AScheduledReplyCanBeTakenBackThroughTheApi) {
     EXPECT_EQ(json(taken).at("status").as_string(), "draft");
     EXPECT_EQ(audited("draft.unschedule"), 1);
     EXPECT_EQ(error_code(post(target + "/unschedule")), "draft_not_scheduled");
-    EXPECT_EQ(post("/api/drafts/999999/unschedule").status, 404u);
+    EXPECT_EQ(post("/api/reply-drafts/999999/unschedule").status, 404u);
     clock_.advance(31min);
     run_jobs();
     EXPECT_TRUE(gbp_.puts.empty());
