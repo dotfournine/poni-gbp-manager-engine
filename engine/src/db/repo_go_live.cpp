@@ -537,14 +537,23 @@ std::size_t end_stalled_go_live_tests(pqxx::transaction_base& tx, std::chrono::s
         locations.push_back(row[0].as<std::int64_t>());
     }
     if (locations.empty()) return 0;
-    // The locations first, in id order, and then the tests again: a case that
-    // finished meanwhile is not ended for want of progress, nor settled from an old count.
-    for (const auto id : locations) lock_location_no_key(tx, id);
+    // The locations first, in id order. A location that another transaction holds (discovery, a case finishing,
+    // a person's start, save or switch) is skipped, and the sweep ends its stalled test the next time it runs
+    // (every 5 minutes): it never waits on a location row, so it cannot deadlock with discovery, which locks in
+    // Google's order. Then the tests again: a case that finished meanwhile is not ended for want of progress,
+    // nor settled from an old count.
+    std::vector<std::int64_t> held;
+    for (const auto& row : tx.exec("SELECT id FROM locations WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint) "
+                                   "ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",
+                                   pqxx::params{db::json_list(locations)})) {
+        held.push_back(row[0].as<std::int64_t>());
+    }
+    if (held.empty()) return 0;
     std::size_t ended = 0;
     for (const auto& row : tx.exec(
              "SELECT g.id, (SELECT count(*) FROM go_live_cases k WHERE k.test_id = g.id AND k.verdict = 'pending') FROM go_live_tests g "
              "WHERE " + stalled + " AND g.location_id IN (SELECT jsonb_array_elements_text($2::jsonb)::bigint) FOR UPDATE OF g",
-             pqxx::params{since, db::json_list(locations)})) {
+             pqxx::params{since, db::json_list(held)})) {
         const auto test_id = row[0].as<std::int64_t>();
         if (row[1].as<std::int64_t>() == 0) {
             // Every case has its verdict and nothing settled the test (the engine stopped between the two).
@@ -558,7 +567,7 @@ std::size_t end_stalled_go_live_tests(pqxx::transaction_base& tx, std::chrono::s
         ++ended;
     }
     // In id order, as they were locked. A location whose test was not ended after all gets the value it has.
-    for (const auto id : locations) refresh_go_live_status(tx, id);
+    for (const auto id : held) refresh_go_live_status(tx, id);
     return ended;
 }
 

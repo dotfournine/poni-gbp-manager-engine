@@ -702,6 +702,35 @@ TEST_F(GoLive, ATestThatLostItsJobsIsEndedAsInconclusive) {
     EXPECT_EQ(await(tester_->sweep()), 0u) << "a finished test is not touched";
 }
 
+TEST_F(GoLive, TheSweepSkipsALocationAnotherTransactionHolds) {
+    const auto spa_test = started(spa_);
+    const auto buffet_test = started(buffet_);
+    exec(std::format("DELETE FROM jobs WHERE kind = '{}'", repo::kGoLiveCaseKind));
+    clock_.advance(46min);
+
+    // Another transaction holds the spa's row, as discovery or a person's save would.
+    pqxx::connection holder_connection{url()};
+    pqxx::work holder{holder_connection};
+    holder.exec(std::format("SELECT 1 FROM locations WHERE id = {} FOR UPDATE", spa_)).one_row();
+
+    {
+        pqxx::connection connection{url()};
+        pqxx::work tx{connection};
+        // A sweep that waited on the spa would fail here instead of hanging.
+        tx.exec("SET LOCAL lock_timeout = '5s'");
+        EXPECT_EQ(repo::end_stalled_go_live_tests(tx, jobs::kGoLiveStalledAfter, clock_.now()), 1u);
+        tx.commit();
+    }
+    EXPECT_EQ(test_value(buffet_test, "status"), "inconclusive") << "the other locations are ended in the same run";
+    EXPECT_EQ(test_value(spa_test, "status"), "running") << "a location another transaction holds is skipped";
+    EXPECT_EQ(stored(spa_), "running");
+
+    holder.abort();
+    EXPECT_EQ(await(tester_->sweep()), 1u) << "the next sweep takes the skipped location";
+    EXPECT_EQ(test_value(spa_test, "status"), "inconclusive");
+    EXPECT_EQ(stored(spa_), "pending");
+}
+
 // ---- cancelling ---------------------------------------------------------------------------
 
 TEST_F(GoLive, ACancelledTestMakesNoFurtherModelCallsAndCountsForNothing) {
