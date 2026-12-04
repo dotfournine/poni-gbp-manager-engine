@@ -176,7 +176,7 @@ C++23, CMake, Ninja, vcpkg manifest (D-001); clang only, Homebrew LLVM on macOS 
 - **Version:** `manifest.json`, `YYYYMMDD` or `YYYYMMDD-N` (D-084). `kb_meta` keeps the content's hash; changed content under a seeded version is refused.
 - **The engine reads** the industry profile with the common flags (every analysis), the corpus (go-live), prices, the defaults (written for a newly discovered location) and the industry list. It writes and caches none.
 - **Copies:** a location's settings are its own two rows, content and reply (D-107), written from the defaults when the location is discovered and never read from the tables again; a new field reaches rows by a migration. The industry key (`locations.industry_key`) is the one reference, without a foreign key; a location whose industry is gone is not analyzed (D-084, D-102).
-- **A new version** that changes what the analyzer is told about an industry changes its locations' fingerprints; `poni-tools seed` prints the enabled ones.
+- **A new version** that changes what the analyzer is told about an industry changes its locations' fingerprints; `poni-tools seed` prints the enabled ones and marks their go-live status `pending`, as it does for the enabled locations whose industry is gone (D-126).
 - **Tests** copy (`CREATE DATABASE ... TEMPLATE`) a database `poni-tools test-db` migrated and seeded once per run.
 
 ## 10. Reply safety and AI testing
@@ -198,7 +198,7 @@ Strangers write the reviews, so every review is hostile input (D-021). Layered d
 
 The decisions are plain functions in `domain/review_pipeline.hpp`, called by the job and the offline suite; each case runs as its pack's made-up business.
 
-**Go-live gate** (D-074 to D-077; the rule in CLAUDE.md): `domain/go_live.hpp` computes the fingerprint; `repo::go_live_gate` is a condition of `auto_verdict` and reads the location's own tests: a pass counts at the location that ran it (D-125); `jobs/go_live.cpp` runs one case per job through the pipeline's functions and asks the judge (by default Anthropic's API). A test writes no draft or post and sends nothing to Google; the location's reviews reach the judge's provider without name or photo (D-075). `ReplySettingsGolden` (`tests/ai/fixtures/reply_settings_golden.json`) fails when a code change alters a prompt for fixed settings.
+**Go-live gate** (D-074 to D-077; the rule in CLAUDE.md): `domain/go_live.hpp` computes the fingerprint; `repo::go_live_gate` is a condition of `auto_verdict` and reads the location's own tests: a pass counts at the location that ran it (D-125), and not while a newer test of the same configuration runs; the gate recomputes the location's go-live status (`passed`, `failed`, `pending`, `running`), stores it in `locations.go_live_status` for display and filters, and passes only at `passed` (D-126); `jobs/go_live.cpp` runs one case per job through the pipeline's functions and asks the judge (by default Anthropic's API). A test writes no draft or post and sends nothing to Google; the location's reviews reach the judge's provider without name or photo (D-075). `ReplySettingsGolden` (`tests/ai/fixtures/reply_settings_golden.json`) fails when a code change alters a prompt for fixed settings.
 
 ## 11. Localization
 
