@@ -538,6 +538,22 @@ TEST_F(AutoReply, ASwitchFlippedOffAfterSchedulingStopsThePost) {
     EXPECT_TRUE(gbp_.puts.empty());
 }
 
+TEST_F(AutoReply, AStoppedAutoReplyLinksToItsReviewsApproval) {
+    switch_on(spa_);
+    set_reply(spa_, R"({"auto_reply_delay_min_minutes": 30, "auto_reply_delay_max_minutes": 30})");
+    // A review without a draft first, so that the draft's id is not its review's.
+    review(kBuffet, "undrafted", "FIVE", "Great crab legs.");
+    const auto draft_id = drafted("r1");
+    const auto review_id = value<std::int64_t>(std::format("SELECT review_id FROM reply_drafts WHERE id = {}", draft_id));
+    ASSERT_NE(review_id, draft_id);
+    clock_.advance(30min);
+    set_reply(spa_, R"({"auto_reply_enabled": false})");
+    run_jobs();
+    ASSERT_EQ(draft(draft_id, "status"), "draft");
+    EXPECT_EQ(value<std::string>("SELECT link_path FROM notification_deliveries WHERE event_type = 'approval_needed'"),
+              std::format("/#/approvals/{}", review_id));
+}
+
 TEST_F(AutoReply, AReviewEditedOnGoogleBeforeThePostIsNotRepliedTo) {
     switch_on(spa_);
     set_reply(spa_, R"({"auto_reply_delay_min_minutes": 30, "auto_reply_delay_max_minutes": 30})");
