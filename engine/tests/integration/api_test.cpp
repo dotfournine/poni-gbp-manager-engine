@@ -451,6 +451,22 @@ TEST_F(Api, LocationsAreListedByTheirGoLiveStatus) {
     EXPECT_EQ(total("pending"), 2) << "a new writer's model is a new configuration everywhere";
 }
 
+// A location whose go-live status can't be computed (its industry profile can't be read) is logged and keeps its
+// stored value: a person can still stop posting there. The gate still throws, so nothing is posted (D-126).
+TEST_F(Api, ALocationWhoseStatusCantBeComputedCanStillBeChangedAndTheGateFailsClosed) {
+    discover_spa_and_buffet();
+    link_spa_and_buffet();
+    become_test_clients();
+    certify(spa_);
+    reseed("UPDATE kb_industries SET topics = '[42]'::jsonb WHERE key = 'wellness'");
+    const auto path = "/api/locations/" + std::to_string(spa_);
+    const auto stopped = patch_current(path, R"({"posting_enabled": false})");
+    ASSERT_EQ(stopped.status, 200u) << stopped.body;
+    EXPECT_FALSE(read(path).at("posting_enabled").as_bool());
+    EXPECT_EQ(read(path).at("go_live_status").as_string(), "passed") << "left as it was";
+    EXPECT_ANY_THROW(tx([&](pqxx::work& tx) { return repo::go_live_gate(tx, spa_).passed; }));
+}
+
 // D-102 point 2: only a person switches a location on, and only one the managing account still sees.
 TEST_F(Api, ALocationIsSwitchedOnAndOffByAPerson) {
     discover_spa_and_buffet();

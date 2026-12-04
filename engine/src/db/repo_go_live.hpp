@@ -92,8 +92,9 @@ struct GoLiveGate {
 
 // May this location auto reply as far as the go-live test goes: is its
 // status `passed`, recomputed here from its configuration as it is now and
-// its own tests (refresh_go_live_status)? The stored status never decides.
-// The caller holds the location's row.
+// its own tests, and stored? The stored status never decides. Unlike
+// refresh_go_live_status, a configuration whose fingerprint can't be built
+// throws here, so the gate fails closed. The caller holds the location's row.
 GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id);
 
 // A location's go-live status (D-126): passed, failed, pending or running,
@@ -113,12 +114,12 @@ struct GoLiveStatus {
 // Recomputes the location's status and stores it in locations.go_live_status
 // when it changed, in the caller's transaction, which holds the location's
 // row or may take it now. `ai`: the AI settings, when the caller has read them.
-GoLiveStatus refresh_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai = nullptr);
+// A location whose fingerprint throws is logged and keeps its stored value, and
+// the caller's transaction goes on; a database error ends it and is thrown.
+void refresh_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai = nullptr);
 
 // The same for every switched-on location, locked in id order, with the AI
 // settings read once: at the engine's start and on a save of the AI settings.
-// A location whose fingerprint throws is logged and keeps its stored value;
-// a database error ends the transaction and is thrown.
 void refresh_go_live_statuses(pqxx::transaction_base& tx);
 
 // ---- what people do -------------------------------------------------------------------

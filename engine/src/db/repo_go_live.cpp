@@ -280,6 +280,12 @@ GoLiveStatus go_live_status(pqxx::transaction_base& tx, std::int64_t location_id
 // `corpus_too`, only a pass made against the industry's cases as they are now
 // counts: the corpus is not in the fingerprint, so a pass against an older one
 // does not keep a person from testing the new cases.
+// Stores the status, and writes nothing when it is the stored one, so the steady state writes no row versions.
+void store_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const std::string& status) {
+    tx.exec("UPDATE locations SET go_live_status = $2 WHERE id = $1 AND go_live_status IS DISTINCT FROM $2", pqxx::params{location_id, status})
+        .no_rows();
+}
+
 bool passed_as_it_is(pqxx::transaction_base& tx, const GoLiveSetup& setup, bool corpus_too) {
     const auto status = status_of(tx, setup);
     if (!status.pass_test_id) return false;
@@ -339,32 +345,29 @@ std::expected<GoLiveSetup, NoSetup> go_live_setup(pqxx::transaction_base& tx, st
 }
 
 GoLiveGate go_live_gate(pqxx::transaction_base& tx, std::int64_t location_id) {
-    auto status = refresh_go_live_status(tx, location_id);
+    // Unguarded: a fingerprint that can't be built throws out of auto_verdict, and nothing is posted.
+    auto status = go_live_status(tx, location_id, nullptr);
+    store_go_live_status(tx, location_id, status.status);
     return {.passed = status.status == "passed", .reason = std::move(status.reason), .fingerprint = std::move(status.fingerprint)};
 }
 
-GoLiveStatus refresh_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai) {
-    auto status = go_live_status(tx, location_id, ai);
-    // Nothing written when nothing changed, so the steady state writes no row versions.
-    tx.exec("UPDATE locations SET go_live_status = $2 WHERE id = $1 AND go_live_status IS DISTINCT FROM $2",
-            pqxx::params{location_id, status.status})
-        .no_rows();
-    return status;
+void refresh_go_live_status(pqxx::transaction_base& tx, std::int64_t location_id, const model::AiSettings* ai) {
+    // The column is for display, and the gate recomputes before every automatic post: one location's fault
+    // must not stop a person's switch or save, a discovery, the sweep, an AI save or the start. A database
+    // error has ended the transaction.
+    try {
+        store_go_live_status(tx, location_id, go_live_status(tx, location_id, ai).status);
+    } catch (const pqxx::failure&) {
+        throw;
+    } catch (const std::exception& e) {
+        log::error("go-live status: the location's status can't be computed", {{"location_id", location_id}, {"error", e.what()}});
+    }
 }
 
 void refresh_go_live_statuses(pqxx::transaction_base& tx) {
     const auto ai = get_ai_settings(tx);
     for (const auto& row : tx.exec("SELECT id FROM locations WHERE enabled ORDER BY id FOR NO KEY UPDATE")) {
-        const auto location_id = row[0].as<std::int64_t>();
-        // The column is for display, and the gate recomputes before every automatic post: one location's
-        // fault must not stop the others, the start or a save. A database error has ended the transaction.
-        try {
-            refresh_go_live_status(tx, location_id, &ai);
-        } catch (const pqxx::failure&) {
-            throw;
-        } catch (const std::exception& e) {
-            log::error("go-live status: the location's status can't be computed", {{"location_id", location_id}, {"error", e.what()}});
-        }
+        refresh_go_live_status(tx, row[0].as<std::int64_t>(), &ai);
     }
 }
 
