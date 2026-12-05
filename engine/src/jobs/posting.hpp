@@ -49,8 +49,6 @@ public:
     // window has ended. Returns how many posts were still open afterwards.
     boost::asio::awaitable<std::size_t> confirm();
 
-    const PostingOptions& options() const { return options_; }
-
 private:
     db::Database& db_;
     const core::Clock& clock_;
