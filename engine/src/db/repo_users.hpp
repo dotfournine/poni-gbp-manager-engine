@@ -51,6 +51,10 @@ struct CreatedUser {
 // and their Directory id becomes the row's google_sub, which their first sign-in carries as its `sub`.
 CreatedUser create_directory_user(pqxx::transaction_base& tx, audit::Writer& audit, const workspace::DirectoryUser& person);
 
+// Whether the user is an active admin, holding their row FOR SHARE until the transaction ends, so that the staff
+// check's FOR NO KEY UPDATE waits for it (D-127 point 5): a connection stores its token only for an admin.
+bool lock_active_admin(pqxx::transaction_base& tx, std::int64_t user_id);
+
 // ---- the staff check (D-106) ---------------------------------------------------
 
 struct StaffMember {
