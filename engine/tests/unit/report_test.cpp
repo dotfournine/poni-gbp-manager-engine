@@ -81,6 +81,7 @@ ReportInput october() {
     input.running_count = 150;
     input.running_rating_sum = 720;
     input.topic_labels = {{"treatment_quality", "Treatment quality"}, {"cleanliness", "Cleanliness"}};
+    input.item_types = {"treatment", "facility"};
     return input;
 }
 
@@ -406,9 +407,28 @@ TEST(ReportStaff, PeopleAreNotItemsAndTheSummaryModelIsNotGivenTheirNames) {
     EXPECT_THAT(render_report_email(report, "https://storage.test/r/t.html"), Not(HasSubstr("STAFF-NAME")));
 }
 
+// An item is counted only by a type the industry has now and that is no person (D-085 point 12):
+// an analysis made before the knowledge base renamed or removed a person type may name staff by the old one.
+TEST(ReportStaff, AnItemOfATypeTheIndustryNoLongerHasIsCountedNowhere) {
+    auto input = with_therapists();
+    input.reviews = {
+        naming(2026y / October / 2, {{"SECRET-STAFF-NAME", "practitioner", "positive"}, {"Head spa", "treatment", "positive"}})};
+    const auto report = build_report(input);
+    ASSERT_EQ(report.items_praised.size(), 1u);
+    EXPECT_EQ(report.items_praised[0].label, "Head spa");
+    for (const auto& message : summary_messages(report, "n")) EXPECT_THAT(message.content, Not(HasSubstr("SECRET-STAFF-NAME")));
+    EXPECT_THAT(render_report(report), Not(HasSubstr("SECRET-STAFF-NAME")));
+
+    // A location without an industry has no item types: no item is counted.
+    input.item_types.clear();
+    input.person_item_types.clear();
+    EXPECT_TRUE(build_report(input).items_praised.empty());
+}
+
 TEST(ReportStaff, AnIndustryWithoutPeopleHasNoSectionAndAnEmptyPeriodHasAnEmptyOne) {
     // No item type is a person: a therapist is an item like any other, and there is no section.
     auto plain = october();
+    plain.item_types.insert("therapist");
     plain.reviews = {naming(2026y / October / 2, {{"Anna", "therapist", "positive"}})};
     const auto without = build_report(plain);
     EXPECT_FALSE(without.staff);

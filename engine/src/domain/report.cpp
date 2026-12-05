@@ -214,7 +214,7 @@ void MentionCounter::add(const std::vector<TopicMention>& topics, const std::vec
     }
     for (const auto& item : items) {
         if (item.polarity != "positive" && item.polarity != "negative") continue;
-        if (person_types_.contains(item.type)) continue;
+        if (!item_types_.contains(item.type)) continue;
         const auto name = std::string(text::trim(item.name));
         if (name.empty()) continue;
         const auto key = text::ascii_lower(name);
@@ -320,7 +320,7 @@ ReportData build_report(const ReportInput& input) {
     }
 
     if (has("topics")) {
-        MentionCounter mentions(input.topic_labels, input.person_item_types);
+        MentionCounter mentions(input.topic_labels, input.item_types);
         for (const auto& review : input.reviews) mentions.add(review.topics, review.items);
         mentions.rank_into(out, kRankedLimit);
     }

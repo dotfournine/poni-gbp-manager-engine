@@ -106,6 +106,9 @@ struct ReportInput {
     // member). Empty: the industry has none, and the report has no employee
     // recognition section.
     std::set<std::string> person_item_types;
+    // The item types of the location's industry that are not people: only
+    // their items are counted. Empty without an industry: no item is.
+    std::set<std::string> item_types;
     std::int64_t escalations_opened = 0;
     std::int64_t escalations_closed = 0;
     LocationPerformance performance;
@@ -285,13 +288,14 @@ std::vector<Ranked> ranked(const std::map<std::string, Ranked>& counted, std::si
 // What reviews praise and complain about, for a report and for the help with
 // posts. A review counts once for a topic or an item and a polarity, however
 // often it names it; items are told apart by their name in lower case. A
-// topic without a label is shown by its id. Items of a person type are
-// counted nowhere: a report lists people apart (D-085 point 12), and the help with
-// posts names nobody.
+// topic without a label is shown by its id. Only items of `item_types`, the
+// industry's current types that are not people, are counted: a report lists
+// people apart (D-085 point 12), the help with posts names nobody, and an item
+// whose type the industry no longer has may be a person.
 class MentionCounter {
 public:
-    MentionCounter(std::map<std::string, std::string> topic_labels, std::set<std::string> person_types)
-        : topic_labels_(std::move(topic_labels)), person_types_(std::move(person_types)) {}
+    MentionCounter(std::map<std::string, std::string> topic_labels, std::set<std::string> item_types)
+        : topic_labels_(std::move(topic_labels)), item_types_(std::move(item_types)) {}
 
     void add(const std::vector<TopicMention>& topics, const std::vector<ItemMention>& items);
 
@@ -306,7 +310,7 @@ public:
 
 private:
     std::map<std::string, std::string> topic_labels_;
-    std::set<std::string> person_types_;
+    std::set<std::string> item_types_;
     std::map<std::string, Ranked> topics_praised_, topics_complained_, items_praised_, items_complained_;
 };
 

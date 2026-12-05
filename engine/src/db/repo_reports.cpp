@@ -214,7 +214,7 @@ std::optional<ReportWork> load_report_work(pqxx::transaction_base& tx, std::int6
         if (const auto rules = industry_rules(tx, *industry)) {
             for (const auto& topic : rules->topics) input.topic_labels[topic.id] = topic.label;
             for (const auto& type : rules->item_types) {
-                if (type.is_person()) input.person_item_types.insert(type.id);
+                (type.is_person() ? input.person_item_types : input.item_types).insert(type.id);
             }
         }
     }
