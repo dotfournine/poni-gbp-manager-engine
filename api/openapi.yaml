@@ -351,9 +351,10 @@ paths:
         account to connect: the GBP managing account (`gbp`), the mailbox
         notifications are sent from (`gmail`), or an administrator of the
         Google Workspace (`workspace`). For `workspace` the engine asks
-        Google for read-only access to the Workspace's users and for
-        nothing that can change them; the account should hold an admin role
-        with "Users: Read" only. Open it as a page
+        Google for read-only access to the Workspace's users and to the
+        members of its groups, and for nothing that can change them; the
+        account should hold an admin role with "Users: Read" and "Groups:
+        Read" only. Open it as a page
         (`location.assign`). Google sends the browser back to
         `/api/connections/{account}/callback`, which belongs to this attempt
         for 10 minutes and to the browser that started it.
@@ -405,12 +406,13 @@ paths:
         learns the account's address from Google's answer, checks the
         account (the GBP account sees at least one location; the mailbox
         granted permission to send; the Workspace administrator granted
-        permission to read the Workspace's users, has an address of the
-        sign-in domain, and the directory's list, read with the new token,
-        holds the account as an administrator), encrypts the token and
-        stores it with
-        the address, with an audit entry in the name of the person who
-        started. It then redirects to the status page:
+        both permissions, to read the Workspace's users and its groups'
+        members, has an address of the sign-in domain, the directory's
+        list, read with the new token, holds the account as an
+        administrator, and the admin group, when one is set, can be read
+        with it), checks that the person who started is still an
+        administrator, encrypts the token and stores it with the address,
+        with an audit entry in the name of the person who started. It then redirects to the status page:
         `/#/status?connected=<account>`, or
         `/#/status?account=<account>&connect_error=<code>` with one of:
 
@@ -421,7 +423,9 @@ paths:
         - `no_access`: the account can't do what the connection is for: (`gbp`) it can't list Business Profile accounts and locations, or sees no location; (`workspace`) its address is not of the sign-in domain, or it can't read the Workspace directory's list of users (which needs an admin role with Users: Read and the Admin SDK API enabled), or the list does not hold the account as an administrator
         - `no_email`: Google did not name a verified address for the account that signed in
         - `no_send_permission`: the permission to send email was not granted
-        - `no_directory_permission`: the permission to read the Workspace's users was not granted
+        - `no_directory_permission`: the permissions to read the Workspace's users and its groups' members were not both granted
+        - `admin_group_unreadable`: (`workspace`) the admin group `PONI_DIRECTORY_ADMIN_GROUP` could not be read with this account: give its admin role Groups: Read, and check the group's address
+        - `admin_only`: the person who started the connection is no longer an administrator; nothing was stored (D-127)
         - `failed`: anything else
 
         Nothing is stored unless every check passed.
@@ -3798,7 +3802,12 @@ paths:
     get:
       operationId: listAuditLog
       summary: List audit entries
-      description: Who did what, newest first. Entries are never changed or deleted.
+      description: >-
+        Who did what, newest first. Entries are never changed or deleted. An
+        administrator reads every entry; staff read the entries that name a
+        location and those about a client (`object_type` `client`), whatever
+        filters they send, so a filter for other entries finds nothing
+        (D-127).
       tags: [audit]
       parameters:
         - name: action

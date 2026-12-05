@@ -293,12 +293,13 @@ std::optional<StaffToCheck> staff_to_check(pqxx::transaction_base& tx) {
                         .staff = db::rows_as<StaffMember>(tx, "SELECT id, google_sub FROM users ORDER BY id")};
 }
 
+bool lock_active_admin(pqxx::transaction_base& tx, std::int64_t user_id) {
+    return !tx.exec("SELECT 1 FROM users WHERE id = $1 AND status = 'active' AND role = 'admin' FOR SHARE", pqxx::params{user_id})
+                .empty();
+}
+
 StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view credential_updated_at,
                                    const std::vector<StaffFinding>& findings, const RoleRule& rule, core::TimePoint now) {
-    // Disconnected since the run began, or another account connected since it read the list.
-    const auto credential = load_credential(tx, kWorkspaceCredential);
-    if (!credential || credential->updated_at != credential_updated_at) return {.stale = true};
-
     std::map<std::int64_t, const StaffFinding*> by_user;
     for (const auto& finding : findings) by_user.emplace(finding.user_id, &finding);
     // In id order, so two runs cannot deadlock. FOR NO KEY UPDATE, not FOR UPDATE: every insert of a row that names
@@ -312,6 +313,11 @@ StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view 
                                                "WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint) "
                                                "ORDER BY id FOR NO KEY UPDATE",
                                                pqxx::params{db::json_list(std::views::keys(by_user))});
+    // Disconnected since the run began, or another account connected since it read the list. Read after the lock: a
+    // connection that held a user's row FOR SHARE (lock_active_admin) and stored a new token while this run waited is
+    // seen here, under READ COMMITTED, and the run judges nobody with a list read through the old one.
+    const auto credential = load_credential(tx, kWorkspaceCredential);
+    if (!credential || credential->updated_at != credential_updated_at) return {.stale = true};
 
     StaffCheckResult result;
     for (const auto& user : users) {

@@ -203,6 +203,8 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    filter.actor = query.get("actor").value_or("");
                    filter.location_id = query.integer("location_id", bad);
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
+                   filter.admin = request.principal->role == "admin";
+                   filter.visible_locations = request.principal->visible_locations;
                    co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_audit(tx, filter); }));
                });
 

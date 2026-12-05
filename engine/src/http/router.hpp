@@ -34,6 +34,8 @@ struct Principal {
     std::optional<std::string> picture_url;
     // "admin" or "staff" (D-127), read with the session on every request.
     std::string role;
+    // The locations this person may see; none means every location (D-127 point 9). None for everyone today.
+    std::optional<std::vector<std::int64_t>> visible_locations;
     std::string session_token_hash;
     // How the session came: the dashboard's cookie, or the phone app's bearer token (D-095).
     domain::SessionKind kind = domain::SessionKind::browser;
