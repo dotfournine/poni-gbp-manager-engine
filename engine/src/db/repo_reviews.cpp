@@ -90,6 +90,12 @@ std::vector<DueFullSync> locations_due_for_full_sync(pqxx::transaction_base& tx,
         pqxx::params{to_timestamptz(now), max_open, std::string(kFullSyncKind)});
 }
 
+std::string full_sync_due(pqxx::transaction_base& tx, std::int64_t location_id) {
+    return tx.exec(std::format("SELECT coalesce({}, '') FROM locations l WHERE l.id = $1", iso("l.next_full_sync_at")), pqxx::params{location_id})
+        .one_field()
+        .as<std::string>();
+}
+
 std::optional<SyncLocation> syncable_location(pqxx::transaction_base& tx, std::int64_t id) {
     return db::row_as<SyncLocation>(tx, sync_select("AND l.id = $1"), pqxx::params{id});
 }

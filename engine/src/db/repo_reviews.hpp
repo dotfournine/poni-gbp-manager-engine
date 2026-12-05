@@ -62,6 +62,9 @@ BOOST_DESCRIBE_STRUCT(DueFullSync, (), (id, due))
 // keep such jobs at `max_open`: the never fully synced first, then the longest ago.
 std::vector<DueFullSync> locations_due_for_full_sync(pqxx::transaction_base& tx, core::TimePoint now, std::int64_t max_open);
 
+// The time a location's full sync falls due, as DueFullSync::due has it: what a full sync's job is keyed on.
+std::string full_sync_due(pqxx::transaction_base& tx, std::int64_t location_id);
+
 struct ApplyResult {
     bool created = false;
     // review_events kinds written for this review; empty when nothing changed.

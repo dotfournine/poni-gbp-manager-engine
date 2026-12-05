@@ -186,12 +186,7 @@ asio::awaitable<void> Sync::poll_reviews() {
 
     // One job per location and due time: a job still waiting gets no twin, and a
     // location switched on again is due at a new time. The job moves the due time on.
-    for (const auto& location : due.first) {
-        co_await queue_.enqueue({.kind = std::string(kFullSyncKind),
-                                 .payload = boost::json::object{{"location_id", location.id}},
-                                 .run_at = std::nullopt,
-                                 .idempotency_key = std::format("{}@{}", location.id, location.due)});
-    }
+    for (const auto& location : due.first) co_await enqueue_full_sync(location.id, location.due);
 
     std::map<std::string, std::vector<repo::SyncLocation>> by_account;
     for (auto& location : due.second) by_account[location.google_account_id].push_back(std::move(location));
@@ -202,6 +197,13 @@ asio::awaitable<void> Sync::poll_reviews() {
                                  locations.begin() + static_cast<std::ptrdiff_t>(end)});
         }
     }
+}
+
+asio::awaitable<void> Sync::enqueue_full_sync(std::int64_t location_id, std::string due) {
+    co_await queue_.enqueue({.kind = std::string(kFullSyncKind),
+                             .payload = boost::json::object{{"location_id", location_id}},
+                             .run_at = std::nullopt,
+                             .idempotency_key = std::format("{}@{}", location_id, due)});
 }
 
 asio::awaitable<void> Sync::reviews_changed() { co_await queue_.enqueue({.kind = std::string(kAnalyzePendingKind), .max_attempts = 1}); }
@@ -364,7 +366,8 @@ asio::awaitable<void> Sync::ingest_notification(std::string review_name) {
     }
 
     const auto now = clock_.now();
-    const auto review = co_await reader_.get_review(*name);
+    // The location's own account, never the message's: a late message names an account the location has left.
+    const auto review = co_await reader_.get_review({location->google_account_id, name->location_id, name->review_id});
     if (review) {
         const auto result = co_await db_.tx([&review, location_id = location->id, now](pqxx::work& tx) {
             return repo::apply_review(tx, location_id, *review, repo::kSourceNotification, now);
@@ -376,11 +379,12 @@ asio::awaitable<void> Sync::ingest_notification(std::string review_name) {
         co_return;
     }
     if (review.error().kind == ApiError::Kind::not_found) {
-        // Notified, then gone: deleted by its author or taken down by Google.
-        const bool marked = co_await db_.tx([location_id = location->id, review_id = name->review_id, now](pqxx::work& tx) {
-            return repo::mark_review_removed(tx, location_id, review_id, repo::kSourceNotification, now);
-        });
-        log::info("notified review is gone", {{"location_id", location->id}, {"marked_removed", marked}});
+        // Notified, then not found: gone, or an id is stale. Only the full sync, which first lists the
+        // location's reviews under the same ids, marks a review removed.
+        // Keyed on the due time the poll uses too: a full sync already queued for it gets no twin.
+        auto due = co_await db_.tx([location_id = location->id](pqxx::work& tx) { return repo::full_sync_due(tx, location_id); });
+        co_await enqueue_full_sync(location->id, std::move(due));
+        log::info("notified review not found: full sync queued", {{"location_id", location->id}});
         co_return;
     }
     throw std::runtime_error(std::format("notified review could not be fetched: {}", review.error().message));

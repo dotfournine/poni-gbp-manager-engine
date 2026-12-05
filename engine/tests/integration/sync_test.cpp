@@ -698,18 +698,52 @@ TEST_F(SyncTest, ANotifiedReviewIsFetchedAndStored) {
     EXPECT_THAT(events("fresh"), testing::ElementsAre("discovered:notification"));
 }
 
-TEST_F(SyncTest, ANotifiedReviewThatIsGoneIsMarkedRemoved) {
+TEST_F(SyncTest, ANotifiedReviewIsReadUnderTheLocationsStoredAccount) {
+    const auto spa = enabled_spa();
+    seed_reviews(1);
+    await(sync_->full_sync(spa));
+    gbp_.account_id = "222";  // the location moved; a late message still names the account it left
+    await(sync_->discover_locations());
+
+    await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
+    EXPECT_EQ(gbp_.last_get_account, "222");
+}
+
+TEST_F(SyncTest, ANotifiedReviewThatIsNotFoundMarksNothingAndQueuesOneFullSync) {
     const auto spa = enabled_spa();
     seed_reviews(2);
     await(sync_->full_sync(spa));
+    // A post whose outcome is unknown: while it is open, nothing posts to r1 again.
+    const auto r1 = value<std::int64_t>("SELECT id FROM reviews WHERE google_review_id = 'r1'");
+    const auto analysis = stored(std::format(
+        "INSERT INTO review_analyses (review_id, review_updated_at, status, language, script, sentiment, contains_complaint, "
+        "manipulation_suspected, industry_key, prompt_version, created_at) "
+        "VALUES ({}, now(), 'ok', 'en', 'Latn', 'positive', false, false, 'wellness', 'test', now()) RETURNING id",
+        r1));
+    const auto draft = stored(std::format(
+        "INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, route, mode, text, generated_text, language, "
+        "generation_ok, model, prompt_version, inputs, created_at, updated_at) VALUES ({}, {}, now(), 'approval_queue', "
+        "'positive', 'Thank you.', 'Thank you.', 'en', true, 'test', 'test', '{{}}', now(), now()) RETURNING id",
+        r1, analysis));
+    exec(std::format("INSERT INTO reply_posts (review_id, draft_id, text, policy_version, status, started_at, updated_at) "
+                     "VALUES ({}, {}, 'Thank you.', 'test', 'posting', now(), now())",
+                     r1, draft));
     gbp_.remove(std::string(kSpa), "r1");
 
     await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
-    EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync", "removed:notification"));
+    await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
+    EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync")) << "a NOT_FOUND alone proves nothing";
+    EXPECT_EQ(count("reply_posts WHERE status = 'posting'"), 1);
+    EXPECT_EQ(count(std::format("jobs WHERE kind = 'reviews.full_sync' AND (payload->>'location_id')::bigint = {}", spa)), 1);
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1);
 
     // Notified and gone before we ever saw it: nothing to store, and not an error.
     await(sync_->ingest_notification("accounts/111/locations/9001/reviews/never-seen"));
     EXPECT_EQ(count("reviews"), 2);
+
+    // The full sync lists the location's reviews first, and decides.
+    await(sync_->full_sync(spa));
+    EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync", "removed:full_sync"));
 }
 
 TEST_F(SyncTest, NotificationsForOtherLocationsOrWithBadNamesAreIgnored) {
