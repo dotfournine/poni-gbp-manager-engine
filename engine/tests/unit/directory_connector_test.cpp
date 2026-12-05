@@ -1,6 +1,7 @@
 // The Workspace directory's connector against a scripted HTTP client: the
-// one address it reads, page after page, what it makes of each user, and
-// that a list that cannot be read whole is an error and never a shorter list.
+// two addresses it reads, page after page, what it makes of each user and
+// member, and that a list that cannot be read whole is an error and never a
+// shorter list.
 
 #include "connectors/workspace/directory.hpp"
 #include "http/client.hpp"
@@ -23,6 +24,9 @@ using test::kTokenOk;
 namespace {
 
 constexpr std::string_view kFirstPage = "https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=500";
+constexpr std::string_view kGroup = "poni-admins+gbp@example.com";
+constexpr std::string_view kFirstMembersPage =
+    "https://admin.googleapis.com/admin/directory/v1/groups/poni-admins+gbp@example.com/members?includeDerivedMembership=true&maxResults=200";
 
 class Directory : public test::ConnectorTest {
 protected:
@@ -41,6 +45,7 @@ protected:
     }
 
     google::Result<std::vector<workspace::DirectoryUser>> list() { return await(directory_.list_users()); }
+    google::Result<std::vector<std::string>> members() { return await(directory_.list_group_members(std::string(kGroup))); }
 
     google::CachedTokenSource tokens_;
     google::Api api_{http_, tokens_, limiter_};
@@ -53,6 +58,17 @@ std::string page_of(const std::string& users, std::string_view token = {}) {
 }
 
 std::string user(std::string_view id) { return std::format(R"({{"id": "{}", "primaryEmail": "{}@example.com"}})", id, id); }
+
+std::string members_page(const std::string& members, std::string_view token = {}) {
+    if (token.empty()) return std::format(R"({{"kind": "admin#directory#members", "members": [{}]}})", members);
+    return std::format(R"({{"members": [{}], "nextPageToken": "{}"}})", members, token);
+}
+
+// A member as Google lists one; the address is made up, and the connector does not read it.
+std::string member(std::string_view id, std::string_view type = "USER") {
+    return std::format(R"({{"kind": "admin#directory#member", "id": "{}", "email": "{}@example.com", "role": "MEMBER", "type": "{}"}})", id, id,
+                       type);
+}
 
 }  // namespace
 
@@ -256,6 +272,107 @@ TEST_F(Directory, EveryCallIsAGet) {
     for (const auto& request : requests) {
         EXPECT_EQ(request.method, http::ClientMethod::get) << request.url.buffer();
         EXPECT_EQ(request.url.path(), "/admin/directory/v1/users");
+        EXPECT_TRUE(request.body.empty());
+    }
+    EXPECT_TRUE(http_.refused.empty());
+}
+
+// ---- the admin group's members (D-127 point 3) ----
+
+TEST_F(Directory, TheMembersFollowTheirPages) {
+    http_.reply(200, std::string(kTokenOk));
+    http_.reply(200, members_page(member("104000000000000000001") + "," + member("104000000000000000002"), "a/b+c=d&e"));
+    http_.reply(200, members_page(member("104000000000000000003")));
+    const auto ids = members();
+    ASSERT_TRUE(ids) << ids.error().message;
+    EXPECT_EQ(*ids, (std::vector<std::string>{"104000000000000000001", "104000000000000000002", "104000000000000000003"}));
+
+    const auto requests = directory_requests();
+    ASSERT_EQ(requests.size(), 2u);
+    // The key is a plain segment: '@' and '+' as they are, never encoded.
+    EXPECT_EQ(requests[0].url.buffer(), kFirstMembersPage);
+    EXPECT_EQ(requests[1].url.buffer(), std::string(kFirstMembersPage) + "&pageToken=a%2Fb%2Bc%3Dd%26e");
+    EXPECT_EQ(http_.header(1, "Authorization"), "Bearer token-1");
+    for (const auto& request : requests) EXPECT_FALSE(http::why_refused(http::ClientMethod::get, request.url)) << request.url.buffer();
+}
+
+TEST_F(Directory, OnlyUsersAreMembersAndEachOnce) {
+    // A group inside the group and a whole customer are no people; the derived list names a person twice when they
+    // are in the group directly and through a group inside it.
+    http_.reply(200, std::string(kTokenOk));
+    http_.reply(200, members_page(member("u1") + "," + member("g1", "GROUP") + "," + member("C0123", "CUSTOMER"), "p2"));
+    http_.reply(200, members_page(member("u2") + "," + member("u1") + "," + member("x1", "EXTERNAL")));
+    const auto ids = members();
+    ASSERT_TRUE(ids) << ids.error().message;
+    EXPECT_EQ(*ids, (std::vector<std::string>{"u1", "u2"}));
+}
+
+TEST_F(Directory, AGroupWithoutMembersIsAnEmptyList) {
+    // Google leaves out an empty array.
+    http_.reply(200, std::string(kTokenOk));
+    http_.reply(200, R"({"kind": "admin#directory#members"})");
+    const auto ids = members();
+    ASSERT_TRUE(ids) << ids.error().message;
+    EXPECT_TRUE(ids->empty());
+}
+
+TEST_F(Directory, AMemberListThatCannotBeReadIsAnError) {
+    // The second page fails: what the first held is not a list.
+    http_.reply(200, std::string(kTokenOk));
+    http_.reply(200, members_page(member("u1"), "p2"));
+    http_.reply(500, R"({"error": {"code": 500, "message": "Backend Error"}})");
+    const auto failed = members();
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error().kind, ApiError::Kind::unavailable);
+
+    http_.reply(403, R"({"error": {"code": 403, "message": "Not Authorized to access this resource/api"}})");
+    const auto forbidden = members();
+    ASSERT_FALSE(forbidden);
+    EXPECT_EQ(forbidden.error().kind, ApiError::Kind::permission_denied);
+
+    http_.reply(404, R"({"error": {"code": 404, "message": "Resource Not Found: groupKey"}})");
+    const auto missing = members();
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().http_status, 404u);
+}
+
+TEST_F(Directory, AMalformedMemberGivesNoList) {
+    http_.reply(200, std::string(kTokenOk));
+    for (const std::string entry : {R"({"type": "USER"})", R"({"id": "", "type": "USER"})", R"({"id": "dev:someone@example.com", "type": "USER"})",
+                                    R"({"id": "104000000000000000009"})", R"({"id": 5, "type": "USER"})"}) {
+        http_.reply(200, members_page(member("u1") + "," + entry));
+        const auto ids = members();
+        ASSERT_FALSE(ids) << entry;
+        EXPECT_EQ(ids.error().kind, ApiError::Kind::invalid_response) << entry;
+        EXPECT_EQ(ids.error().message, "the group's member list could not be read");
+    }
+}
+
+TEST_F(Directory, AMemberListThatDoesNotEndIsRefused) {
+    http_.reply(200, std::string(kTokenOk));
+    for (int page = 0; page < 21; ++page) http_.reply(200, members_page(member(std::format("u{}", page)), std::format("p{}", page + 1)));
+    const auto ids = members();
+    ASSERT_FALSE(ids);
+    EXPECT_EQ(ids.error().kind, ApiError::Kind::invalid_response);
+    EXPECT_EQ(ids.error().message, "the group's member list does not end");
+    EXPECT_EQ(directory_requests().size(), 20u) << "the read stops at its bound";
+}
+
+TEST_F(Directory, EveryMembersCallIsAGet) {
+    http_.reply(200, std::string(kTokenOk));
+    http_.reply(200, members_page(member("u1"), "p2"));
+    http_.reply(200, members_page(member("u2")));
+    ASSERT_TRUE(members());
+    http_.reply(403, "{}");
+    ASSERT_FALSE(members());
+    http_.fail();
+    EXPECT_THROW(members(), boost::system::system_error);
+
+    const auto requests = directory_requests();
+    ASSERT_EQ(requests.size(), 4u);
+    for (const auto& request : requests) {
+        EXPECT_EQ(request.method, http::ClientMethod::get) << request.url.buffer();
+        EXPECT_EQ(request.url.encoded_path(), "/admin/directory/v1/groups/poni-admins+gbp@example.com/members");
         EXPECT_TRUE(request.body.empty());
     }
     EXPECT_TRUE(http_.refused.empty());
