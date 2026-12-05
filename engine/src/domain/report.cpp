@@ -104,6 +104,10 @@ void add_metric(VisibilityTotals& totals, std::string_view metric, std::int64_t 
 
 bool is_view(std::string_view metric) { return metric.starts_with("BUSINESS_IMPRESSIONS_"); }
 
+// Maps views come about two days after Search views (a sample of Google's answers); a view count
+// further behind than this is not late but was zero on its missing days.
+constexpr days kViewLagLimit{3};
+
 std::vector<Highlight> highlights(const ReportInput& input, bool best) {
     std::vector<const ReportReview*> picked;
     for (const auto& review : input.reviews) {
@@ -139,18 +143,22 @@ Visibility visibility(const ReportInput& input, const Period& previous) {
     }
     // Google publishes each metric with its own delay (Maps views a day or
     // two after Search views), and a day without a value is either not there
-    // yet or zero. The view counts are the metrics a business has every day,
+    // yet or zero: Google leaves a zero out, so its answer can't tell them
+    // apart. The view counts are the metrics a business has nearly every day,
     // so the day the numbers go up to is the earliest "last day" among them:
-    // up to that day every metric is in.
+    // up to that day every metric is in. A view count further behind the
+    // newest than kViewLagLimit went quiet (zero since) and holds nothing back.
     std::map<std::string, Day> last_day;
     for (const auto& value : performance.days) {
         if (!is_view(value.metric) || !in_period(value.day, input.period)) continue;
         auto [entry, inserted] = last_day.try_emplace(value.metric, value.day);
         if (!inserted && value.day > entry->second) entry->second = value.day;
     }
+    std::optional<Day> newest;
+    for (const auto& [metric, day] : last_day) newest = std::max(newest.value_or(day), day);
     std::optional<Day> as_of;
     for (const auto& [metric, day] : last_day) {
-        if (!as_of || day < *as_of) as_of = day;
+        if (day + kViewLagLimit >= *newest && (!as_of || day < *as_of)) as_of = day;
     }
     if (!as_of) {
         out.note = "Google has no visibility numbers for this period yet.";

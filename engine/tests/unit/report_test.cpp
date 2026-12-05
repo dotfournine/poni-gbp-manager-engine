@@ -565,6 +565,35 @@ TEST(ReportMetrics, TheNumbersGoUpToTheDayEveryViewCountHasReached) {
     EXPECT_FALSE(build_report(input).visibility.available);
 }
 
+TEST(ReportMetrics, AViewCountThatWentQuietHoldsNothingBack) {
+    // Google leaves a zero day out. At a small location desktop Maps views can stop on October 4; that is
+    // zero since, not Google running late, and October is still whole and compared with September.
+    auto input = october();
+    LocationPerformance chelsea;
+    for (unsigned d = 1; d <= 31; ++d) {
+        chelsea.days.push_back({"BUSINESS_IMPRESSIONS_MOBILE_SEARCH", on(2026y / October / d), 10});
+        chelsea.days.push_back({"BUSINESS_IMPRESSIONS_MOBILE_MAPS", on(2026y / October / d), 5});
+    }
+    for (unsigned d = 1; d <= 4; ++d) chelsea.days.push_back({"BUSINESS_IMPRESSIONS_DESKTOP_MAPS", on(2026y / October / d), 1});
+    for (unsigned d = 1; d <= 30; ++d) chelsea.days.push_back({"BUSINESS_IMPRESSIONS_MOBILE_SEARCH", on(2026y / September / d), 9});
+    input.performance = chelsea;
+    const auto quiet = build_report(input);
+    EXPECT_EQ(quiet.visibility.as_of, "2026-10-31");
+    EXPECT_TRUE(quiet.visibility.complete);
+    ASSERT_TRUE(quiet.visibility.previous);
+    EXPECT_EQ(quiet.visibility.previous->views(), 270);
+    EXPECT_EQ(quiet.visibility.totals.maps_desktop, 4);
+    EXPECT_EQ(quiet.visibility.totals.views(), 469);
+    EXPECT_EQ(quiet.visibility.daily.size(), 31u);
+
+    // Three days behind is still taken as late: the numbers wait for it.
+    for (unsigned d = 5; d <= 28; ++d) chelsea.days.push_back({"BUSINESS_IMPRESSIONS_DESKTOP_MAPS", on(2026y / October / d), 1});
+    input.performance = chelsea;
+    const auto late = build_report(input);
+    EXPECT_EQ(late.visibility.as_of, "2026-10-28");
+    EXPECT_FALSE(late.visibility.complete);
+}
+
 TEST(ReportMetrics, VisibilitySaysWhyItIsMissing) {
     auto input = october();
     input.performance = {.error = "no GBP account is connected"};
