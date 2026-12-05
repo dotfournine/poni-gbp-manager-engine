@@ -22,7 +22,7 @@ What is left is the owner's.
 
 ### Build the admin role
 
-**What and why.** Two roles, `admin` and `staff`. The admins are the members of one Workspace group, read by the staff check, plus `PONI_INITIAL_ADMIN_EMAIL`. The notification rules, the connections, the AI settings, the change of the system settings, the lift of the global auto-reply pause, and audit entries that are neither a location's nor a client's become admin-only. The whole request is [change-request-admin-role.md](change-request-admin-role.md).
+**What and why.** Two roles, `admin` and `staff`. The admins are the members of one Workspace group, read by the staff check, plus `PONI_INITIAL_ADMIN_EMAIL`. The notification rules, the connections, the AI settings, the change of the system settings, the lift of the global auto-reply pause, and audit entries that are neither a location's nor a client's become admin-only. The whole request is the owner's `change-request-admin-role.md`, kept outside the repository.
 
 **Done when:** the request's section 5 is built and its checks pass, and the message to the web app (its section 8) is written.
 
