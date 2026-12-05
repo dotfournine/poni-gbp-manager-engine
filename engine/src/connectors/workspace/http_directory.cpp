@@ -110,6 +110,7 @@ asio::awaitable<google::Result<std::vector<DirectoryUser>>> HttpDirectory::list_
 }
 
 asio::awaitable<google::Result<std::vector<std::string>>> HttpDirectory::list_group_members(std::string group) {
+    constexpr std::string_view unreadable = "the group's member list could not be read";
     std::vector<std::string> ids;
     std::unordered_set<std::string> seen;
     std::optional<std::string> page_token;
@@ -118,15 +119,21 @@ asio::awaitable<google::Result<std::vector<std::string>>> HttpDirectory::list_gr
         request.url = page_url(google::url(kOrigin, {"admin", "directory", "v1", "groups", group, "members"}), kMembersQuery, page_token);
         const auto page = co_await google::fetch_json(api_, kDirectoryApi, std::move(request));
         if (!page) co_return std::unexpected(page.error());
+        // array_member and next_page_token read a member of the wrong type as absent. An empty group is a valid
+        // answer, so a malformed page must not pass as "no members" or as the last page.
+        const auto* object = page->if_object();
+        const auto* listed = object ? object->if_contains("members") : nullptr;
+        const auto* token = object ? object->if_contains("nextPageToken") : nullptr;
+        if (!object || (listed && !listed->is_array()) || (token && !token->is_string())) {
+            co_return std::unexpected(invalid_response(std::string(unreadable)));
+        }
         if (const auto* entries = google::array_member(*page, "members")) {
             for (const auto& entry : *entries) {
                 auto member = core::from_json<GoogleMember>(entry);
                 // An entry without a type is not one Google documents: no list rather than a guess.
-                if (!member || !member->type) co_return std::unexpected(invalid_response("the group's member list could not be read"));
+                if (!member || !member->type) co_return std::unexpected(invalid_response(std::string(unreadable)));
                 if (*member->type != "USER") continue;
-                if (!member->id || !http::is_plain_id(*member->id)) {
-                    co_return std::unexpected(invalid_response("the group's member list could not be read"));
-                }
+                if (!member->id || !http::is_plain_id(*member->id)) co_return std::unexpected(invalid_response(std::string(unreadable)));
                 // The derived list may name a person twice (directly and through a group inside it).
                 if (seen.insert(*member->id).second) ids.push_back(std::move(*member->id));
             }

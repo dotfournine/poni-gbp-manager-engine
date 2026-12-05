@@ -348,6 +348,31 @@ TEST_F(Directory, AMalformedMemberGivesNoList) {
     }
 }
 
+TEST_F(Directory, AMalformedMemberPageGivesNoList) {
+    // A members' list that is no list, or a token that is no string, is not "no members" or "the last page": an empty
+    // group is a valid answer, so such a page would end the read as if the group were empty.
+    http_.reply(200, std::string(kTokenOk));
+    for (const auto& page : std::vector<std::string>{R"({"members": null})", R"({"members": {"id": "u1", "type": "USER"}})", R"({"members": "u1"})",
+                                   R"([{"id": "u1", "type": "USER"}])", R"("members")",
+                                   std::format(R"({{"members": [{}], "nextPageToken": 2}})", member("u1")),
+                                   std::format(R"({{"members": [{}], "nextPageToken": null}})", member("u1"))}) {
+        http_.reply(200, page);
+        const auto ids = members();
+        ASSERT_FALSE(ids) << page;
+        EXPECT_EQ(ids.error().kind, ApiError::Kind::invalid_response) << page;
+        EXPECT_EQ(ids.error().message, "the group's member list could not be read") << page;
+    }
+    // A malformed later page throws away what the first held.
+    http_.reply(200, members_page(member("u1"), "p2"));
+    http_.reply(200, R"({"members": null})");
+    ASSERT_FALSE(members());
+    // An empty token, as Google may send on the last page, still ends the list.
+    http_.reply(200, std::format(R"({{"members": [{}], "nextPageToken": ""}})", member("u1")));
+    const auto last = members();
+    ASSERT_TRUE(last) << last.error().message;
+    EXPECT_EQ(*last, std::vector<std::string>{"u1"});
+}
+
 TEST_F(Directory, AMemberListThatDoesNotEndIsRefused) {
     http_.reply(200, std::string(kTokenOk));
     for (int page = 0; page < 21; ++page) http_.reply(200, members_page(member(std::format("u{}", page)), std::format("p{}", page + 1)));
