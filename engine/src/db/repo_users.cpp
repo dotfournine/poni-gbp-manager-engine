@@ -1,6 +1,7 @@
 #include "db/repo_users.hpp"
 
 #include "connectors/workspace/directory.hpp"
+#include "core/text.hpp"
 #include "db/audit.hpp"
 #include "db/database.hpp"
 #include "db/repo_auth.hpp"
@@ -75,9 +76,10 @@ struct LockedUser {
     std::string email;
     std::string name;
     std::string status;
+    std::string role;
     bool role_account = false;
 };
-BOOST_DESCRIBE_STRUCT(LockedUser, (), (id, email, name, status, role_account))
+BOOST_DESCRIBE_STRUCT(LockedUser, (), (id, email, name, status, role, role_account))
 
 const audit::Actor& workspace_actor() {
     static const auto actor = audit::Actor::system("workspace");
@@ -201,6 +203,59 @@ bool enable(pqxx::transaction_base& tx, const LockedUser& user, core::TimePoint 
     return true;
 }
 
+// What staff are told when a run changed someone's role.
+std::string role_change_body(const std::string& email, std::string_view role, bool initial_admin, const RoleRule& rule) {
+    if (role == "staff") {
+        return std::format("{} is no longer in the admin group, so the staff check made them staff. Nothing they did changes.", email);
+    }
+    const auto why = initial_admin ? std::format("that {} is the initial administrator (PONI_INITIAL_ADMIN_ACCOUNT)", email)
+                                   : std::format("{} in the admin group {}", email, rule.group.value_or(""));
+    return std::format("The staff check found {}, so they can now change the notification rules, the connections, the AI settings "
+                       "and the system settings.",
+                       why);
+}
+
+// The role this run gives the user (D-127 points 1 to 4), written when it differs from the row's. `active` is their
+// status after this run. Only staff is written while the group is unread: a disabled user is never admin.
+void follow_role(pqxx::transaction_base& tx, const LockedUser& user, const StaffFinding& finding, bool active, const RoleRule& rule,
+                 core::TimePoint now) {
+    if (active && !rule.group_read) return;
+    // A user the list does not hold keeps the role-account flag they had (follow_role_account).
+    const bool role_account = finding.answer == DirectoryAnswer::missing ? user.role_account : finding.role_account;
+    const bool initial_admin = rule.initial_admin && text::ascii_iequals(user.email, *rule.initial_admin);
+    const std::string role = active && !role_account && (initial_admin || finding.admin_member) ? "admin" : "staff";
+    if (role == user.role) return;
+    tx.exec("UPDATE users SET role = $2 WHERE id = $1", pqxx::params{user.id, role}).no_rows();
+    if (!active) {
+        // The disable's notice already names the person.
+        audit::record(tx, workspace_actor(),
+                      {.action = "user.role_change",
+                       .object_type = "user",
+                       .object_id = std::to_string(user.id),
+                       .before = {{"role", user.role}},
+                       .after = {{"role", role}, {"reason", "disabled"}}},
+                      now);
+        return;
+    }
+    audit::record(tx, workspace_actor(),
+                  {.action = "user.role_change",
+                   .object_type = "user",
+                   .object_id = std::to_string(user.id),
+                   .before = {{"role", user.role}},
+                   .after = {{"role", role}, {"source", initial_admin ? "initial_admin" : "admin_group"}}},
+                  now);
+    emit(tx,
+         {.type = std::string(kEventSystemProblem),
+          .key = std::format("staff-role:{}:{}", user.id, db::to_timestamptz(now)),
+          .location_id = std::nullopt,
+          .review_id = std::nullopt,
+          .subject = role == "admin" ? std::format("A staff account became an administrator: {}", user.email)
+                                     : std::format("An administrator became staff: {}", user.email),
+          .body = role_change_body(user.email, role, initial_admin, rule),
+          .link_path = "/#/status"},
+         now);
+}
+
 std::string unreadable_body(const StaffCheckError& error) {
     if (error.problem == StaffCheckProblem::no_administrator) {
         return "The Workspace directory's list was read, but it does not hold the connected administrator as an active "
@@ -226,7 +281,7 @@ std::optional<StaffToCheck> staff_to_check(pqxx::transaction_base& tx) {
 }
 
 StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view credential_updated_at,
-                                   const std::vector<StaffFinding>& findings, core::TimePoint now) {
+                                   const std::vector<StaffFinding>& findings, const RoleRule& rule, core::TimePoint now) {
     // Disconnected since the run began, or another account connected since it read the list.
     const auto credential = load_credential(tx, kWorkspaceCredential);
     if (!credential || credential->updated_at != credential_updated_at) return {.stale = true};
@@ -240,7 +295,7 @@ StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view 
     // would abort one of them, perhaps this whole run. This lock lets the exchange finish and commit its session,
     // which the delete of the sessions then sees; it still conflicts with a sign-in's upsert and with another run's.
     const auto users = db::rows_as<LockedUser>(tx,
-                                               "SELECT id, email, name, status, role_account FROM users "
+                                               "SELECT id, email, name, status, role, role_account FROM users "
                                                "WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint) "
                                                "ORDER BY id FOR NO KEY UPDATE",
                                                pqxx::params{db::json_list(std::views::keys(by_user))});
@@ -252,17 +307,21 @@ StaffCheckResult apply_staff_check(pqxx::transaction_base& tx, std::string_view 
             follow_name(tx, user, finding.full_name, now);
             follow_role_account(tx, user, finding.role_account, now);
         }
-        if (user.status == "active" && finding.answer != DirectoryAnswer::present) {
+        bool active = user.status == "active";
+        if (active && finding.answer != DirectoryAnswer::present) {
             if (disable(tx, user, finding.answer, now)) ++result.disabled;
-        } else if (user.status == "disabled" && finding.answer == DirectoryAnswer::present) {
+            active = false;
+        } else if (!active && finding.answer == DirectoryAnswer::present) {
             if (enable(tx, user, now)) ++result.enabled;
+            active = true;
         }
+        follow_role(tx, user, finding, active, rule, now);
     }
     return result;
 }
 
 void record_staff_check(pqxx::transaction_base& tx, const StaffCheckResult& result, std::size_t listed,
-                        const std::optional<StaffCheckError>& error, core::TimePoint now) {
+                        const std::optional<StaffCheckError>& error, const std::optional<std::string>& group_error, core::TimePoint now) {
     if (error) {
         mark_integration_error(tx, kWorkspaceStatus, error->message, now);
         emit(tx,
@@ -278,6 +337,23 @@ void record_staff_check(pqxx::transaction_base& tx, const StaffCheckResult& resu
     }
     if (result.stale) return;
     mark_integration_ok(tx, kWorkspaceStatus, now, {{"listed", listed}, {"disabled", result.disabled}, {"enabled", result.enabled}});
+    if (!group_error) return;
+    // Beside the success at the same moment, as discovery's note: the statuses were checked, the roles were not.
+    mark_integration_error(tx, kWorkspaceStatus, "could not read the admin group: " + *group_error, now);
+    emit(tx,
+         {.type = std::string(kEventSystemProblem),
+          .key = std::format("staff-check-group-unreadable:{:%F}", now),
+          .location_id = std::nullopt,
+          .review_id = std::nullopt,
+          .subject = "The staff check could not read the admin group",
+          .body = std::format("The staff check could not read the members of the admin group ({}), so every role was left as it "
+                              "was. Who may sign in was still checked.\n\n"
+                              "The initial administrator can still sign in and change the settings. If the Workspace account was "
+                              "connected before the group was set, its token may lack the group scope: connect it again on the "
+                              "status page. Otherwise check the group's address (PONI_DIRECTORY_ADMIN_GROUP).",
+                              *group_error),
+          .link_path = "/#/status"},
+         now);
 }
 
 }  // namespace poni::repo

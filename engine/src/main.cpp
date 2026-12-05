@@ -298,7 +298,8 @@ int run(const core::Config& config) {
     // The photos of a post made at Google, downloaded for its copy when a person asks (D-114).
     google::HttpMediaDownloader media_downloader(http_client, limiter);
     // Who may use the engine, from the directory's list (D-106 point 4). Also against the mock: it judges only Google ids.
-    jobs::StaffCheck staff_check(database, clock, directory, config.staff_check_interval, config.directory_role_account_ou);
+    jobs::StaffCheck staff_check(database, clock, directory, config.staff_check_interval, config.directory_role_account_ou,
+                                 config.directory_admin_group, config.initial_admin_account);
 
     jobs::Registry registry;
     jobs::install_builtin(registry, database, queue,
@@ -356,7 +357,8 @@ int run(const core::Config& config) {
                           .connect_configured = connect.configured(),
                           .google_mock = config.google_mock(),
                           .push_environment = config.apns ? std::optional(config.apns->environment) : std::nullopt,
-                          .role_account_unit = config.directory_role_account_ou},
+                          .role_account_unit = config.directory_role_account_ou,
+                          .admin_group = config.directory_admin_group},
                          pipeline, reporter, public_store.get(), post_advisor, media_downloader, local_posts, directory,
                          config.signin_domain);
 

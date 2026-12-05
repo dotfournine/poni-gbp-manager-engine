@@ -1,6 +1,7 @@
-// The staff check (D-106 points 4 to 7) against a real PostgreSQL and a fake
-// Workspace directory: who is disabled and enabled for what the directory's
-// list says, what a disable ends, and every way a run changes nothing.
+// The staff check (D-106 points 4 to 7, D-127) against a real PostgreSQL and a
+// fake Workspace directory: who is disabled and enabled for what the directory's
+// list says, who is admin for what the admin group says, what a disable ends,
+// and every way a run changes nothing.
 
 #include "core/crypto.hpp"
 #include "db/repo_auth.hpp"
@@ -26,6 +27,7 @@ using repo::DirectoryAnswer;
 namespace {
 
 constexpr std::string_view kAdmin = "admin@example.com";
+constexpr std::string_view kGroup = "admins@example.com";
 
 class StaffCheckTest : public test::EngineTest {
 protected:
@@ -91,9 +93,27 @@ protected:
         return value<std::string>("SELECT " + db::iso("updated_at") + " FROM credentials WHERE name = 'workspace'");
     }
 
-    repo::StaffCheckResult apply(const std::vector<repo::StaffFinding>& findings) { return apply(read_through(), findings); }
-    repo::StaffCheckResult apply(const std::string& read_through, const std::vector<repo::StaffFinding>& findings) {
-        return tx([&](pqxx::work& tx) { return repo::apply_staff_check(tx, read_through, findings, clock_.now()); });
+    repo::StaffCheckResult apply(const std::vector<repo::StaffFinding>& findings, const repo::RoleRule& rule = {}) {
+        return apply(read_through(), findings, rule);
+    }
+    repo::StaffCheckResult apply(const std::string& read_through, const std::vector<repo::StaffFinding>& findings,
+                                 const repo::RoleRule& rule = {}) {
+        return tx([&](pqxx::work& tx) { return repo::apply_staff_check(tx, read_through, findings, rule, clock_.now()); });
+    }
+
+    // The job with the admin group and the initial admin set (D-127).
+    void with_roles(std::optional<std::string> group = std::string(kGroup), std::optional<std::string> initial_admin = std::nullopt) {
+        check_.emplace(db(), clock_, directory_, 300s, "/Role Accounts", std::move(group), std::move(initial_admin));
+    }
+    void make_admin(std::int64_t user) { exec(std::format("UPDATE users SET role = 'admin' WHERE id = {}", user)); }
+    std::string role(std::int64_t user) { return value<std::string>(std::format("SELECT role FROM users WHERE id = {}", user)); }
+    long role_changes(std::int64_t user, std::string_view after, std::string_view why) {
+        return count(std::format("audit_log WHERE action = 'user.role_change' AND actor = 'system:workspace' AND object_id = '{}' AND "
+                                 "after->>'role' = '{}' AND (after->>'source' = '{}' OR after->>'reason' = '{}')",
+                                 user, after, why, why));
+    }
+    std::string workspace_error() {
+        return value<std::string>("SELECT coalesce(last_error, '') FROM integration_status WHERE name = 'workspace'");
     }
 
     std::string status(std::int64_t user) { return value<std::string>(std::format("SELECT status FROM users WHERE id = {}", user)); }
@@ -570,4 +590,268 @@ TEST_F(StaffCheck, TheSchedulerAndAWorkerCarryARunAtTheInterval) {
     EXPECT_EQ(directory_.lists, 2);
     EXPECT_EQ(status(sam), "active");
     EXPECT_EQ(count("jobs WHERE kind = 'workspace.check_staff' AND status = 'failed'"), 0);
+}
+
+// ---- roles from the admin group (D-127) ---------------------------------------------------------
+
+TEST_F(StaffCheck, AMemberOfTheGroupBecomesAdminWithAnEntryAndANotice) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    const auto kim = add_user("201", "kim@example.com", "Kim Staff");
+    list("200", "sam@example.com", "Sam Staff");
+    list("201", "kim@example.com", "Kim Staff");
+    directory_.group_members = {"200"};
+    with_roles();
+
+    run();
+
+    EXPECT_EQ(directory_.group_reads, 1);
+    EXPECT_EQ(directory_.group, kGroup);
+    EXPECT_EQ(role(sam), "admin");
+    EXPECT_EQ(role(kim), "staff");
+    EXPECT_EQ(role(admin_), "staff") << "the connected administrator is admin only through the group";
+    EXPECT_EQ(role_changes(sam, "admin", "admin_group"), 1);
+    EXPECT_EQ(count(std::format("audit_log WHERE action = 'user.role_change' AND object_id = '{}' AND before->>'role' = 'staff'", sam)), 1);
+    EXPECT_EQ(count("notification_deliveries WHERE subject = 'A staff account became an administrator: sam@example.com' AND "
+                    "event_type = 'system_problem' AND link_path = '/#/status' AND body LIKE '%in the admin group admins@example.com%'"),
+              1);
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 1);
+}
+
+TEST_F(StaffCheck, AMemberTakenOutOfTheGroupBecomesStaff) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    list("200", "sam@example.com", "Sam Staff");
+    directory_.group_members = {"200"};
+    with_roles();
+    run();
+    ASSERT_EQ(role(sam), "admin");
+
+    directory_.group_members.clear();
+    clock_.advance(5min);
+    run();
+
+    EXPECT_EQ(role(sam), "staff");
+    EXPECT_EQ(status(sam), "active");
+    EXPECT_EQ(role_changes(sam, "staff", "admin_group"), 1);
+    EXPECT_EQ(count("notification_deliveries WHERE subject = 'An administrator became staff: sam@example.com' AND "
+                    "body LIKE '%no longer in the admin group%'"),
+              1);
+}
+
+TEST_F(StaffCheck, AMemberThroughANestedGroupCounts) {
+    // Google lists a nested group's members among the group's own (includeDerivedMembership=true, order 03's
+    // connector asks for it): to the engine a nested member is an id in the list like any other.
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    list("200", "sam@example.com", "Sam Staff");
+    directory_.group_members = {"999", "200"};
+    with_roles();
+    run();
+    EXPECT_EQ(role(sam), "admin");
+}
+
+TEST_F(StaffCheck, AGroupThatCouldNotBeReadChangesNoRoleButStillDisablesAndSaysSoOnceADay) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");  // admin, and no longer in the group
+    const auto kim = add_user("201", "kim@example.com", "Kim Staff");  // staff, and now in the group
+    const auto lee = add_user("202", "lee@example.com", "Lee Staff");  // admin, and suspended
+    make_admin(sam);
+    make_admin(lee);
+    list("200", "sam@example.com", "Sam Staff");
+    list("201", "kim@example.com", "Kim Staff");
+    list("202", "lee@example.com", "Lee Staff", /*suspended=*/true);
+    directory_.group_members = {"201"};
+    directory_.group_failure = google::ApiError{google::ApiError::Kind::permission_denied, 403, "HTTP 403 Not Authorized"};
+    with_roles();
+
+    run();
+
+    EXPECT_EQ(role(sam), "admin");
+    EXPECT_EQ(role(kim), "staff");
+    EXPECT_EQ(status(lee), "disabled") << "statuses are still checked";
+    EXPECT_EQ(role(lee), "staff") << "a disable takes the role away whatever the group";
+    EXPECT_EQ(role_changes(lee, "staff", "disabled"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 1);
+    EXPECT_EQ(notices("An administrator became staff: lee@example.com"), 0) << "the disable's notice names the person";
+    EXPECT_EQ(notices("A staff account was disabled: lee@example.com"), 1);
+    EXPECT_EQ(workspace_error(), "could not read the admin group: HTTP 403 Not Authorized");
+    tx([&](pqxx::work& tx) {
+        const auto workspace = repo::integration(tx, repo::kWorkspaceStatus);
+        EXPECT_TRUE(workspace.last_ok_at) << "the list was used";
+        EXPECT_EQ(workspace.last_ok_at, workspace.last_error_at);
+    });
+    const auto unreadable = "notification_deliveries WHERE subject = 'The staff check could not read the admin group'";
+    EXPECT_EQ(count(std::string(unreadable) + " AND body LIKE '%HTTP 403 Not Authorized%' AND body LIKE '%initial administrator%' AND "
+                                              "body LIKE '%connect it again%'"),
+              1);
+
+    clock_.advance(5min);
+    run();
+    EXPECT_EQ(count(unreadable), 1) << "one notice a day";
+    clock_.advance(24h);
+    run();
+    EXPECT_EQ(count(unreadable), 2) << "and one the next day";
+    EXPECT_EQ(notices("The staff check could not use the Workspace directory"), 0) << "the list's own notice is another";
+}
+
+TEST_F(StaffCheck, AGroupReadThatThrowsIsAnErrorNotAFailedJob) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    make_admin(sam);
+    list("200", "sam@example.com", "Sam Staff");
+    with_roles();
+    // The users list from the fake, and a group read that fails on the network.
+    struct Throwing final : workspace::Directory {
+        test::FakeDirectory& fake;
+        explicit Throwing(test::FakeDirectory& fake) : fake(fake) {}
+        boost::asio::awaitable<google::Result<std::vector<workspace::DirectoryUser>>> list_users() override { return fake.list_users(); }
+        boost::asio::awaitable<google::Result<std::vector<std::string>>> list_group_members(std::string) override {
+            throw boost::system::system_error(boost::asio::error::connection_reset);
+            co_return std::vector<std::string>{};
+        }
+    } throwing{directory_};
+    check_.emplace(db(), clock_, throwing, 300s, "/Role Accounts", std::string(kGroup), std::nullopt);
+
+    run();
+
+    EXPECT_EQ(role(sam), "admin");
+    EXPECT_TRUE(workspace_error().starts_with("could not read the admin group: network error: ")) << workspace_error();
+}
+
+TEST_F(StaffCheck, ARunThatReadsBothListsAfterAFailedGroupReadClearsTheError) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    list("200", "sam@example.com", "Sam Staff");
+    directory_.group_members = {"200"};
+    directory_.group_failure = google::ApiError{google::ApiError::Kind::unavailable, 500, "HTTP 500"};
+    with_roles();
+    run();
+    ASSERT_EQ(workspace_error(), "could not read the admin group: HTTP 500");
+    ASSERT_EQ(role(sam), "staff");
+
+    directory_.group_failure.reset();
+    clock_.advance(5min);
+    run();
+
+    EXPECT_EQ(workspace_error(), "");
+    EXPECT_EQ(role(sam), "admin");
+}
+
+TEST_F(StaffCheckApply, ADisableTakesTheRoleAwayWhetherTheGroupWasReadOrNot) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    const auto kim = add_user("201", "kim@example.com", "Kim Staff");
+    make_admin(sam);
+    make_admin(kim);
+    apply({{.user_id = sam, .answer = DirectoryAnswer::suspended, .full_name = "Sam Staff", .admin_member = true}});
+    apply({{.user_id = kim, .answer = DirectoryAnswer::missing}}, {.group_read = false});
+
+    for (const auto user : {sam, kim}) {
+        EXPECT_EQ(status(user), "disabled");
+        EXPECT_EQ(role(user), "staff");
+        EXPECT_EQ(role_changes(user, "staff", "disabled"), 1);
+    }
+    EXPECT_EQ(count("notification_deliveries WHERE subject LIKE 'An administrator became staff:%'"), 0);
+}
+
+TEST_F(StaffCheckApply, ARoleAccountInTheGroupStaysStaff) {
+    const auto desk = add_user("200", "desk@example.com", "Front Desk");
+    apply({{.user_id = desk, .answer = DirectoryAnswer::present, .full_name = "Front Desk", .role_account = true, .admin_member = true}},
+          {.group = std::string(kGroup)});
+    EXPECT_EQ(role(desk), "staff");
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 0);
+}
+
+TEST_F(StaffCheck, TheInitialAdminIsAdminOutsideTheGroupWhateverTheCaseUnlessARoleAccount) {
+    const auto boss = add_user("200", "boss@example.com", "Boss");
+    const auto sam = add_user("201", "sam@example.com", "Sam Staff");
+    make_admin(sam);
+    list("200", "boss@example.com", "Boss");
+    list("201", "sam@example.com", "Sam Staff");
+    with_roles(std::string(kGroup), "Boss@Example.com");
+
+    run();
+
+    EXPECT_EQ(role(boss), "admin");
+    EXPECT_EQ(role_changes(boss, "admin", "initial_admin"), 1);
+    EXPECT_EQ(count("notification_deliveries WHERE subject = 'A staff account became an administrator: boss@example.com' AND "
+                    "body LIKE '%is the initial administrator (PONI_INITIAL_ADMIN_ACCOUNT)%'"),
+              1);
+    EXPECT_EQ(role(sam), "staff") << "not in the group";
+
+    clock_.advance(5min);
+    run();
+    EXPECT_EQ(role(boss), "admin") << "never made staff while active";
+    EXPECT_EQ(count(std::format("audit_log WHERE action = 'user.role_change' AND object_id = '{}'", boss)), 1);
+
+    directory_.users[1].org_unit_path = "/Role Accounts";
+    clock_.advance(5min);
+    run();
+    EXPECT_EQ(role(boss), "staff") << "a role account is never admin, the initial admin's included (D-127 point 1)";
+}
+
+TEST_F(StaffCheck, WithoutAGroupNobodyButTheInitialAdminIsAdminAndNoGroupIsRead) {
+    const auto boss = add_user("200", "boss@example.com", "Boss");
+    const auto sam = add_user("201", "sam@example.com", "Sam Staff");
+    make_admin(sam);
+    list("200", "boss@example.com", "Boss");
+    list("201", "sam@example.com", "Sam Staff");
+    directory_.group_members = {"201"};
+    with_roles(std::nullopt, "boss@example.com");
+
+    run();
+
+    EXPECT_EQ(directory_.group_reads, 0);
+    EXPECT_EQ(role(boss), "admin");
+    EXPECT_EQ(role(sam), "staff");
+    EXPECT_EQ(workspace_error(), "");
+}
+
+TEST_F(StaffCheck, AListThatCannotBeUsedReadsNoGroupAndChangesNoRole) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    make_admin(sam);
+    directory_.users = {{.id = "200", .primary_email = "sam@example.com", .full_name = "Sam Staff"}};  // without the administrator
+    directory_.group_members = {};
+    with_roles();
+
+    run();
+    directory_.failure = google::ApiError{google::ApiError::Kind::unavailable, 500, "HTTP 500"};
+    clock_.advance(5min);
+    run();
+
+    EXPECT_EQ(directory_.group_reads, 0);
+    EXPECT_EQ(role(sam), "admin");
+    EXPECT_EQ(status(sam), "active");
+}
+
+TEST_F(StaffCheck, AStaleRunChangesNoRole) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    list("200", "sam@example.com", "Sam Staff");
+    directory_.group_members = {"200"};
+    directory_.on_list = [&] {
+        clock_.advance(1s);
+        connect("other-admin@example.com");
+    };
+    with_roles();
+
+    run();
+
+    EXPECT_EQ(role(sam), "staff");
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 0);
+    EXPECT_EQ(all_notices(), 0);
+}
+
+TEST_F(StaffCheck, ARowFromDevelopmentSignInKeepsItsRole) {
+    const auto dev = stored(std::format("INSERT INTO users (google_sub, email, name, role, created_at, last_login_at) VALUES "
+                                        "('dev:someone@localhost', 'someone@localhost', 'Someone', 'admin', '{0}', '{0}') RETURNING id",
+                                        db::to_timestamptz(clock_.now())));
+    with_roles();
+    run();
+    EXPECT_EQ(role(dev), "admin");
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 0);
+}
+
+TEST_F(StaffCheckApply, TheSameRoleFindingsTwiceWriteOneEntry) {
+    const auto sam = add_user("200", "sam@example.com", "Sam Staff");
+    const std::vector<repo::StaffFinding> findings{{.user_id = sam, .answer = DirectoryAnswer::present, .full_name = "Sam Staff", .admin_member = true}};
+    const repo::RoleRule rule{.group = std::string(kGroup)};
+    apply(findings, rule);
+    apply(findings, rule);
+    EXPECT_EQ(role(sam), "admin");
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 1);
+    EXPECT_EQ(notices("A staff account became an administrator: sam@example.com"), 1);
 }
