@@ -229,6 +229,57 @@ TEST(Config, TheRoleAccountUnitIsAFullPathBelowTheTop) {
     }
 }
 
+// The admin group and the initial admin (D-127).
+TEST(Config, TheAdminGroupIsAnEmailAddress) {
+    EXPECT_FALSE(load_config(env_of({}), std::nullopt)->directory_admin_group) << "unset: only the initial admin is one";
+    EXPECT_EQ(load_config(env_of({{"PONI_DIRECTORY_ADMIN_GROUP", " GBP-Admins@Example.org "}}), std::nullopt)->directory_admin_group,
+              "gbp-admins@example.org")
+        << "trimmed and lower-cased, and of any domain";
+    for (const auto* bad : {"gbp-admins", "a@b@heyponi.com", "gbp admins@heyponi.com", "@heyponi.com", "admins@localhost", "o'neil@heyponi.com"}) {
+        const auto refused = load_config(env_of({{"PONI_DIRECTORY_ADMIN_GROUP", bad}}), std::nullopt);
+        ASSERT_FALSE(refused) << bad;
+        EXPECT_THAT(refused.error(), HasSubstr("PONI_DIRECTORY_ADMIN_GROUP")) << bad;
+        EXPECT_THAT(refused.error(), HasSubstr("is not an email address")) << bad;
+    }
+}
+
+TEST(Config, TheInitialAdminIsOfTheSignInDomainOrTheDevelopmentAddress) {
+    EXPECT_FALSE(load_config(env_of({}), std::nullopt)->initial_admin_account);
+    EXPECT_EQ(load_config(env_of({{"PONI_INITIAL_ADMIN_ACCOUNT", " Boss@HeyPoni.com "}}), std::nullopt)->initial_admin_account,
+              "boss@heyponi.com")
+        << "trimmed and lower-cased";
+    EXPECT_EQ(load_config(env_of({{"PONI_INITIAL_ADMIN_ACCOUNT", "O'Neil@heyponi.com"}}), std::nullopt)->initial_admin_account,
+              "o'neil@heyponi.com")
+        << "a Workspace username may hold an apostrophe";
+    const auto development = load_config(
+        env_of({{"PONI_DEV_LOGIN_EMAIL", "contract-check@localhost"}, {"PONI_INITIAL_ADMIN_ACCOUNT", "Contract-Check@localhost"}}),
+        std::nullopt);
+    ASSERT_TRUE(development) << development.error();
+    EXPECT_EQ(development->initial_admin_account, "contract-check@localhost");
+
+    const auto refused = [](Environment env) {
+        const auto c = load_config(env, std::nullopt);
+        return c ? std::string("accepted") : c.error();
+    };
+    const auto message = "PONI_INITIAL_ADMIN_ACCOUNT must be an address of heyponi.com, or the development sign-in's PONI_DEV_LOGIN_EMAIL";
+    EXPECT_EQ(refused({{"PONI_INITIAL_ADMIN_ACCOUNT", "boss@example.com"}}), message);
+    EXPECT_EQ(refused({{"PONI_INITIAL_ADMIN_ACCOUNT", "boss@sub.heyponi.com"}}), message);
+    EXPECT_EQ(refused({{"PONI_INITIAL_ADMIN_ACCOUNT", "heyponi.com"}}), message);
+    EXPECT_EQ(refused({{"PONI_INITIAL_ADMIN_ACCOUNT", "dev@localhost"}}), message) << "without development sign-in";
+    EXPECT_EQ(refused({{"PONI_DEV_LOGIN_EMAIL", "contract-check@localhost"}, {"PONI_INITIAL_ADMIN_ACCOUNT", "dev@localhost"}}), message);
+    EXPECT_EQ(refused({{"PONI_INITIAL_ADMIN_ACCOUNT", " "}}), message);
+    EXPECT_EQ(refused({{"PONI_SIGNIN_DOMAIN", "example.com"}, {"PONI_INITIAL_ADMIN_ACCOUNT", "boss@heyponi.com"}}),
+              "PONI_INITIAL_ADMIN_ACCOUNT must be an address of example.com, or the development sign-in's PONI_DEV_LOGIN_EMAIL");
+}
+
+TEST(Config, TheAdminSettingsAreKnownInAFile) {
+    const ConfigFile file("PONI_DIRECTORY_ADMIN_GROUP=gbp-admins@heyponi.com\nPONI_INITIAL_ADMIN_ACCOUNT=owner@heyponi.com\n");
+    const auto c = load_config(env_of({}), file.path());
+    ASSERT_TRUE(c) << c.error();
+    EXPECT_EQ(c->directory_admin_group, "gbp-admins@heyponi.com");
+    EXPECT_EQ(c->initial_admin_account, "owner@heyponi.com");
+}
+
 TEST(Config, TheSignInDomainIsOneDomainName) {
     const auto c = load_config(env_of({{"PONI_SIGNIN_DOMAIN", " Example.com "}}), std::nullopt);
     ASSERT_TRUE(c) << c.error();

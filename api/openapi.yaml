@@ -4257,7 +4257,7 @@ components:
     User:
       type: object
       additionalProperties: false
-      required: [id, email, name, picture_url, status]
+      required: [id, email, name, picture_url, status, role]
       properties:
         id:
           type: integer
@@ -4275,6 +4275,14 @@ components:
             `disabled`: the person has no session and cannot sign in or be assigned.
             The staff check sets it: nobody changes it by hand (D-106). A disabled
             user is never removed: they still appear wherever they did something.
+        role:
+          type: string
+          enum: [admin, staff]
+          description: >-
+            What the person may do once signed in (D-127): `admin` for the members of
+            the Workspace's admin group and the initial administrator, `staff` for
+            everyone else. Changed in the Workspace group, never in the dashboard; it
+            counts from the person's next request.
     SignInMethods:
       type: object
       description: The ways of signing in this engine offers.

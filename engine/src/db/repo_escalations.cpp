@@ -29,7 +29,7 @@ std::string case_select() {
         SELECT e.id, e.review_id, e.status,
                coalesce((SELECT x.severity_flags FROM review_analyses x WHERE x.id = e.analysis_id), '[]') AS severity_flags,
                CASE WHEN a.id IS NOT NULL
-                    THEN jsonb_build_object('id', a.id, 'email', a.email, 'name', a.name, 'picture_url', a.picture_url, 'status', a.status) END AS assignee,
+                    THEN jsonb_build_object('id', a.id, 'email', a.email, 'name', a.name, 'picture_url', a.picture_url, 'status', a.status, 'role', a.role) END AS assignee,
                {} AS assigned_at, e.close_reason, e.close_note, (SELECT u.email FROM users u WHERE u.id = e.closed_by) AS closed_by,
                {} AS closed_at, {} AS opened_at, {} AS updated_at
           FROM escalations e

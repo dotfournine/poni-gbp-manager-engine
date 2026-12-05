@@ -140,6 +140,12 @@ struct Config {
     // The Workspace's organizational unit of role accounts, a full path such as "/Role Accounts" (D-106): an account in
     // it or in a unit under it is never offered or taken as an escalation's assignee. Unset: there are none.
     std::optional<std::string> directory_role_account_ou;
+    // The address of the Workspace group whose members are the admins (D-127), lower-cased; it may be of another
+    // domain of the Workspace. Unset: only the initial admin is one.
+    std::optional<std::string> directory_admin_group;
+    // One address that is admin whenever its user is active and not a role account (D-127 point 4), lower-cased: the
+    // way in on a new installation. An address of the sign-in domain, or the development sign-in's own.
+    std::optional<std::string> initial_admin_account;
     // Development only (D-087): the loopback address of `poni-tools mock-google`,
     // "http://127.0.0.1:8090". Set, the Google hosts the mock stands in for are
     // sent to it (http::google_mock_address), every other Google address is

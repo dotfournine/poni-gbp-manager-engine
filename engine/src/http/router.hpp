@@ -32,6 +32,8 @@ struct Principal {
     std::string email;
     std::string name;
     std::optional<std::string> picture_url;
+    // "admin" or "staff" (D-127), read with the session on every request.
+    std::string role;
     std::string session_token_hash;
     // How the session came: the dashboard's cookie, or the phone app's bearer token (D-095).
     domain::SessionKind kind = domain::SessionKind::browser;
