@@ -276,6 +276,7 @@ public:
 
     boost::asio::awaitable<gbp::Result<gbp::Review>> get_review(gbp::ReviewName name) override {
         ++get_calls;
+        last_get_account = name.account_id;
         if (fail_get) co_return std::unexpected(*fail_get);
         for (const auto& review : reviews[name.location_id]) {
             if (review.reviewId == name.review_id) co_return review;
@@ -284,6 +285,7 @@ public:
     }
 
     std::vector<std::string> last_batch_locations;
+    std::string last_get_account;
 
 private:
     gbp::ReviewsPage paged(const std::vector<std::string>& location_ids, const std::optional<std::string>& page_token) {
