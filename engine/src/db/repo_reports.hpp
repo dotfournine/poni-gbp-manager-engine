@@ -199,9 +199,11 @@ Result<std::string> current_report_settings_etag(pqxx::transaction_base& tx, std
 Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t location_id,
                                                       const ReportSettingsInput& input);
 
-// A report that has been building for longer than its job can take has lost
-// the job (a restart during the last attempt, say): it is marked failed, so
-// that it can be discarded and generated again. Returns how many.
+// A report that has been building for longer than its job can take, and whose
+// `reports.build` job is neither queued nor running, has lost the job (a
+// restart during the last attempt, say): it is marked failed, so that it can
+// be discarded and generated again. One still waiting in the queue (many
+// schedules at one hour behind a slow model) is left to its job. Returns how many.
 inline constexpr std::chrono::minutes kReportStalledAfter{60};
 int fail_stalled_reports(pqxx::transaction_base& tx, core::TimePoint now);
 

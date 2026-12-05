@@ -890,6 +890,8 @@ public:
     std::map<std::string, std::map<std::string, std::vector<domain::SearchKeyword>>> keywords;
     // Errors handed out, one per call of daily_metrics, before answers are given.
     std::deque<gbp::ApiError> failures;
+    // Transport failures thrown, one per call of daily_metrics, before anything else.
+    int daily_timeouts = 0;
     int daily_calls = 0;
     int keyword_calls = 0;
 
@@ -901,6 +903,10 @@ public:
     boost::asio::awaitable<gbp::Result<std::vector<domain::MetricDay>>> daily_metrics(std::string location_id, domain::Day from,
                                                                                     domain::Day to) override {
         ++daily_calls;
+        if (daily_timeouts > 0) {
+            --daily_timeouts;
+            throw boost::system::system_error(boost::asio::error::timed_out);
+        }
         if (!failures.empty()) {
             auto failure = std::move(failures.front());
             failures.pop_front();

@@ -613,8 +613,10 @@ Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx
 int fail_stalled_reports(pqxx::transaction_base& tx, core::TimePoint now) {
     return static_cast<int>(
         tx.exec("UPDATE reports SET status = 'failed', error = 'The job that builds this report did not finish.', "
-                "updated_at = $1::timestamptz WHERE status = 'building' AND created_at < $2::timestamptz RETURNING id",
-                pqxx::params{to_timestamptz(now), to_timestamptz(now - kReportStalledAfter)})
+                "updated_at = $1::timestamptz WHERE status = 'building' AND created_at < $2::timestamptz "
+                "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = $3 AND j.status IN ('queued', 'running') "
+                "                 AND (j.payload->>'report_id')::bigint = reports.id) RETURNING id",
+                pqxx::params{to_timestamptz(now), to_timestamptz(now - kReportStalledAfter), std::string(kBuildReportKind)})
             .size());
 }
 
