@@ -466,6 +466,25 @@ TEST_F(LocalPostsSync, EveryEnabledLocationIsReadOnceAnHourAndOneWithAnUnsettled
     EXPECT_EQ(await(local_posts_->enqueue_due()), 1u);
 }
 
+TEST_F(LocalPostsSync, ALocationWhosePostsCouldNotBeReadIsTriedAgainAnHourLaterUnlessASendIsUnsettled) {
+    google_.add(kSpaPosts, make_local_post("111", kSpaPosts, "1", "Spa."));
+    sync(spa_);
+    clock_.advance(1h);
+    google_.fail_list = gbp::ApiError{gbp::ApiError::Kind::unavailable, 503, "HTTP 503 UNAVAILABLE"};
+    EXPECT_THROW(sync(spa_), std::runtime_error) << "read an hour ago";
+    EXPECT_THROW(sync(buffet_), std::runtime_error) << "never read";
+
+    clock_.advance(5min);
+    EXPECT_EQ(await(local_posts_->enqueue_due()), 0u) << "a failed read waits the hour, as one that worked does";
+
+    unsettled(spa_, "Waiting.");
+    clock_.advance(5min);
+    EXPECT_EQ(await(local_posts_->enqueue_due()), 1u) << "a send that is not settled is looked at on every tick all the same";
+
+    clock_.advance(50min);
+    EXPECT_EQ(await(local_posts_->enqueue_due()), 2u) << "an hour after the failure";
+}
+
 TEST_F(LocalPostsSync, AgainstTheGoogleMockNothingIsScheduled) {
     for (const bool mock : {false, true}) {
         jobs::Registry registry;
