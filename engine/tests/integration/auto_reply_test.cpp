@@ -1033,6 +1033,45 @@ TEST_F(AutoReply, SwitchingOnNeedsNoFirstPostByAPersonButNothingGoesOutBeforeAGo
     EXPECT_EQ(draft(drafted("r3"), "status"), "draft");
 }
 
+// A pass covers what its configuration writes (D-074 point 2). The writer's model is switched to an untested one
+// and back while a draft is written: the draft is the untested model's, though the tested one is back when it is stored.
+TEST_F(AutoReply, ADraftWrittenUnderAnotherConfigurationThanTheOneInForceWaitsForAPerson) {
+    switch_on(spa_);
+    EXPECT_EQ(draft(drafted("r1"), "status"), "scheduled") << "written and scheduled under the tested configuration";
+
+    const auto tested_model = value<std::string>("SELECT model FROM ai_task_models WHERE task = 'generator'");
+    exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
+    llm_.generator = [&](const llm::ChatRequest&) {
+        exec(std::format("UPDATE ai_task_models SET model = '{}' WHERE task = 'generator'", tested_model));
+        return test::FakeLlm::json_answer(test::FakeLlm::kCleanReply);
+    };
+    const auto draft_id = drafted("r2");
+    EXPECT_EQ(llm_.requests.back().model, "qwen3.8-flash");
+    EXPECT_EQ(draft(draft_id, "status"), "draft");
+    EXPECT_THAT(draft(draft_id, "status_reason"), HasSubstr("configuration changed after this draft was written"));
+    EXPECT_EQ(approvals_needed(), 1);
+    clock_.advance(3h);
+    run_jobs();
+    ASSERT_EQ(gbp_.puts.size(), 1u);
+    EXPECT_EQ(gbp_.puts[0].review_id, "r1");
+}
+
+// The same at the claim: a configuration that took over after scheduling, even one with a pass of its own, did not write the draft.
+TEST_F(AutoReply, AScheduledDraftIsNotPostedUnderAnotherConfigurationEvenOneThatPassed) {
+    switch_on(spa_);
+    set_reply(spa_, R"({"auto_reply_delay_min_minutes": 30, "auto_reply_delay_max_minutes": 30})");
+    const auto draft_id = drafted("r1");
+    ASSERT_EQ(draft(draft_id, "status"), "scheduled");
+    exec("UPDATE ai_task_models SET model = 'qwen3.8-flash' WHERE task = 'generator'");
+    certify(spa_);
+    clock_.advance(30min);
+    run_jobs();
+    EXPECT_TRUE(gbp_.puts.empty());
+    EXPECT_EQ(draft(draft_id, "status"), "draft");
+    EXPECT_THAT(draft(draft_id, "status_reason"), HasSubstr("configuration changed after this draft was written"));
+    EXPECT_EQ(approvals_needed(), 1);
+}
+
 TEST_F(AutoReply, TheSettingsAreCheckedBeforeAnythingIsStored) {
     EXPECT_THAT(save(spa_, R"({"auto_reply_daily_cap": 0})").error().message, HasSubstr("auto_reply_daily_cap"));
     EXPECT_THAT(save(spa_, R"({"auto_reply_daily_cap": 5000})").error().message, HasSubstr("auto_reply_daily_cap"));
