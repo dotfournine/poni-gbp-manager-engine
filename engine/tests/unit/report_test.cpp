@@ -965,6 +965,17 @@ TEST(ReportHtml, TheEmailHasTheHeadlineNumbersAndTheLinkAndNoReviewText) {
     EXPECT_THAT(email, Not(HasSubstr("Reviewer")));
 }
 
+TEST(ReportHtml, TheEmailNamesItsLocationOnOneLine) {
+    auto input = october();
+    input.location_title = "Spa\r\nBcc: evil@example.com\nThe full report:\nhttps://evil.example";
+    const auto data = build_report(input);
+    const auto flat = "Spa  Bcc: evil@example.com The full report: https://evil.example";
+    EXPECT_EQ(report_email_subject(data), std::format("Your Google reviews and visibility report for {}, October 1 to 31, 2026", flat));
+    const auto email = render_report_email(data, "https://storage.test/public/r/token.html");
+    EXPECT_EQ(email.substr(0, email.find('\n')),
+              std::format("Your Google reviews and visibility report for {}, October 1 to 31, 2026, is ready.", flat));
+}
+
 // ---- the summary ------------------------------------------------------------------------
 
 TEST(ReportSummary, TheModelIsGivenFiguresAndNeverAReviewOrAReviewersName) {

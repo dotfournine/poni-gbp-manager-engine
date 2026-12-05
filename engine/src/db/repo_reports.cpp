@@ -374,7 +374,7 @@ Result<ReportMail> prepare_report_send(pqxx::transaction_base& tx, std::int64_t 
     const auto data = boost::json::value_to<domain::ReportData>(boost::json::parse(row[4].as<std::string>()));
     return ReportMail{.location_id = location_id,
                       .recipients = std::move(recipients),
-                      .subject = std::format("Your Google reviews and visibility report, {}", domain::period_label(data.period_start, data.period_end)),
+                      .subject = domain::report_email_subject(data),
                       .body = domain::render_report_email(data, std::string(link_base) + row[3].as<std::string>())};
 }
 
