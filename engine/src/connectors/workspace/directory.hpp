@@ -1,5 +1,5 @@
-// The Workspace directory, read-only: the list of the account's users, a GET
-// and nothing else (D-106).
+// The Workspace directory, read-only: the list of the account's users and the
+// list of the admin group's members, a GET each and nothing else (D-106, D-127).
 //
 // The list holds suspended and archived users too, each with its flag, and
 // each user's organizational unit; what each means is the caller's to decide. A list that could not be read whole
@@ -48,6 +48,10 @@ public:
     virtual ~Directory() = default;
     // Every user of the administrator's Workspace account, all pages, or an error: never a part of the list.
     virtual boost::asio::awaitable<google::Result<std::vector<DirectoryUser>>> list_users() = 0;
+    // The Directory ids of the users who are members of `group` (its address), directly or through a group inside it,
+    // each once, all pages, or an error: never a part of the list. Other members (a group, a whole customer) are left
+    // out. A member's status is not read: whether that person may sign in is the users list's to say.
+    virtual boost::asio::awaitable<google::Result<std::vector<std::string>>> list_group_members(std::string group) = 0;
 };
 
 // The Admin SDK's Directory API. A transport failure throws: the caller
@@ -57,6 +61,7 @@ public:
     explicit HttpDirectory(google::Api api) : api_(api) {}
 
     boost::asio::awaitable<google::Result<std::vector<DirectoryUser>>> list_users() override;
+    boost::asio::awaitable<google::Result<std::vector<std::string>>> list_group_members(std::string group) override;
 
 private:
     google::Api api_;

@@ -861,6 +861,19 @@ public:
         if (failure) co_return std::unexpected(*failure);
         co_return users;
     }
+
+    // The admin group's members (Directory ids), or a failure; how often it was read, and the group last asked for.
+    std::vector<std::string> group_members;
+    std::optional<google::ApiError> group_failure;
+    int group_reads = 0;
+    std::string group;
+
+    boost::asio::awaitable<google::Result<std::vector<std::string>>> list_group_members(std::string asked) override {
+        ++group_reads;
+        group = std::move(asked);
+        if (group_failure) co_return std::unexpected(*group_failure);
+        co_return group_members;
+    }
 };
 
 // Google Places' time zones: the zone of each place id the test names, the

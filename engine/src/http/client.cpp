@@ -195,6 +195,16 @@ bool is_place_id(std::string_view id) {
 
 namespace {
 
+// A group's address as PONI_DIRECTORY_ADMIN_GROUP names it: 3 to 254 letters, digits, '.', '-', '_' and '+', and one
+// '@', neither first nor last. Nothing that is a separator in a path or a query, and nothing percent-encoded.
+bool is_group_key(std::string_view key) {
+    const auto at = key.find('@');
+    return key.size() >= 3 && key.size() <= 254 && at != 0 && at != std::string_view::npos && at != key.size() - 1 &&
+           key.find('@', at + 1) == std::string_view::npos && std::ranges::all_of(key, [](unsigned char c) {
+               return is_letter_or_digit(c) || c == '.' || c == '-' || c == '_' || c == '+' || c == '@';
+           });
+}
+
 // Whether `url` is https://<host>/<shape> and nothing else. An empty entry
 // of `shape` stands for an id. The address must equal the one built here
 // from the same parts, character for character: then
@@ -244,13 +254,12 @@ std::optional<std::string> checked_update_mask(std::string_view query) {
     return built;
 }
 
-// `query` if it is the list of the account's users as the engine asks for it,
-// "customer=my_customer&maxResults=500", alone or followed by
+// `query` if it is one of the Admin SDK's lists as the engine asks for it,
+// `list` (its parameters, in their order), alone or followed by
 // "&pageToken=" and a token of 1 to 2,048 unreserved characters and %XX
 // escapes, the characters form_encode leaves and writes. So a token cannot
 // add a parameter, a path or a fragment. Nothing otherwise.
-std::optional<std::string_view> checked_user_list_query(std::string_view query) {
-    constexpr std::string_view list = "customer=my_customer&maxResults=500";
+std::optional<std::string_view> checked_list_query(std::string_view query, std::string_view list) {
     constexpr std::string_view page = "&pageToken=";
     constexpr std::size_t kMaxTokenLength = 2048;
     if (!query.starts_with(list)) return std::nullopt;
@@ -366,8 +375,16 @@ bool is_directory_user_list_url(const boost::urls::url& url) {
     if (!url.has_query()) return false;
     // The query as it is written, not decoded: an encoded '&' or '=' is part of the token, not a parameter.
     const auto written = url.encoded_query();
-    const auto query = checked_user_list_query(std::string_view(written.data(), written.size()));
+    const auto query = checked_list_query(std::string_view(written.data(), written.size()), "customer=my_customer&maxResults=500");
     return query && has_shape(url, kDirectoryHost, shape, *query);
+}
+
+bool is_directory_group_members_url(const boost::urls::url& url) {
+    static constexpr std::array<std::string_view, 6> shape{"admin", "directory", "v1", "groups", "", "members"};
+    if (!url.has_query()) return false;
+    const auto written = url.encoded_query();
+    const auto query = checked_list_query(std::string_view(written.data(), written.size()), "includeDerivedMembership=true&maxResults=200");
+    return query && has_shape(url, kDirectoryHost, shape, *query, is_group_key);
 }
 
 bool is_directory_host(const boost::urls::url& url) {
@@ -509,8 +526,8 @@ bool is_media_host(const boost::urls::url& url) { return host_under(url, kMediaD
 
 // The Google hosts the client only reads from, each one request wide.
 std::optional<std::string_view> why_read_only_host_refused(ClientMethod method, const boost::urls::url& url) {
-    if (is_directory_host(url) && (method != ClientMethod::get || !is_directory_user_list_url(url))) {
-        return "the outbound client only sends Google's Admin SDK a GET of the list of users";
+    if (is_directory_host(url) && (method != ClientMethod::get || (!is_directory_user_list_url(url) && !is_directory_group_members_url(url)))) {
+        return "the outbound client only sends Google's Admin SDK a GET of the list of users or of the admin group's members";
     }
     // The field mask is a header: the whole request is checked in the overload that takes it.
     if (is_places_host(url) && (method != ClientMethod::get || !is_place_url(url))) return kPlacesRefusal;
