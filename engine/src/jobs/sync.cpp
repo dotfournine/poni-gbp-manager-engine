@@ -7,7 +7,6 @@
 #include "domain/posting_schedule.hpp"
 #include "http/client.hpp"
 #include "jobs/analysis.hpp"
-#include "jobs/scheduler.hpp"
 
 #include <algorithm>
 #include <format>
@@ -31,6 +30,10 @@ constexpr int kMaxPollPages = 20;
 constexpr int kMaxFullSyncPages = 1000;
 // Reviews missing from a full listing are checked one by one, this many per run.
 constexpr std::size_t kMaxMissingChecks = 100;
+// Full syncs queued or running at once, half the default workers. The queue runs
+// jobs in the order they fell due, so a backlog of them would hold up the poll and
+// every other job; four paging back to back can use most of the reviews API's budget.
+constexpr std::int64_t kMaxOpenFullSyncs = 4;
 constexpr int kPullBatch = 100;
 constexpr int kMaxPullRounds = 5;
 
@@ -178,19 +181,16 @@ asio::awaitable<std::optional<std::string>> Sync::resolve_time_zones(std::vector
 asio::awaitable<void> Sync::poll_reviews() {
     const auto now = clock_.now();
     auto due = co_await db_.tx([now](pqxx::work& tx) {
-        return std::pair{repo::locations_due_for_full_sync(tx, now), repo::locations_due_for_poll(tx, now)};
+        return std::pair{repo::locations_due_for_full_sync(tx, now, kMaxOpenFullSyncs), repo::locations_due_for_poll(tx, now)};
     });
 
-    // One job per location and per interval slot: a job that is still running
-    // or has failed isn't enqueued again until the next slot.
-    const auto slot = std::chrono::duration_cast<std::chrono::seconds>(
-                          slot_start(now, options_.full_sync_interval).time_since_epoch())
-                          .count();
+    // One job per location and due time: a job still waiting gets no twin, and a
+    // location switched on again is due at a new time. The job moves the due time on.
     for (const auto& location : due.first) {
         co_await queue_.enqueue({.kind = std::string(kFullSyncKind),
                                  .payload = boost::json::object{{"location_id", location.id}},
                                  .run_at = std::nullopt,
-                                 .idempotency_key = std::format("{}@{}", location.id, slot)});
+                                 .idempotency_key = std::format("{}@{}", location.id, location.due)});
     }
 
     std::map<std::string, std::vector<repo::SyncLocation>> by_account;
@@ -256,12 +256,16 @@ asio::awaitable<void> Sync::poll_batch(std::vector<repo::SyncLocation> locations
 }
 
 asio::awaitable<void> Sync::full_sync(std::int64_t location_id) {
-    const auto location = co_await db_.tx([location_id](pqxx::work& tx) { return repo::syncable_location(tx, location_id); });
+    const auto now = clock_.now();
+    const auto location = co_await db_.tx([location_id, now, next = options_.full_sync_interval](pqxx::work& tx) {
+        auto found = repo::syncable_location(tx, location_id);
+        if (found) repo::start_full_sync(tx, location_id, now, next);
+        return found;
+    });
     if (!location) {
         log::debug("full review sync skipped: the location is not synced", {{"location_id", location_id}});
         co_return;
     }
-    const auto now = clock_.now();
     const std::vector<repo::SyncLocation> only{*location};
 
     // Failing the job (to have it retried) also shows the error on the status page.
