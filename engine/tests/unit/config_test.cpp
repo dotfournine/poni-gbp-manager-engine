@@ -235,7 +235,7 @@ TEST(Config, TheAdminGroupIsAnEmailAddress) {
     EXPECT_EQ(load_config(env_of({{"PONI_DIRECTORY_ADMIN_GROUP", " GBP-Admins@Example.org "}}), std::nullopt)->directory_admin_group,
               "gbp-admins@example.org")
         << "trimmed and lower-cased, and of any domain";
-    for (const auto* bad : {"gbp-admins", "a@b@heyponi.com", "gbp admins@heyponi.com", "@heyponi.com", "admins@localhost"}) {
+    for (const auto* bad : {"gbp-admins", "a@b@heyponi.com", "gbp admins@heyponi.com", "@heyponi.com", "admins@localhost", "o'neil@heyponi.com"}) {
         const auto refused = load_config(env_of({{"PONI_DIRECTORY_ADMIN_GROUP", bad}}), std::nullopt);
         ASSERT_FALSE(refused) << bad;
         EXPECT_THAT(refused.error(), HasSubstr("PONI_DIRECTORY_ADMIN_GROUP")) << bad;
@@ -248,6 +248,9 @@ TEST(Config, TheInitialAdminIsOfTheSignInDomainOrTheDevelopmentAddress) {
     EXPECT_EQ(load_config(env_of({{"PONI_INITIAL_ADMIN_ACCOUNT", " Boss@HeyPoni.com "}}), std::nullopt)->initial_admin_account,
               "boss@heyponi.com")
         << "trimmed and lower-cased";
+    EXPECT_EQ(load_config(env_of({{"PONI_INITIAL_ADMIN_ACCOUNT", "O'Neil@heyponi.com"}}), std::nullopt)->initial_admin_account,
+              "o'neil@heyponi.com")
+        << "a Workspace username may hold an apostrophe";
     const auto development = load_config(
         env_of({{"PONI_DEV_LOGIN_EMAIL", "contract-check@localhost"}, {"PONI_INITIAL_ADMIN_ACCOUNT", "Contract-Check@localhost"}}),
         std::nullopt);
