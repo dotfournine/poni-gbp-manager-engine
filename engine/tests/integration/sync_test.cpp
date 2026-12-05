@@ -337,9 +337,64 @@ TEST_F(SyncTest, SwitchingALocationOnQueuesOneFullSyncAndPollingWaitsForIt) {
 
     await(sync_->poll_reviews());
     await(sync_->poll_reviews());
-    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "one job per location and slot";
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "one job per location and due time";
+    clock_.advance(1h);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "a job still waiting when the hour turns gets no twin";
     EXPECT_EQ(gbp_.batch_calls, 0) << "a location is polled only after its first full sync";
     EXPECT_EQ(count("reviews"), 0);
+}
+
+TEST_F(SyncTest, ALocationSwitchedOnAgainWithinTheHourIsFullySyncedAgain) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    const auto spa = enabled_spa();
+    await(sync_->poll_reviews());
+    run_jobs(registry);
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'succeeded'"), 1);
+
+    switch_location(spa, false);
+    clock_.advance(10min);
+    switch_location(spa, true);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1) << "switching on starts a full sync (D-037 point 2)";
+}
+
+// A failure moves the due time on as a success does: not retried at every poll, and not stuck behind its spent key.
+TEST_F(SyncTest, AFullSyncThatFailedForGoodIsDueAgainAnIntervalLater) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    const auto spa = enabled_spa();
+    gbp_.fail_list = ApiError{ApiError::Kind::unavailable, 503, "HTTP 503"};
+    await(sync_->poll_reviews());
+    exec("UPDATE jobs SET max_attempts = 1");  // fails for good at its first attempt
+    run_jobs(registry);
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'failed'"), 1);
+    EXPECT_EQ(count(std::format("locations WHERE id = {} AND next_full_sync_at = '{}'::timestamptz", spa, db::to_timestamptz(clock_.now() + 1h))), 1);
+
+    clock_.advance(59min);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "not due yet";
+    clock_.advance(1min);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
+}
+
+TEST_F(SyncTest, AtMostFourFullSyncsAreQueuedOrRunningAtOnce) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    for (const auto* id : {"9003", "9004", "9005"}) gbp_.add_location(id, id);
+    await(sync_->discover_locations());
+    for (const auto* id : {"9001", "9002", "9003", "9004", "9005"}) switch_location(location_id(id), true);
+
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 4);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 4);
+
+    run_jobs(registry);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1) << "the fifth, once there is room";
 }
 
 TEST_F(SyncTest, FullSyncStoresEveryReviewAcrossPages) {

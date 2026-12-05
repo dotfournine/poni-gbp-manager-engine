@@ -23,10 +23,10 @@ namespace {
 
 using OptString = std::optional<std::string>;
 
-// The locations whose reviews are synced, as SyncLocation; `more` narrows them and may order them.
-std::string sync_select(std::string_view more) {
-    return std::format("SELECT l.id, l.google_location_id, l.google_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' {}",
-                       more);
+// The locations whose reviews are synced, as SyncLocation; `more` narrows them and may order them, `also` adds columns.
+std::string sync_select(std::string_view more, std::string_view also = "") {
+    return std::format("SELECT l.id, l.google_location_id, l.google_account_id{} FROM locations l WHERE l.enabled AND l.access_status = 'active' {}",
+                       also, more);
 }
 
 void add_event(pqxx::transaction_base& tx, std::int64_t review_id, std::string_view kind, std::string_view source,
@@ -77,10 +77,17 @@ std::vector<SyncLocation> locations_due_for_poll(pqxx::transaction_base& tx, cor
                                      pqxx::params{to_timestamptz(now + std::chrono::seconds(10))});
 }
 
-std::vector<SyncLocation> locations_due_for_full_sync(pqxx::transaction_base& tx, core::TimePoint now) {
-    return db::rows_as<SyncLocation>(
-        tx, sync_select("AND (l.next_full_sync_at IS NULL OR l.next_full_sync_at <= $1::timestamptz) ORDER BY l.id"),
-        pqxx::params{to_timestamptz(now)});
+std::vector<DueFullSync> locations_due_for_full_sync(pqxx::transaction_base& tx, core::TimePoint now, std::int64_t max_open) {
+    constexpr std::string_view open_job = "j.kind = $3 AND j.status IN ('queued', 'running')";
+    return db::rows_as<DueFullSync>(
+        tx,
+        sync_select(std::format("AND (l.next_full_sync_at IS NULL OR l.next_full_sync_at <= $1::timestamptz) "
+                                "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE {0} AND (j.payload->>'location_id')::bigint = l.id) "
+                                "ORDER BY l.reviews_full_synced_at NULLS FIRST, l.id "
+                                "LIMIT greatest($2::bigint - (SELECT count(*) FROM jobs j WHERE {0}), 0)",
+                                open_job),
+                    std::format(", coalesce({}, '') AS due", iso("l.next_full_sync_at"))),
+        pqxx::params{to_timestamptz(now), max_open, std::string(kFullSyncKind)});
 }
 
 std::optional<SyncLocation> syncable_location(pqxx::transaction_base& tx, std::int64_t id) {
@@ -340,6 +347,11 @@ void finish_poll(pqxx::transaction_base& tx, const std::vector<std::int64_t>& lo
                last_sync_error = NULL, last_sync_error_at = NULL
          WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint))sql",
             pqxx::params{db::json_list(location_ids), to_timestamptz(now), poll_interval.count()})
+        .no_rows();
+}
+
+void start_full_sync(pqxx::transaction_base& tx, std::int64_t location_id, core::TimePoint now, std::chrono::seconds next_in) {
+    tx.exec("UPDATE locations SET next_full_sync_at = $2::timestamptz WHERE id = $1", pqxx::params{location_id, to_timestamptz(now + next_in)})
         .no_rows();
 }
 

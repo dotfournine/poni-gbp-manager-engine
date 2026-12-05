@@ -41,7 +41,7 @@
 namespace poni::jobs {
 
 inline constexpr std::string_view kPollReviewsKind = "reviews.poll";
-inline constexpr std::string_view kFullSyncKind = "reviews.full_sync";
+inline constexpr std::string_view kFullSyncKind = repo::kFullSyncKind;
 inline constexpr std::string_view kIngestNotificationKind = "reviews.ingest_notification";
 inline constexpr std::string_view kPullNotificationsKind = "notifications.pull";
 
