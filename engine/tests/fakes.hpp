@@ -276,6 +276,7 @@ public:
 
     boost::asio::awaitable<gbp::Result<gbp::Review>> get_review(gbp::ReviewName name) override {
         ++get_calls;
+        last_get_account = name.account_id;
         if (fail_get) co_return std::unexpected(*fail_get);
         for (const auto& review : reviews[name.location_id]) {
             if (review.reviewId == name.review_id) co_return review;
@@ -284,6 +285,7 @@ public:
     }
 
     std::vector<std::string> last_batch_locations;
+    std::string last_get_account;
 
 private:
     gbp::ReviewsPage paged(const std::vector<std::string>& location_ids, const std::optional<std::string>& page_token) {
@@ -374,6 +376,9 @@ public:
     // The connection drops; with `timeout_after_deleting` the post is gone anyway.
     bool delete_times_out = false;
     bool timeout_after_deleting = false;
+    // The engine fails on the way (its database, say), and nothing is sent: neither a transport error nor the
+    // outbound client's refusal. As `get_fails_inside` for a get.
+    bool delete_fails_inside = false;
     struct Update {
         std::string name;
         std::vector<std::string> mask;
@@ -424,6 +429,7 @@ public:
 
     boost::asio::awaitable<gbp::Result<void>> delete_local_post(gbp::LocalPostName name) override {
         if (client_refuses) throw std::invalid_argument("the outbound client only sends DELETE for a local post");
+        if (delete_fails_inside) throw std::runtime_error("the engine's own failure");
         deletes.push_back(name.str());
         if (fail_delete) co_return std::unexpected(*fail_delete);
         if (delete_times_out && !timeout_after_deleting) throw boost::system::system_error(boost::asio::error::timed_out);
@@ -551,6 +557,7 @@ public:
     int get_calls = 0;
     // A get goes out and no answer comes back: a transport error.
     bool get_times_out = false;
+    bool get_fails_inside = false;
 
     boost::asio::awaitable<gbp::Result<gbp::LocalPostsPage>> list_local_posts(std::string account, std::string location_id,
                                                                               std::optional<std::string> page_token) override {
@@ -574,6 +581,7 @@ public:
         ++get_calls;
         if (client_refuses) throw std::invalid_argument("the outbound client does not send this request");
         if (get_times_out) throw boost::system::system_error(boost::asio::error::timed_out);
+        if (get_fails_inside) throw std::runtime_error("the engine's own failure");
         if (fail_get) co_return std::unexpected(*fail_get);
         if (name.account_id == account_id) {
             if (const auto* post = find_post(name.location_id, name.post_id)) co_return *post;
@@ -638,19 +646,22 @@ public:
         return "https://idp.example/authorize?state=" + request.state;
     }
 
-    boost::asio::awaitable<std::expected<identity::Identity, std::string>> redeem(std::string code, std::string code_verifier,
-                                                                                  std::string redirect_uri,
-                                                                                  std::string nonce) override {
+    boost::asio::awaitable<std::expected<identity::Identity, identity::RedeemError>> redeem(std::string code, std::string code_verifier,
+                                                                                            std::string redirect_uri,
+                                                                                            std::string nonce) override {
         redeemed_verifier = code_verifier;
+        if (busy_for) co_return std::unexpected(identity::RedeemError{.reason = "busy", .busy_for = busy_for});
         if (!last_request || nonce != last_request->nonce || redirect_uri != last_request->redirect_uri) {
-            co_return std::unexpected(std::string("nonce or redirect address doesn't match the authorization request"));
+            co_return std::unexpected(identity::RedeemError{.reason = "nonce or redirect address doesn't match the authorization request"});
         }
         const auto it = identities.find(code);
-        if (it == identities.end()) co_return std::unexpected(std::string("unknown code"));
+        if (it == identities.end()) co_return std::unexpected(identity::RedeemError{.reason = "unknown code"});
         co_return it->second;
     }
 
     std::string redeemed_verifier;
+    // Set: every redeem is refused as the real provider refuses one while too many sign-ins wait.
+    std::optional<std::chrono::seconds> busy_for;
 };
 
 // A model whose answers the test scripts. Every request is kept, so a test
@@ -879,6 +890,10 @@ public:
     std::map<std::string, std::map<std::string, std::vector<domain::SearchKeyword>>> keywords;
     // Errors handed out, one per call of daily_metrics, before answers are given.
     std::deque<gbp::ApiError> failures;
+    // Transport failures thrown, one per call of daily_metrics, before anything else.
+    int daily_timeouts = 0;
+    // The same, per call of search_keywords.
+    int keyword_timeouts = 0;
     int daily_calls = 0;
     int keyword_calls = 0;
 
@@ -890,6 +905,10 @@ public:
     boost::asio::awaitable<gbp::Result<std::vector<domain::MetricDay>>> daily_metrics(std::string location_id, domain::Day from,
                                                                                     domain::Day to) override {
         ++daily_calls;
+        if (daily_timeouts > 0) {
+            --daily_timeouts;
+            throw boost::system::system_error(boost::asio::error::timed_out);
+        }
         if (!failures.empty()) {
             auto failure = std::move(failures.front());
             failures.pop_front();
@@ -905,6 +924,10 @@ public:
     boost::asio::awaitable<gbp::Result<std::vector<domain::SearchKeyword>>> search_keywords(std::string location_id,
                                                                                           std::chrono::year_month month) override {
         ++keyword_calls;
+        if (keyword_timeouts > 0) {
+            --keyword_timeouts;
+            throw boost::system::system_error(boost::asio::error::timed_out);
+        }
         const auto key = std::format("{:04}-{:02}", static_cast<int>(month.year()), static_cast<unsigned>(month.month()));
         auto out = keywords[location_id][key];
         co_return out;

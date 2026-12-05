@@ -2,8 +2,10 @@
 
 #include "core/crypto.hpp"
 #include "core/json.hpp"
+#include "core/log.hpp"
 
 #include <boost/json/parse.hpp>
+#include <boost/system/errc.hpp>
 
 #include <chrono>
 #include <cstdlib>
@@ -110,15 +112,21 @@ Result<TokenResponse> read_token(const http::ClientResponse& response, std::stri
     return std::move(*token);
 }
 
-// POST https://oauth2.googleapis.com/token with the given form fields, after a slot from the limiter under `limiter_key`.
+// POST https://oauth2.googleapis.com/token with the given form fields, after a slot from the limiter under `limiter_key`;
+// with `max_wait`, nothing is sent if that slot is further off.
 asio::awaitable<Result<TokenResponse>> token_request(http::Client& http, core::RateLimiter& limiter, std::string_view limiter_key,
-                                                     std::string form_body) {
+                                                     std::string form_body, std::optional<std::chrono::seconds> max_wait = std::nullopt) {
     http::ClientRequest request;
     request.method = http::ClientMethod::post;
     request.url = boost::urls::url("https://oauth2.googleapis.com/token");
     request.content_type = "application/x-www-form-urlencoded";
     request.body = std::move(form_body);
-    co_await limiter.acquire(limiter_key);
+    if (!max_wait) {
+        co_await limiter.acquire(limiter_key);
+    } else if (const bool slot = co_await limiter.try_acquire(limiter_key, *max_wait); !slot) {
+        co_return std::unexpected(ApiError{ApiError::Kind::rate_limited, 0,
+                                           std::format("the wait for a slot under {} is over {} s: nothing was sent", limiter_key, max_wait->count())});
+    }
     const auto response = co_await http.send(std::move(request));
     co_return read_token(response, "token response");
 }
@@ -195,11 +203,13 @@ ApiError invalid_response(std::string message) { return {ApiError::Kind::invalid
 
 asio::awaitable<Result<CodeExchange>> exchange_code(http::Client& http, core::RateLimiter& limiter, std::string_view limiter_key,
                                                     std::string client_id, std::string client_secret, std::string code,
-                                                    std::string redirect_uri, std::string code_verifier) {
+                                                    std::string redirect_uri, std::string code_verifier,
+                                                    std::optional<std::chrono::seconds> max_wait) {
     auto tokens = co_await token_request(
         http, limiter, limiter_key,
         std::format("grant_type=authorization_code&code={}&client_id={}&client_secret={}&redirect_uri={}&code_verifier={}", http::form_encode(code),
-                    http::form_encode(client_id), http::form_encode(client_secret), http::form_encode(redirect_uri), http::form_encode(code_verifier)));
+                    http::form_encode(client_id), http::form_encode(client_secret), http::form_encode(redirect_uri), http::form_encode(code_verifier)),
+        max_wait);
     if (!tokens) co_return std::unexpected(std::move(tokens.error()));
     CodeExchange exchanged{.tokens = std::move(*tokens), .id_token_claims = std::nullopt};
     if (exchanged.tokens.id_token) exchanged.id_token_claims = decode_claims(*exchanged.tokens.id_token);
@@ -241,16 +251,38 @@ TokenFetch service_account_fetch(http::Client& http, core::RateLimiter& limiter,
     return refresh_fetch(http, limiter, []() -> asio::awaitable<Result<OAuthCredentials>> { co_return load_adc(default_adc_path()); });
 }
 
+namespace {
+
+// The token for one request of send(), or why there is none, always with status 0: the request did not go out,
+// whatever the token endpoint answered and whether it answered at all, so a write may be tried again
+// (jobs/posting.cpp, jobs/local_posts.cpp). The endpoint's own status would read as the API's.
+asio::awaitable<Result<std::string>> token_for(TokenSource& tokens) {
+    std::string failure;
+    try {
+        auto token = co_await tokens.access_token();
+        if (token) co_return std::move(*token);
+        // A token endpoint's 404 is no answer about what the request names, and callers read not_found as
+        // "it is gone" (a review, a local post, a report's page): without a token it is not_configured.
+        auto error = std::move(token.error());
+        if (error.kind == ApiError::Kind::not_found) error.kind = ApiError::Kind::not_configured;
+        error.http_status = 0;
+        co_return std::unexpected(std::move(error));
+    } catch (const boost::system::system_error& e) {
+        failure = "network error: " + e.code().message();
+    } catch (const std::exception& e) {
+        // The engine's own failure (the stored credentials could not be read, say): its words are for the log only.
+        log::error("an access token could not be had", {{"error", e.what()}});
+        failure = "the access token could not be had: an error of the engine's own";
+    }
+    co_return std::unexpected(ApiError{ApiError::Kind::unavailable, 0, std::move(failure)});
+}
+
+}  // namespace
+
 asio::awaitable<Result<http::ClientResponse>> send(Api api, std::string_view limiter_key, http::ClientRequest request) {
     for (int attempt = 0;; ++attempt) {
-        auto token = co_await api.tokens.access_token();
-        if (!token) {
-            // A token endpoint's 404 is no answer about what the request names, and callers read not_found as
-            // "it is gone" (a review, a local post, a report's page): without a token it is not_configured.
-            auto error = std::move(token.error());
-            if (error.kind == ApiError::Kind::not_found) error.kind = ApiError::Kind::not_configured;
-            co_return std::unexpected(std::move(error));
-        }
+        auto token = co_await token_for(api.tokens);
+        if (!token) co_return std::unexpected(std::move(token.error()));
         co_await api.limiter.acquire(limiter_key);
         // A copy the first time: the request is needed again if this token turns out to be refused.
         http::ClientRequest attempt_request;
@@ -261,6 +293,11 @@ asio::awaitable<Result<http::ClientResponse>> send(Api api, std::string_view lim
         }
         attempt_request.headers.emplace(attempt_request.headers.begin(), "Authorization", "Bearer " + *token);
         auto response = co_await api.http.send(std::move(attempt_request));
+        // Status 0 says that no request went out (token_for). An answer that carries no HTTP status is none at
+        // all, which for a write means "the outcome is unknown".
+        if (response.status < 100) {
+            throw boost::system::system_error(boost::system::errc::make_error_code(boost::system::errc::protocol_error));
+        }
 
         if (response.status == 401 && attempt == 0) {
             // The cached token may have been revoked early. Google did nothing with the request.

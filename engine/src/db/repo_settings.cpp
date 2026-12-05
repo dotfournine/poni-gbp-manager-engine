@@ -23,12 +23,11 @@
 namespace poni::repo {
 
 using db::iso;
+using db::json_column;
 using db::text_array;
 using db::to_timestamptz;
 
 namespace {
-
-boost::json::value json_column(const pqxx::field_ref& field) { return boost::json::parse(field.as<std::string>()); }
 
 // Each bundle's columns, in member order: what a row is written with and the defaults are copied from.
 constexpr std::string_view kContentColumns =

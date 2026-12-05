@@ -47,6 +47,9 @@ inline std::string text_array(std::string_view parameter) {
     return std::format("ARRAY(SELECT e FROM jsonb_array_elements_text({}::jsonb) WITH ORDINALITY AS t(e, ord) ORDER BY ord)", parameter);
 }
 
+// A jsonb column's value.
+inline boost::json::value json_column(const pqxx::field_ref& field) { return boost::json::parse(field.as<std::string>()); }
+
 // Collects WHERE conditions and their numbered parameters.
 class Conditions {
 public:

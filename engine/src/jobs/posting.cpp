@@ -65,8 +65,8 @@ asio::awaitable<void> ReplyPoster::post(std::int64_t draft_id, bool last_attempt
     try {
         const auto result = co_await writer_.put_reply(target->name, claim.text);
         if (!result) {
-            // A 5xx says nothing about whether the reply was stored.
-            if (result.error().kind == ApiError::Kind::unavailable) {
+            // A 5xx says nothing about whether the reply was stored. Status 0 is no PUT at all, for want of a token.
+            if (result.error().kind == ApiError::Kind::unavailable && result.error().http_status != 0) {
                 unknown = result.error().message;
             } else {
                 refused = result.error();
@@ -80,7 +80,7 @@ asio::awaitable<void> ReplyPoster::post(std::int64_t draft_id, bool last_attempt
     std::string bookkeeping_failure;
     try {
         if (refused) {
-            const bool retry = google::worth_retrying(refused->kind) && !last_attempt;
+            const bool retry = google::worth_retrying(*refused) && !last_attempt;
             co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
                 repo::post_refused(tx, claim.post_id, refused->message, retry, now);
                 if (!retry && claim.automatic) {

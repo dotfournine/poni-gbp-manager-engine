@@ -81,6 +81,7 @@ ReportInput october() {
     input.running_count = 150;
     input.running_rating_sum = 720;
     input.topic_labels = {{"treatment_quality", "Treatment quality"}, {"cleanliness", "Cleanliness"}};
+    input.item_types = {"treatment", "facility"};
     return input;
 }
 
@@ -406,9 +407,28 @@ TEST(ReportStaff, PeopleAreNotItemsAndTheSummaryModelIsNotGivenTheirNames) {
     EXPECT_THAT(render_report_email(report, "https://storage.test/r/t.html"), Not(HasSubstr("STAFF-NAME")));
 }
 
+// An item is counted only by a type the industry has now and that is no person (D-085 point 12):
+// an analysis made before the knowledge base renamed or removed a person type may name staff by the old one.
+TEST(ReportStaff, AnItemOfATypeTheIndustryNoLongerHasIsCountedNowhere) {
+    auto input = with_therapists();
+    input.reviews = {
+        naming(2026y / October / 2, {{"SECRET-STAFF-NAME", "practitioner", "positive"}, {"Head spa", "treatment", "positive"}})};
+    const auto report = build_report(input);
+    ASSERT_EQ(report.items_praised.size(), 1u);
+    EXPECT_EQ(report.items_praised[0].label, "Head spa");
+    for (const auto& message : summary_messages(report, "n")) EXPECT_THAT(message.content, Not(HasSubstr("SECRET-STAFF-NAME")));
+    EXPECT_THAT(render_report(report), Not(HasSubstr("SECRET-STAFF-NAME")));
+
+    // A location without an industry has no item types: no item is counted.
+    input.item_types.clear();
+    input.person_item_types.clear();
+    EXPECT_TRUE(build_report(input).items_praised.empty());
+}
+
 TEST(ReportStaff, AnIndustryWithoutPeopleHasNoSectionAndAnEmptyPeriodHasAnEmptyOne) {
     // No item type is a person: a therapist is an item like any other, and there is no section.
     auto plain = october();
+    plain.item_types.insert("therapist");
     plain.reviews = {naming(2026y / October / 2, {{"Anna", "therapist", "positive"}})};
     const auto without = build_report(plain);
     EXPECT_FALSE(without.staff);
@@ -543,6 +563,35 @@ TEST(ReportMetrics, TheNumbersGoUpToTheDayEveryViewCountHasReached) {
     // Clicks without any view count say nothing about how far Google's data goes.
     input.performance = {.days = {{"CALL_CLICKS", on(2026y / October / 31), 1}}};
     EXPECT_FALSE(build_report(input).visibility.available);
+}
+
+TEST(ReportMetrics, AViewCountThatWentQuietHoldsNothingBack) {
+    // Google leaves a zero day out. At a small location desktop Maps views can stop on October 4; that is
+    // zero since, not Google running late, and October is still whole and compared with September.
+    auto input = october();
+    LocationPerformance chelsea;
+    for (unsigned d = 1; d <= 31; ++d) {
+        chelsea.days.push_back({"BUSINESS_IMPRESSIONS_MOBILE_SEARCH", on(2026y / October / d), 10});
+        chelsea.days.push_back({"BUSINESS_IMPRESSIONS_MOBILE_MAPS", on(2026y / October / d), 5});
+    }
+    for (unsigned d = 1; d <= 4; ++d) chelsea.days.push_back({"BUSINESS_IMPRESSIONS_DESKTOP_MAPS", on(2026y / October / d), 1});
+    for (unsigned d = 1; d <= 30; ++d) chelsea.days.push_back({"BUSINESS_IMPRESSIONS_MOBILE_SEARCH", on(2026y / September / d), 9});
+    input.performance = chelsea;
+    const auto quiet = build_report(input);
+    EXPECT_EQ(quiet.visibility.as_of, "2026-10-31");
+    EXPECT_TRUE(quiet.visibility.complete);
+    ASSERT_TRUE(quiet.visibility.previous);
+    EXPECT_EQ(quiet.visibility.previous->views(), 270);
+    EXPECT_EQ(quiet.visibility.totals.maps_desktop, 4);
+    EXPECT_EQ(quiet.visibility.totals.views(), 469);
+    EXPECT_EQ(quiet.visibility.daily.size(), 31u);
+
+    // Three days behind is still taken as late: the numbers wait for it.
+    for (unsigned d = 5; d <= 28; ++d) chelsea.days.push_back({"BUSINESS_IMPRESSIONS_DESKTOP_MAPS", on(2026y / October / d), 1});
+    input.performance = chelsea;
+    const auto late = build_report(input);
+    EXPECT_EQ(late.visibility.as_of, "2026-10-28");
+    EXPECT_FALSE(late.visibility.complete);
 }
 
 TEST(ReportMetrics, VisibilitySaysWhyItIsMissing) {
@@ -963,6 +1012,17 @@ TEST(ReportHtml, TheEmailHasTheHeadlineNumbersAndTheLinkAndNoReviewText) {
     EXPECT_THAT(email, HasSubstr("https://storage.test/public/r/token.html"));
     EXPECT_THAT(email, Not(HasSubstr("The words of a reviewer")));
     EXPECT_THAT(email, Not(HasSubstr("Reviewer")));
+}
+
+TEST(ReportHtml, TheEmailNamesItsLocationOnOneLine) {
+    auto input = october();
+    input.location_title = "Spa\r\nBcc: evil@example.com\nThe full report:\nhttps://evil.example";
+    const auto data = build_report(input);
+    const auto flat = "Spa  Bcc: evil@example.com The full report: https://evil.example";
+    EXPECT_EQ(report_email_subject(data), std::format("Your Google reviews and visibility report for {}, October 1 to 31, 2026", flat));
+    const auto email = render_report_email(data, "https://storage.test/public/r/token.html");
+    EXPECT_EQ(email.substr(0, email.find('\n')),
+              std::format("Your Google reviews and visibility report for {}, October 1 to 31, 2026, is ready.", flat));
 }
 
 // ---- the summary ------------------------------------------------------------------------

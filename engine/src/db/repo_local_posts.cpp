@@ -303,6 +303,14 @@ std::optional<SendingState> sending_state(pqxx::transaction_base& tx, std::int64
         pqxx::params{location_id});
 }
 
+// A post's name at Google as the engine addresses it: a post of its own location, under that location's
+// ids as they are now (an account may have changed since the post was read), or nothing.
+std::optional<gbp::LocalPostName> under_location(const std::optional<gbp::LocalPostName>& name, const std::string& account_id,
+                                                 const std::string& location_id) {
+    if (!name || name->location_id != location_id) return std::nullopt;
+    return gbp::LocalPostName{.account_id = account_id, .location_id = location_id, .post_id = name->post_id};
+}
+
 OptString switch_obstacle(const SendingState& state) {
     if (!state.global_posting) return "Posting is switched off.";
     if (!state.location_posting) return "Posting is switched off for this location.";
@@ -1052,8 +1060,9 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
         return refused(std::string(kNotSynced));
     }
     // The post is edited as a post of its own location, under that location's ids as they are now, or not at all.
-    const auto name = gbp::parse_local_post_name(*post->google_resource_name);
-    if (!name || name->location_id != location->google_location_id) {
+    const auto name = under_location(gbp::parse_local_post_name(*post->google_resource_name), location->google_account_id,
+                                     location->google_location_id);
+    if (!name) {
         cancel_edit(tx, id, "The post's name at Google is not one of its location's, so the edit was not sent.", now);
         return refused("the post's name at Google is not one of its location's");
     }
@@ -1073,7 +1082,7 @@ LocalPostEditClaim claim_local_post_edit(pqxx::transaction_base& tx, std::int64_
     system_audit(tx, "local_post.edit_started", id, {{"location_id", post->location_id}, {"approved_by_user_id", *edit->decided_by}}, now);
     return {.outcome = Outcome::claimed,
             .claimed_at = now,
-            .name = {.account_id = location->google_account_id, .location_id = location->google_location_id, .post_id = name->post_id},
+            .name = *name,
             .detail = {}};
 }
 
@@ -1412,9 +1421,9 @@ std::expected<gbp::LocalPostName, std::string> local_post_removal_target(pqxx::t
     const auto location = sending_state(tx, post->location_id);
     if (!location || !location->accessible) return cancel(std::string(kNotAccessible));
     // The post is deleted as a post of its own location, or not at all.
-    if (name->location_id != location->google_location_id) return cancel("the post's name at Google is not one of its location's");
-    // The location's ids as they are now: an account may have changed since the post was read.
-    return gbp::LocalPostName{.account_id = location->google_account_id, .location_id = location->google_location_id, .post_id = name->post_id};
+    const auto target = under_location(name, location->google_account_id, location->google_location_id);
+    if (!target) return cancel("the post's name at Google is not one of its location's");
+    return *target;
 }
 
 void apply_local_post_before_removal(pqxx::transaction_base& tx, std::int64_t id, const gbp::LocalPost& post, core::TimePoint now) {
@@ -1484,12 +1493,11 @@ Result<std::variant<model::LocalPost, gbp::LocalPostName>> local_post_refresh_ta
     const auto location = sending_state(tx, location_id);
     if (!location || !location->synced) return conflict("location_not_synced", std::string(kNotSynced));
     // Read under the location's ids, an answer about a post of another location could only prove something about another post.
-    const auto name = gbp::parse_local_post_name(*google_resource_name);
-    if (!name || name->location_id != location->google_location_id) {
+    const auto name = under_location(gbp::parse_local_post_name(*google_resource_name), location->google_account_id, location->google_location_id);
+    if (!name) {
         return conflict("local_post_not_at_google", "The post's name at Google is not one of its location's, so the engine does not read it.");
     }
-    // The location's ids as they are now: an account may have changed since the post was read.
-    return gbp::LocalPostName{.account_id = location->google_account_id, .location_id = location->google_location_id, .post_id = name->post_id};
+    return *name;
 }
 
 Result<model::LocalPost> store_local_post_refresh(pqxx::transaction_base& tx, audit::Writer& audit, std::int64_t id,
@@ -1536,7 +1544,9 @@ std::vector<SyncLocation> locations_due_for_local_posts_sync(pqxx::transaction_b
     return db::rows_as<SyncLocation>(
         tx,
         "SELECT l.id, l.google_location_id, l.google_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' "
-        "AND (l.local_posts_synced_at IS NULL OR l.local_posts_synced_at <= $1::timestamptz "
+        // A failed read counts as a read for the hour: retrying every tick would spend the budget creates, edits and deletes share.
+        "AND (greatest(l.local_posts_synced_at, l.local_posts_sync_error_at) IS NULL "
+        "     OR greatest(l.local_posts_synced_at, l.local_posts_sync_error_at) <= $1::timestamptz "
         "     OR EXISTS (SELECT 1 FROM local_posts p WHERE p.location_id = l.id AND p.status IN ('sending', 'unknown'))) "
         "ORDER BY l.id",
         pqxx::params{to_timestamptz(read_before)});
@@ -1750,10 +1760,9 @@ LocalPostsSyncOutcome store_local_posts(pqxx::transaction_base& tx, std::int64_t
                                    "AND status <> 'removed' AND google_resource_name NOT IN (SELECT jsonb_array_elements_text($2::jsonb)) "
                                    "ORDER BY synced_at NULLS FIRST, id LIMIT $3",
                                    pqxx::params{location_id, db::json_list(listed), kLocalPostsMaxMissing})) {
-        const auto name = gbp::parse_local_post_name(row[1].as<std::string>());
-        if (!name || name->location_id != ids[1].as<std::string>()) continue;
-        out.missing.push_back({.id = row[0].as<std::int64_t>(),
-                               .name = {.account_id = ids[0].as<std::string>(), .location_id = ids[1].as<std::string>(), .post_id = name->post_id}});
+        const auto name = under_location(gbp::parse_local_post_name(row[1].as<std::string>()), ids[0].as<std::string>(), ids[1].as<std::string>());
+        if (!name) continue;
+        out.missing.push_back({.id = row[0].as<std::int64_t>(), .name = *name});
     }
 
     tx.exec("UPDATE locations SET local_posts_synced_at = $2::timestamptz, local_posts_sync_error = NULL, local_posts_sync_error_at = NULL "

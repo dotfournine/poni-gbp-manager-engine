@@ -145,7 +145,9 @@ void request_discovery(pqxx::transaction_base& tx, audit::Writer& audit);
 // account. New locations are added, known ones refreshed, and an active
 // location missing from two complete discoveries in a row is marked lost.
 // New, lost and restored locations get an audit entry. Call this only with a
-// complete listing: a partial one would count locations as missing.
+// complete listing: a partial one would count locations as missing. A location
+// listed under two accounts is applied once, under the account it has if that
+// is among them, else the first listed.
 // A new location is inserted with its `time_zone`, which it must have.
 // `deferred` are the new locations Google lists that are not on Google Maps
 // yet (no place id, D-109 point 6): they are not rows and not counted as seen,

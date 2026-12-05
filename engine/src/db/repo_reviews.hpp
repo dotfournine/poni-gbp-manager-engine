@@ -34,6 +34,9 @@ inline constexpr std::string_view kSourceNotification = "notification";
 // The posting job, which reads a review just before and after it posts.
 inline constexpr std::string_view kSourcePosting = "posting";
 
+// The job that lists every review of a location.
+inline constexpr std::string_view kFullSyncKind = "reviews.full_sync";
+
 // A location whose reviews are synced: switched on (D-102) and still accessible.
 struct SyncLocation {
     std::int64_t id = 0;
@@ -45,9 +48,22 @@ BOOST_DESCRIBE_STRUCT(SyncLocation, (), (id, google_location_id, google_account_
 // Locations whose incremental poll is due. A location joins only after its
 // first full sync, so the poll never has to page through a whole history.
 std::vector<SyncLocation> locations_due_for_poll(pqxx::transaction_base& tx, core::TimePoint now);
-std::vector<SyncLocation> locations_due_for_full_sync(pqxx::transaction_base& tx, core::TimePoint now);
 std::optional<SyncLocation> syncable_location(pqxx::transaction_base& tx, std::int64_t id);
 std::optional<SyncLocation> syncable_location_by_google_id(pqxx::transaction_base& tx, std::string_view google_location_id);
+
+// A location whose full sync is due, and the time it fell due ("" if it never had one).
+struct DueFullSync {
+    std::int64_t id = 0;
+    std::string due;
+};
+BOOST_DESCRIBE_STRUCT(DueFullSync, (), (id, due))
+
+// Locations whose full sync is due and has no job queued or running, as many as
+// keep such jobs at `max_open`: the never fully synced first, then the longest ago.
+std::vector<DueFullSync> locations_due_for_full_sync(pqxx::transaction_base& tx, core::TimePoint now, std::int64_t max_open);
+
+// The time a location's full sync falls due, as DueFullSync::due has it: what a full sync's job is keyed on.
+std::string full_sync_due(pqxx::transaction_base& tx, std::int64_t location_id);
 
 struct ApplyResult {
     bool created = false;
@@ -95,6 +111,12 @@ void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, con
 // A poll of these locations succeeded: schedules the next one and clears the error.
 void finish_poll(pqxx::transaction_base& tx, const std::vector<std::int64_t>& location_ids, core::TimePoint now,
                  std::chrono::seconds poll_interval);
+
+// A full sync job of the location starts, whether or not it then finds the
+// location synced. It is due again `next_in` from now whatever becomes of this
+// run, so a run that fails is not retried at every poll, and the due time its
+// job was keyed on is spent.
+void start_full_sync(pqxx::transaction_base& tx, std::int64_t location_id, core::TimePoint now, std::chrono::seconds next_in);
 
 // A full reconciliation succeeded. `detail` holds its numbers.
 void finish_full_sync(pqxx::transaction_base& tx, std::int64_t location_id, const boost::json::object& detail,

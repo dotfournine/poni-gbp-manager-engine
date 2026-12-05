@@ -50,15 +50,15 @@ asio::awaitable<Listing> list_all(gbp::LocalPostReader& reader, std::string acco
 }
 
 // Whether the answer says for certain that Google created nothing (and, for
-// an edit, changed nothing): no request went out because there is no token,
-// or Google answered with one of the statuses it gives before it does
-// anything (a bad request, a token or permission it refuses, an address it
-// does not know, a quota). Every other answer leaves it open: a 5xx whatever
-// its body says, a 408, a 409, a 499, a redirect, a 2xx whose body names no
-// post.
+// an edit, changed nothing): no request went out because there is no token
+// (status 0, whatever kept it from being had), or Google answered with one of
+// the statuses it gives before it does anything (a bad request, a token or
+// permission it refuses, an address it does not know, a quota). Every other
+// answer leaves it open: a 5xx whatever its body says, a 408, a 409, a 499, a
+// redirect, a 2xx whose body names no post.
 bool definitely_refused(const ApiError& error) {
+    if (error.http_status == 0) return true;
     if (error.kind == ApiError::Kind::invalid_response) return false;
-    if (error.http_status == 0) return error.kind == ApiError::Kind::not_configured || error.kind == ApiError::Kind::unauthenticated;
     return error.http_status == 400 || error.http_status == 401 || error.http_status == 403 || error.http_status == 404 ||
            error.http_status == 429;
 }
@@ -106,7 +106,7 @@ asio::awaitable<void> LocalPosts::publish(std::int64_t local_post_id, bool last_
             // No text in the log: ids only.
             log::info("local post sent", {{"local_post_id", local_post_id}, {"google_resource_name", created->name}});
         } else if (refused) {
-            const bool retry = google::worth_retrying(refused->kind) && !last_attempt;
+            const bool retry = google::worth_retrying(*refused) && !last_attempt;
             co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
                 repo::local_post_send_refused(tx, local_post_id, refused->message, retry, now);
             });
@@ -149,7 +149,7 @@ struct Step {
 
 Step from_error(const ApiError& error) {
     if (error.kind == ApiError::Kind::not_found) return {Step::Kind::gone, error.message};
-    const bool again = google::worth_retrying(error.kind) || error.kind == ApiError::Kind::unavailable || error.kind == ApiError::Kind::invalid_response ||
+    const bool again = google::worth_retrying(error) || error.kind == ApiError::Kind::unavailable || error.kind == ApiError::Kind::invalid_response ||
                        error.http_status == 408 || error.http_status >= 500;
     return {again ? Step::Kind::again : Step::Kind::refused, error.message};
 }
@@ -174,8 +174,8 @@ asio::awaitable<PostRead> read_post(gbp::LocalPostReader& reader, gbp::LocalPost
         }
     } catch (const boost::system::system_error& e) {
         out.step = {Step::Kind::again, "network error: " + e.code().message()};
-    } catch (const std::exception& e) {
-        // The outbound client would not send it.
+    } catch (const std::invalid_argument& e) {
+        // The outbound client would not send it. Anything else is no answer of Google's: the job runs again.
         out.step = {Step::Kind::refused, e.what()};
     }
     if (out.step.kind != Step::Kind::gone) co_return out;
@@ -223,8 +223,8 @@ asio::awaitable<void> LocalPosts::remove(std::int64_t local_post_id, bool last_a
             step = result ? Step{Step::Kind::gone, {}} : from_error(result.error());
         } catch (const boost::system::system_error& e) {
             step = {Step::Kind::again, "network error: " + e.code().message()};
-        } catch (const std::exception& e) {
-            // The outbound client would not send it: not an address of a local post.
+        } catch (const std::invalid_argument& e) {
+            // The outbound client would not send it: not an address of a local post. Anything else runs the job again.
             step = {Step::Kind::refused, e.what()};
         }
     }
@@ -378,7 +378,7 @@ asio::awaitable<void> LocalPosts::edit(std::int64_t local_post_id, bool last_att
             });
             if (retry) retry_error = std::format("local post {}: its edit could not be prepared", local_post_id);
         } else if (refused) {
-            const bool retry = google::worth_retrying(refused->kind) && !last_attempt;
+            const bool retry = google::worth_retrying(*refused) && !last_attempt;
             co_await db_.tx([&, now = clock_.now()](pqxx::work& tx) {
                 repo::local_post_edit_not_made(tx, local_post_id, claim.claimed_at, repo::LocalPostEditFailure::refused, refused->message, retry, now);
             });

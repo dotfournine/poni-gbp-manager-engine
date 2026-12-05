@@ -7,7 +7,6 @@
 #include "domain/posting_schedule.hpp"
 #include "http/client.hpp"
 #include "jobs/analysis.hpp"
-#include "jobs/scheduler.hpp"
 
 #include <algorithm>
 #include <format>
@@ -31,6 +30,10 @@ constexpr int kMaxPollPages = 20;
 constexpr int kMaxFullSyncPages = 1000;
 // Reviews missing from a full listing are checked one by one, this many per run.
 constexpr std::size_t kMaxMissingChecks = 100;
+// Full syncs queued or running at once, half the default workers. The queue runs
+// jobs in the order they fell due, so a backlog of them would hold up the poll and
+// every other job; four paging back to back can use most of the reviews API's budget.
+constexpr std::int64_t kMaxOpenFullSyncs = 4;
 constexpr int kPullBatch = 100;
 constexpr int kMaxPullRounds = 5;
 
@@ -178,20 +181,12 @@ asio::awaitable<std::optional<std::string>> Sync::resolve_time_zones(std::vector
 asio::awaitable<void> Sync::poll_reviews() {
     const auto now = clock_.now();
     auto due = co_await db_.tx([now](pqxx::work& tx) {
-        return std::pair{repo::locations_due_for_full_sync(tx, now), repo::locations_due_for_poll(tx, now)};
+        return std::pair{repo::locations_due_for_full_sync(tx, now, kMaxOpenFullSyncs), repo::locations_due_for_poll(tx, now)};
     });
 
-    // One job per location and per interval slot: a job that is still running
-    // or has failed isn't enqueued again until the next slot.
-    const auto slot = std::chrono::duration_cast<std::chrono::seconds>(
-                          slot_start(now, options_.full_sync_interval).time_since_epoch())
-                          .count();
-    for (const auto& location : due.first) {
-        co_await queue_.enqueue({.kind = std::string(kFullSyncKind),
-                                 .payload = boost::json::object{{"location_id", location.id}},
-                                 .run_at = std::nullopt,
-                                 .idempotency_key = std::format("{}@{}", location.id, slot)});
-    }
+    // One job per location and due time: a job still waiting gets no twin, and a
+    // location switched on again is due at a new time. The job moves the due time on.
+    for (const auto& location : due.first) co_await enqueue_full_sync(location.id, location.due);
 
     std::map<std::string, std::vector<repo::SyncLocation>> by_account;
     for (auto& location : due.second) by_account[location.google_account_id].push_back(std::move(location));
@@ -204,7 +199,20 @@ asio::awaitable<void> Sync::poll_reviews() {
     }
 }
 
-asio::awaitable<void> Sync::reviews_changed() { co_await queue_.enqueue({.kind = std::string(kAnalyzePendingKind), .max_attempts = 1}); }
+asio::awaitable<void> Sync::enqueue_full_sync(std::int64_t location_id, std::string due) {
+    co_await queue_.enqueue({.kind = std::string(kFullSyncKind),
+                             .payload = boost::json::object{{"location_id", location_id}},
+                             .run_at = std::nullopt,
+                             .idempotency_key = std::format("{}@{}", location_id, due)});
+}
+
+asio::awaitable<void> Sync::reviews_changed() {
+    // One sweep a minute however many syncs store something, since each scans every pending review; the key
+    // can't meet the scheduler's own "<kind>@<slot start>".
+    const auto minute = std::chrono::floor<std::chrono::minutes>(clock_.now().time_since_epoch()).count();
+    co_await queue_.enqueue(
+        {.kind = std::string(kAnalyzePendingKind), .idempotency_key = std::format("changed@{}", minute), .max_attempts = 1});
+}
 
 asio::awaitable<void> Sync::poll_batch(std::vector<repo::SyncLocation> locations) {
     const auto now = clock_.now();
@@ -256,12 +264,17 @@ asio::awaitable<void> Sync::poll_batch(std::vector<repo::SyncLocation> locations
 }
 
 asio::awaitable<void> Sync::full_sync(std::int64_t location_id) {
-    const auto location = co_await db_.tx([location_id](pqxx::work& tx) { return repo::syncable_location(tx, location_id); });
+    const auto now = clock_.now();
+    const auto location = co_await db_.tx([location_id, now, next = options_.full_sync_interval](pqxx::work& tx) {
+        // The due time this job was keyed on is spent even when the location is not synced now: one lost and
+        // then restored would otherwise stay due under a key already used. Switching on sets its own due time.
+        repo::start_full_sync(tx, location_id, now, next);
+        return repo::syncable_location(tx, location_id);
+    });
     if (!location) {
         log::debug("full review sync skipped: the location is not synced", {{"location_id", location_id}});
         co_return;
     }
-    const auto now = clock_.now();
     const std::vector<repo::SyncLocation> only{*location};
 
     // Failing the job (to have it retried) also shows the error on the status page.
@@ -360,7 +373,8 @@ asio::awaitable<void> Sync::ingest_notification(std::string review_name) {
     }
 
     const auto now = clock_.now();
-    const auto review = co_await reader_.get_review(*name);
+    // The location's own account, never the message's: a late message names an account the location has left.
+    const auto review = co_await reader_.get_review({location->google_account_id, name->location_id, name->review_id});
     if (review) {
         const auto result = co_await db_.tx([&review, location_id = location->id, now](pqxx::work& tx) {
             return repo::apply_review(tx, location_id, *review, repo::kSourceNotification, now);
@@ -372,11 +386,12 @@ asio::awaitable<void> Sync::ingest_notification(std::string review_name) {
         co_return;
     }
     if (review.error().kind == ApiError::Kind::not_found) {
-        // Notified, then gone: deleted by its author or taken down by Google.
-        const bool marked = co_await db_.tx([location_id = location->id, review_id = name->review_id, now](pqxx::work& tx) {
-            return repo::mark_review_removed(tx, location_id, review_id, repo::kSourceNotification, now);
-        });
-        log::info("notified review is gone", {{"location_id", location->id}, {"marked_removed", marked}});
+        // Notified, then not found: gone, or an id is stale. Only the full sync, which first lists the
+        // location's reviews under the same ids, marks a review removed.
+        // Keyed on the due time the poll uses too: a full sync already queued for it gets no twin.
+        auto due = co_await db_.tx([location_id = location->id](pqxx::work& tx) { return repo::full_sync_due(tx, location_id); });
+        co_await enqueue_full_sync(location->id, std::move(due));
+        log::info("notified review not found: full sync queued", {{"location_id", location->id}});
         co_return;
     }
     throw std::runtime_error(std::format("notified review could not be fetched: {}", review.error().message));

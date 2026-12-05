@@ -11,11 +11,13 @@
 //                  list. Catches what the poll can't see (a reply added outside
 //                  the system doesn't move a review's updateTime) and reviews
 //                  that vanished.
-//   notification   a Pub/Sub message names a review; it is fetched and stored.
-//                  A second source: a notification can take 15 minutes.
+//   notification   a Pub/Sub message names a review; it is fetched under the
+//                  location's stored account and stored. A second source: a
+//                  notification can take 15 minutes.
 //
 // A review is marked removed only when Google answers NOT_FOUND for that
-// review (D-037).
+// review (D-037); the sync marks it only after the location's own list loaded
+// without it, so a notification's NOT_FOUND queues a full sync instead.
 #pragma once
 
 #include "connectors/gbp/reader.hpp"
@@ -41,7 +43,7 @@
 namespace poni::jobs {
 
 inline constexpr std::string_view kPollReviewsKind = "reviews.poll";
-inline constexpr std::string_view kFullSyncKind = "reviews.full_sync";
+inline constexpr std::string_view kFullSyncKind = repo::kFullSyncKind;
 inline constexpr std::string_view kIngestNotificationKind = "reviews.ingest_notification";
 inline constexpr std::string_view kPullNotificationsKind = "notifications.pull";
 
@@ -75,7 +77,8 @@ public:
     // Throws when Google can't be read, so the job is retried with backoff.
     boost::asio::awaitable<void> full_sync(std::int64_t location_id);
 
-    // Fetches the review a notification named. A review that is gone is marked removed.
+    // Fetches the review a notification named, under the location's stored account.
+    // NOT_FOUND marks nothing: it queues the location's full sync, which decides.
     boost::asio::awaitable<void> ingest_notification(std::string review_name);
 
     // Pulls waiting notifications, enqueues one ingest job per review
@@ -86,8 +89,13 @@ public:
 
 private:
     // A sync stored a new or changed review: enqueues the pipeline's sweep
-    // (reviews.analyze_pending), so the analysis doesn't wait for its next minute.
+    // (reviews.analyze_pending), so the analysis doesn't wait for its next minute;
+    // at most once a minute, however many syncs store something in it.
     boost::asio::awaitable<void> reviews_changed();
+
+    // Enqueues the location's full sync, keyed on the time it falls due (`due`, as
+    // repo::DueFullSync has it): no second job while one for that time is waiting.
+    boost::asio::awaitable<void> enqueue_full_sync(std::int64_t location_id, std::string due);
 
     // One batch: locations of one account, polled with one call per page.
     boost::asio::awaitable<void> poll_batch(std::vector<repo::SyncLocation> locations);

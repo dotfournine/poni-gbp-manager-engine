@@ -533,6 +533,35 @@ TEST_F(Reports, AnOutageAtGoogleIsRetriedAndThenTheReportIsBuiltWithoutVisibilit
     EXPECT_EQ(data(id).at("reviews").at("new_reviews").as_int64(), 1);
 }
 
+TEST_F(Reports, ANetworkFailureIsRetriedAndThenTheReportIsBuiltWithoutVisibility) {
+    add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
+    performance_.daily_timeouts = repo::kBuildReportAttempts;
+    const auto id = generate(chelsea_);
+    EXPECT_EQ(status(id), "building");
+    for (int attempt = 1; attempt < repo::kBuildReportAttempts; ++attempt) {
+        clock_.advance(2h);
+        run_jobs();
+    }
+    EXPECT_EQ(status(id), "ready");
+    EXPECT_EQ(performance_.daily_calls, repo::kBuildReportAttempts);
+    EXPECT_FALSE(data(id).at("visibility").at("available").as_bool());
+    EXPECT_THAT(html(id), HasSubstr("Google could not be asked for the visibility numbers"));
+}
+
+// A report is built once: keywords that a network failure kept out are waited for, not left out for good.
+TEST_F(Reports, ANetworkFailureWhileReadingSearchKeywordsIsRetried) {
+    add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
+    performance_.keywords["9001"]["2026-10"] = {{"head spa nyc", 400, {}}};
+    performance_.keyword_timeouts = 1;
+    const auto id = generate(chelsea_);
+    EXPECT_EQ(status(id), "building");
+    clock_.advance(2h);
+    run_jobs();
+    EXPECT_EQ(status(id), "ready");
+    EXPECT_EQ(data(id).at("keywords").at("month").as_string(), "2026-10");
+    EXPECT_THAT(html(id), HasSubstr("head spa nyc"));
+}
+
 TEST_F(Reports, AnAccountThatIsNotConnectedDoesNotStopAReportAndIsNotRetried) {
     add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
     performance_.failures.push_back({google::ApiError::Kind::not_configured, 0, "no GBP account is connected"});
@@ -945,6 +974,24 @@ TEST_F(Reports, AReportWhoseJobIsGoneDoesNotStayBuildingForEver) {
     EXPECT_THAT(std::string(failed.at("error").as_string()), HasSubstr("did not finish"));
 }
 
+TEST_F(Reports, AReportWaitingInTheQueueForItsJobIsNotFailed) {
+    // Many schedules at one hour behind a slow model: a build can wait in the queue for over an hour.
+    const auto started = [&](std::int64_t location) {
+        const auto response = post(std::format("/api/locations/{}/reports", location),
+                                   R"({"period_start": "2026-10-01", "period_end": "2026-10-31"})");
+        return json(response).at("id").as_int64();
+    };
+    const auto waiting = started(chelsea_);
+    const auto lost = started(uptown_);
+    exec(std::format("DELETE FROM jobs WHERE kind = 'reports.build' AND (payload->>'report_id')::bigint = {}", lost));
+    clock_.advance(2h);
+    await(reporter_->start_due());
+    EXPECT_EQ(status(lost), "failed");
+    EXPECT_EQ(status(waiting), "building");
+    run_jobs();
+    EXPECT_EQ(status(waiting), "ready");
+}
+
 // ---- sending (D-104) ----------------------------------------------------------------
 
 TEST_F(Reports, OnlyAReadyReportIsSent) {
@@ -1057,7 +1104,8 @@ TEST_F(Reports, AReportIsSentToEachRecipientOfItsLocationApart) {
     EXPECT_EQ(channel_.sent[0].recipient, "manager@spa.example");
     EXPECT_EQ(channel_.sent[1].recipient, "owner@spa.example");
     for (const auto& message : channel_.sent) {
-        EXPECT_EQ(message.subject, "Your Google reviews and visibility report, October 1 to 31, 2026");
+        EXPECT_EQ(message.subject, "Your Google reviews and visibility report for LU DREAM SPA - Chelsea, October 1 to 31, 2026");
+        EXPECT_THAT(message.body, testing::StartsWith("Your Google reviews and visibility report for LU DREAM SPA - Chelsea, October 1 to 31, 2026, is ready.\n"));
         EXPECT_THAT(message.body, HasSubstr(url));
         EXPECT_THAT(message.body, HasSubstr("New reviews: 1"));
         // The business is not sent to the dashboard, and no review text or reviewer's name is in an email.

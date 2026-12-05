@@ -34,6 +34,8 @@ protected:
     google::CredentialsLoader loader() {
         return [this]() -> boost::asio::awaitable<google::Result<google::OAuthCredentials>> {
             ++loads_;
+            // The engine's own failure, as of a database that can't be read.
+            if (load_throws_) throw std::runtime_error("ERROR: relation \"oauth_credentials\" does not exist");
             if (!credentials_) co_return std::unexpected(google::not_configured("no token stored"));
             co_return *credentials_;
         };
@@ -50,6 +52,7 @@ protected:
 
     std::optional<google::OAuthCredentials> credentials_{{"client-id", "client-secret", "refresh-token"}};
     int loads_ = 0;
+    bool load_throws_ = false;
     google::CachedTokenSource tokens_;
     google::Api api_{http_, tokens_, limiter_};
     gbp::HttpReader reader_;
@@ -221,7 +224,7 @@ TEST_F(Connectors, ATokenThatCouldNotBeHadIsNeverNotFound) {
     const auto review = await(reader_.get_review({"1", "2", "3"}));
     ASSERT_FALSE(review);
     EXPECT_EQ(review.error().kind, ApiError::Kind::not_configured);
-    EXPECT_EQ(review.error().http_status, 404u);
+    EXPECT_EQ(review.error().http_status, 0u) << "the API was not asked";
     EXPECT_TRUE(api_requests().empty());
 }
 
@@ -359,13 +362,13 @@ TEST_F(Connectors, GooglesStatusIsPassedOnAsItIs) {
     EXPECT_EQ(no_token.error().kind, ApiError::Kind::not_configured);
     EXPECT_EQ(no_token.error().http_status, 0u);
     EXPECT_EQ(http_.requests.size(), sent);
-    // ... and with the token endpoint's status where Google refused the refresh token.
+    // ... also where Google refused the refresh token: the token endpoint's status is not the API's.
     credentials_ = google::OAuthCredentials{"client-id", "client-secret", "revoked"};
     http_.reply(400, R"({"error": "invalid_grant", "error_description": "Token has been expired or revoked."})");
     const auto revoked = await(google::send(api_, gbp::kReviewsApi, a_create()));
     ASSERT_FALSE(revoked);
     EXPECT_EQ(revoked.error().kind, ApiError::Kind::unauthenticated);
-    EXPECT_EQ(revoked.error().http_status, 400u);
+    EXPECT_EQ(revoked.error().http_status, 0u);
     EXPECT_EQ(http_.requests.size(), sent + 1) << "only the token request went out";
 }
 
@@ -376,10 +379,43 @@ TEST_F(Connectors, ATransportFailureThrowsAndIsNeverAnOrdinaryError) {
     http_.fail();
     EXPECT_THROW(await(google::fetch_json(api_, gbp::kReviewsApi, a_create())), boost::system::system_error);
     EXPECT_EQ(http_.requests.size(), 3u) << "each went out once and was not repeated";
-    // The same for a token that can't be fetched: no answer is not "no token".
-    tokens_.invalidate();
-    http_.fail();
+    // An answer without an HTTP status is none: status 0 says that nothing went out.
+    http_.reply(0, "");
     EXPECT_THROW(await(google::send(api_, gbp::kReviewsApi, a_create())), boost::system::system_error);
+}
+
+// Whatever kept the token from being had, the request did not go out: an error with status 0, never a throw and
+// never the token endpoint's status, so that jobs/posting.cpp and jobs/local_posts.cpp may try a write again.
+TEST_F(Connectors, ATokenThatCouldNotBeHadIsStatus0AndNothingWentOut) {
+    const auto creates = [&] { return std::ranges::count_if(http_.requests, [](const auto& r) { return http::is_gbp_host(r.url); }); };
+    const auto no_token = [&](ApiError::Kind kind) {
+        const auto answer = await(google::send(api_, gbp::kReviewsApi, a_create()));
+        ASSERT_FALSE(answer);
+        EXPECT_EQ(answer.error().kind, kind);
+        EXPECT_EQ(answer.error().http_status, 0u);
+    };
+    http_.reply(503, "{}");
+    no_token(ApiError::Kind::unavailable);
+    http_.fail();
+    no_token(ApiError::Kind::unavailable);
+    http_.reply(200, "<html>proxy</html>");
+    no_token(ApiError::Kind::invalid_response);
+    EXPECT_EQ(creates(), 0);
+
+    // After a first 401 Google did nothing, so a refresh that fails then is the same.
+    http_.reply(200, std::string(kTokenOk));
+    http_.reply(401, "{}");
+    http_.fail();
+    no_token(ApiError::Kind::unavailable);
+    EXPECT_EQ(creates(), 1);
+
+    // The engine's own failure: its words are for the log, not for an error a person reads.
+    load_throws_ = true;
+    const auto own = await(google::send(api_, gbp::kReviewsApi, a_create()));
+    ASSERT_FALSE(own);
+    EXPECT_EQ(own.error().http_status, 0u);
+    EXPECT_EQ(own.error().message.find("relation"), std::string::npos) << own.error().message;
+    EXPECT_EQ(creates(), 1);
 }
 
 TEST_F(Connectors, AValidationErrorCarriesGooglesFieldDetailsForEveryApi) {

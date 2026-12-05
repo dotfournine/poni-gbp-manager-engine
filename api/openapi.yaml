@@ -298,6 +298,9 @@ paths:
         is checked before anything else. Over it, the dashboard's callback,
         and one without the attempt's cookie, answer 429; the app's is sent
         back to the app with `too_many_attempts`, and nothing is written.
+        The same answer, with a `Retry-After` of a few seconds, goes to a
+        callback that would wait longer than that for its turn at Google
+        behind other sign-ins: it is refused rather than queued.
 
         One case cannot reach the app: when the browser sheet lost the
         cookie of the attempt, the engine does not know whose attempt it
@@ -333,8 +336,9 @@ paths:
           $ref: "#/components/responses/TooManyAttempts"
           description: >-
             Over the attempt limit (`too_many_attempts`): the dashboard's
-            callback, or one without the attempt's cookie. The app's callback
-            is redirected instead.
+            callback, or one without the attempt's cookie; also the
+            dashboard's callback while too many sign-ins wait for Google. The
+            app's callback is redirected instead.
 
   /api/connections/{account}/start:
     parameters:
@@ -6872,9 +6876,10 @@ components:
         is the type of a report's delivery rows only, and no rule has it
         (D-111): the report's email to the recipients of the location's
         report schedules, subject `Your Google reviews and visibility
-        report, <period>`. Email only. Its deliveries are written by a send
-        of a report, one per address, already `sent` or `failed`, with
-        `report_id` and `requested_by`. It carries the location's id.
+        report for <location title>, <period>`. Email only. Its deliveries
+        are written by a send of a report, one per address, already `sent`
+        or `failed`, with `report_id` and `requested_by`. It carries the
+        location's id.
 
         `system_problem`: something the engine cannot put right by itself.
         These are all of them, with the subject as a person reads it (what

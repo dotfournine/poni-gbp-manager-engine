@@ -56,11 +56,11 @@ struct PostHelpCounts {
 };
 
 // Counted as MentionCounter counts. `industry` may be absent: then a topic
-// is shown by its id and no item type is a person.
+// is shown by its id and no item is counted.
 PostHelpCounts count_post_help(const std::vector<HelpReview>& reviews, const IndustryRules* industry);
 
 // The reviews as the model gets them: at most kPostHelpMaxReviews, the text
-// cut, and no item of a person type.
+// cut, and only items of the industry's current types that are not people.
 std::vector<HelpReview> reviews_for_model(const std::vector<HelpReview>& reviews, const IndustryRules* industry);
 
 // A post the profile has, so the model does not repeat it. Its text may have

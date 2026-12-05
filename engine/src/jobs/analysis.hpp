@@ -126,8 +126,9 @@ private:
     // failing, and schedules the auto reply or tells people that a draft
     // waits. False, and nothing stored, if the review changed or was replied
     // to while the draft was written.
+    // `written_with`: the fingerprint of the configuration that made the analysis and the draft, empty if unknown.
     boost::asio::awaitable<bool> store_own_draft(const repo::ReviewContext& context, const domain::Analysis& analysis,
-                                                 const repo::NewDraft& draft);
+                                                 const repo::NewDraft& draft, const std::string& written_with);
 
     // Stores the draft a person asked for in place of the one they looked
     // at, audited as theirs. Nothing if that draft or its review changed

@@ -4,7 +4,6 @@
 #include "db/repo_posting.hpp"
 
 #include "core/log.hpp"
-#include "core/text.hpp"
 #include "db/repo_analysis.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_escalations.hpp"
@@ -43,8 +42,6 @@ double random_roll() {
     static std::mt19937_64 engine{std::random_device{}()};
     return std::uniform_real_distribution<double>(0.0, 1.0)(engine);
 }
-
-bool review_has_text(const repo::ReviewContext& context) { return !text::trim(context.text).empty(); }
 
 // What a failed model call means for the pipeline: stop and retry the job
 // later, or go on without an answer. A wrong key or address is never a
@@ -184,7 +181,7 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
         co_return;
     }
     const auto& setup = *context.setup;
-    const bool has_text = review_has_text(context);
+    const bool has_text = context.has_text();
 
     // ---- 1. analysis -------------------------------------------------------------
     domain::Analysis analysis;
@@ -265,7 +262,10 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
     }
     // The pipeline's own draft always comes: empty on the last attempt, if the model gave nothing.
     const auto draft = co_await compose_draft(context, analysis, analysis_id, last_attempt, nullptr);
-    const bool stored = co_await store_own_draft(context, analysis, draft.value());
+    // A reused analysis was made under a configuration nobody recorded, which may not be the one in force: no
+    // go-live pass is known to cover it, so its draft is not the policy's to post (D-074 point 2).
+    const std::string written_with = reuse ? std::string() : setup.fingerprint.hash;
+    const bool stored = co_await store_own_draft(context, analysis, draft.value(), written_with);
     if (!stored) skip("the review changed or was replied to while its draft was written");
 }
 
@@ -310,7 +310,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
     const auto review_id = context.review_id;
     const auto& setup = *context.setup;
     const auto& settings = setup.settings;
-    const bool has_text = review_has_text(context);
+    const bool has_text = context.has_text();
 
     const auto plan = domain::plan_draft(analysis, context.stars, has_text, settings);
     auto input = domain::generator_input(setup.business_name, settings, context.stars, context.text, plan);
@@ -371,7 +371,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
 }
 
 asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext& context, const domain::Analysis& analysis,
-                                                      const repo::NewDraft& draft) {
+                                                      const repo::NewDraft& draft, const std::string& written_with) {
     const auto& setup = *context.setup;
     // The words of the "approval needed" message. The review and the draft are in the body only.
     const auto& place = setup.location_title;
@@ -400,7 +400,7 @@ asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext&
         // for a person as before.
         bool scheduled = false;
         if (draft.outcome.route == domain::kRouteAutoReply) {
-            scheduled = repo::schedule_auto_reply(tx, *id, now, roll);
+            scheduled = repo::schedule_auto_reply(tx, *id, written_with, now, roll);
         }
         // A draft that waits for a person says so. An escalated review
         // already raised its own alert.

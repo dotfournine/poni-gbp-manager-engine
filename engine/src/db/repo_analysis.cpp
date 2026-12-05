@@ -1,5 +1,6 @@
 #include "db/repo_analysis.hpp"
 
+#include "core/text.hpp"
 #include "db/database.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_posting.hpp"
@@ -25,12 +26,16 @@ std::string to_json_text(const T& value) {
     return boost::json::serialize(boost::json::value_from(value));
 }
 
+// The drafts that settle a review's version: nothing new is drafted for a version that has one.
+constexpr std::string_view kDraftsSettling = "('draft', 'scheduled', 'approved', 'posting', 'posted', 'published', 'rejected')";
+
 // Which reviews the pipeline works on, and which of them still need work:
 // those of a location a person switched on (D-102). A location may set the
 // day its analysis starts from; older reviews are left alone unless staff
 // ask for one by hand.
 // `a` is the newest analysis of the review's current version.
-constexpr std::string_view kPendingFrom = R"sql(
+std::string pending_from() {
+    return std::format(R"sql(
       FROM reviews r
       JOIN locations l ON l.id = r.location_id
       LEFT JOIN LATERAL (SELECT x.id, x.severity_flags, x.language FROM review_analyses x
@@ -46,11 +51,13 @@ constexpr std::string_view kPendingFrom = R"sql(
             OR (r.reply_text IS NULL AND r.ignored_at IS NULL AND a.language <> 'none'
                 AND NOT EXISTS (SELECT 1 FROM reply_drafts d
                                  WHERE d.review_id = r.id AND d.review_updated_at = r.google_updated_at
-                                   AND d.status IN ('draft', 'scheduled', 'approved', 'posting', 'posted', 'published', 'rejected')))
+                                   AND d.status IN {}))
             -- Flagged, unanswered, and no escalation yet: analyzed before
             -- escalations existed, or the job died before opening one.
             OR (r.reply_text IS NULL AND jsonb_array_length(a.severity_flags) > 0
-                AND NOT EXISTS (SELECT 1 FROM escalations e WHERE e.review_id = r.id))))sql";
+                AND NOT EXISTS (SELECT 1 FROM escalations e WHERE e.review_id = r.id))))sql",
+                       kDraftsSettling);
+}
 
 // A draft on its way: scheduled, approved or sent. It stands, and nothing replaces it.
 constexpr std::string_view kDraftsInFlight = "('scheduled', 'approved', 'posting', 'posted')";
@@ -114,7 +121,7 @@ std::vector<PendingReview> pending_reviews(pqxx::transaction_base& tx, std::int6
                     "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = $2 AND j.status IN ('queued', 'running') "
                     "                 AND (j.payload->>'review_id')::bigint = r.id) "
                     "ORDER BY (r.reply_text IS NULL) DESC, r.google_created_at DESC, r.id DESC LIMIT $1",
-                    iso("r.google_updated_at"), kPendingFrom),
+                    iso("r.google_updated_at"), pending_from()),
         pqxx::params{limit, std::string(kAnalyzeReviewKind)});
 }
 
@@ -154,16 +161,17 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
         pqxx::params{review_id});
     // By review version, not by analysis: a draft a person rejected, or one
     // that is published, settles this version as much as a waiting one does
-    // (the statuses of kPendingFrom).
+    // (kDraftsSettling).
     const auto drafts = tx.exec(std::format("SELECT count(*) > 0, count(*) FILTER (WHERE d.status IN {}) > 0 "
                                             "FROM reply_drafts d JOIN reviews r ON r.id = d.review_id "
                                             "WHERE d.review_id = $1 AND d.review_updated_at = r.google_updated_at "
-                                            "AND d.status IN ('draft', 'scheduled', 'approved', 'posting', 'posted', 'published', 'rejected')",
-                                            kDraftsInFlight),
+                                            "AND d.status IN {}",
+                                            kDraftsInFlight, kDraftsSettling),
                                 pqxx::params{review_id})
                             .one_row();
     context.has_live_draft = drafts[0].as<bool>();
     context.draft_in_flight = drafts[1].as<bool>();
+    if (context.has_text()) return context;
     for (const auto& reply : tx.exec(
              "SELECT d.text FROM reply_drafts d JOIN reviews r ON r.id = d.review_id "
              "WHERE r.location_id = $1 AND d.mode = 'rating_only' AND d.generation_ok AND d.review_id <> $2 "
@@ -173,6 +181,8 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
     }
     return context;
 }
+
+bool ReviewContext::has_text() const { return !text::trim(text).empty(); }
 
 bool review_is_current(pqxx::transaction_base& tx, std::int64_t review_id, const std::string& google_updated_at) {
     const auto rows = tx.exec(std::format("SELECT {} FROM reviews WHERE id = $1 AND removed_at IS NULL FOR UPDATE", iso("google_updated_at")),
@@ -387,7 +397,7 @@ model::AiStatus ai_status(pqxx::transaction_base& tx) {
                (SELECT count(*) FROM reviews r WHERE r.removed_at IS NULL AND EXISTS
                  (SELECT 1 FROM review_analyses a WHERE a.review_id = r.id AND a.review_updated_at = r.google_updated_at)) AS analyzed_reviews
           FROM ai_settings s)sql",
-                    kPendingFrom),
+                    pending_from()),
         pqxx::params{}, db::FilledLater{"llm_configured", "providers", "last_ok_at", "last_error", "last_error_at"});
     const auto health = integration(tx, kLlmStatus);
     status.last_ok_at = health.last_ok_at;

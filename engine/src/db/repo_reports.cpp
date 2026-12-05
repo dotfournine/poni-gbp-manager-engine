@@ -214,7 +214,7 @@ std::optional<ReportWork> load_report_work(pqxx::transaction_base& tx, std::int6
         if (const auto rules = industry_rules(tx, *industry)) {
             for (const auto& topic : rules->topics) input.topic_labels[topic.id] = topic.label;
             for (const auto& type : rules->item_types) {
-                if (type.is_person()) input.person_item_types.insert(type.id);
+                (type.is_person() ? input.person_item_types : input.item_types).insert(type.id);
             }
         }
     }
@@ -374,7 +374,7 @@ Result<ReportMail> prepare_report_send(pqxx::transaction_base& tx, std::int64_t 
     const auto data = boost::json::value_to<domain::ReportData>(boost::json::parse(row[4].as<std::string>()));
     return ReportMail{.location_id = location_id,
                       .recipients = std::move(recipients),
-                      .subject = std::format("Your Google reviews and visibility report, {}", domain::period_label(data.period_start, data.period_end)),
+                      .subject = domain::report_email_subject(data),
                       .body = domain::render_report_email(data, std::string(link_base) + row[3].as<std::string>())};
 }
 
@@ -613,8 +613,10 @@ Result<model::ReportSettings> replace_report_settings(pqxx::transaction_base& tx
 int fail_stalled_reports(pqxx::transaction_base& tx, core::TimePoint now) {
     return static_cast<int>(
         tx.exec("UPDATE reports SET status = 'failed', error = 'The job that builds this report did not finish.', "
-                "updated_at = $1::timestamptz WHERE status = 'building' AND created_at < $2::timestamptz RETURNING id",
-                pqxx::params{to_timestamptz(now), to_timestamptz(now - kReportStalledAfter)})
+                "updated_at = $1::timestamptz WHERE status = 'building' AND created_at < $2::timestamptz "
+                "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = $3 AND j.status IN ('queued', 'running') "
+                "                 AND (j.payload->>'report_id')::bigint = reports.id) RETURNING id",
+                pqxx::params{to_timestamptz(now), to_timestamptz(now - kReportStalledAfter), std::string(kBuildReportKind)})
             .size());
 }
 

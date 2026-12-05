@@ -29,17 +29,31 @@ RateLimiter::Bucket& RateLimiter::bucket(std::string_view api) {
 // Generic cell rate algorithm: `next` is when the following request would be
 // due if all went out at the steady rate; a request may run up to `tolerance`
 // ahead of that.
-microseconds RateLimiter::reserve(std::string_view api) {
+std::optional<microseconds> RateLimiter::try_reserve(std::string_view api, microseconds max_wait) {
     auto& b = bucket(api);
     const auto now = clock_.now();
     const auto allowed_at = b.next - b.tolerance;
     const auto wait = std::max(microseconds::zero(), std::chrono::duration_cast<microseconds>(allowed_at - now));
+    if (wait > max_wait) return std::nullopt;
     b.next = std::max(b.next, now) + b.interval;
     return wait;
 }
 
+microseconds RateLimiter::reserve(std::string_view api) { return *try_reserve(api, microseconds::max()); }
+
 boost::asio::awaitable<void> RateLimiter::acquire(std::string_view api) {
     const auto wait = reserve(api);
+    co_await sleep(wait);
+}
+
+boost::asio::awaitable<bool> RateLimiter::try_acquire(std::string_view api, microseconds max_wait) {
+    const auto wait = try_reserve(api, max_wait);
+    if (!wait) co_return false;
+    co_await sleep(*wait);
+    co_return true;
+}
+
+boost::asio::awaitable<void> RateLimiter::sleep(microseconds wait) {
     if (wait <= microseconds::zero()) co_return;
     boost::asio::steady_timer timer(ex_);
     timer.expires_after(wait);

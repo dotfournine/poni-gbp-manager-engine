@@ -97,8 +97,8 @@ Only enabled locations are synced (D-102): a location is switched on by a person
 
 - **Discover:** accounts and locations every 15 minutes. A new location's time zone is read once from Google Places by its place id before the location is stored, and never changes (D-109); a location not on Google Maps yet is added when it is, and the status page says so.
 - **Poll:** every minute (`PONI_REVIEW_POLL_TICK_S`), the locations whose poll is due (every 2 minutes by default, one engine-wide setting, `PONI_REVIEW_POLL_INTERVAL_S`, D-037 point 5), one `batchGetReviews` per account, newest first, stopping at a page with nothing new.
-- **Full reconciliation:** on switching a location on, then hourly, every review listed and compared; it finds outside replies, which do not change a review's update time. Only `NOT_FOUND` for a review marks it removed.
-- **Notifications** (Pub/Sub, every 30 seconds) name a review, fetched and stored the same way.
+- **Full reconciliation:** on switching a location on, then an hour after each run began, whether it succeeded or failed, every review listed and compared (one job per location and due time, at most four queued or running at once, a location never fully synced first, then the one synced longest ago); it finds outside replies, which do not change a review's update time. Only `NOT_FOUND` for a review marks it removed.
+- **Notifications** (Pub/Sub, every 30 seconds) name a review, fetched under the location's stored account and stored the same way. A `NOT_FOUND` marks nothing: it queues the location's full reconciliation, which decides (D-037 point 3).
 
 ### 4.3 Reports
 

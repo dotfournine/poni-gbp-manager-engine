@@ -133,6 +133,25 @@ TEST_F(SyncTest, AMovedLocationKeepsItsRowAndRebindsTheAccount) {
     EXPECT_EQ(count("audit_log WHERE action = 'location.account_changed'"), 2);
 }
 
+TEST_F(SyncTest, ALocationListedUnderTwoAccountsIsAppliedOnceAndKeepsItsAccount) {
+    const auto spa = gbp_.locations.front();
+    const auto apply = [&](const std::vector<repo::SeenLocation>& seen) {
+        pqxx::work tx{conn()};
+        const auto outcome = repo::apply_discovery(tx, seen, {}, clock_.now());
+        tx.commit();
+        return outcome.seen;
+    };
+    // New: under the first account listed.
+    EXPECT_EQ(apply({{"111", spa, "America/New_York"}, {"222", spa, "America/New_York"}}), 1);
+    // Known: under the account it has, wherever that is listed, run after run.
+    for (int run = 0; run < 2; ++run) {
+        clock_.advance(15min);
+        EXPECT_EQ(apply({{"222", spa}, {"111", spa}}), 1);
+    }
+    EXPECT_EQ(count("locations WHERE google_account_id = '111'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'location.account_changed'"), 0);
+}
+
 // ---- a new location's time zone (D-109) -------------------------------------------
 
 TEST_F(SyncTest, ANewLocationGetsItsZoneFromPlacesAndAKnownOneAsksNothing) {
@@ -337,9 +356,82 @@ TEST_F(SyncTest, SwitchingALocationOnQueuesOneFullSyncAndPollingWaitsForIt) {
 
     await(sync_->poll_reviews());
     await(sync_->poll_reviews());
-    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "one job per location and slot";
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "one job per location and due time";
+    clock_.advance(1h);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "a job still waiting when the hour turns gets no twin";
     EXPECT_EQ(gbp_.batch_calls, 0) << "a location is polled only after its first full sync";
     EXPECT_EQ(count("reviews"), 0);
+}
+
+TEST_F(SyncTest, ALocationSwitchedOnAgainWithinTheHourIsFullySyncedAgain) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    const auto spa = enabled_spa();
+    await(sync_->poll_reviews());
+    run_jobs(registry);
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'succeeded'"), 1);
+
+    switch_location(spa, false);
+    clock_.advance(10min);
+    switch_location(spa, true);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1) << "switching on starts a full sync (D-037 point 2)";
+}
+
+// A failure moves the due time on as a success does: not retried at every poll, and not stuck behind its spent key.
+TEST_F(SyncTest, AFullSyncThatFailedForGoodIsDueAgainAnIntervalLater) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    const auto spa = enabled_spa();
+    gbp_.fail_list = ApiError{ApiError::Kind::unavailable, 503, "HTTP 503"};
+    await(sync_->poll_reviews());
+    exec("UPDATE jobs SET max_attempts = 1");  // fails for good at its first attempt
+    run_jobs(registry);
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'failed'"), 1);
+    EXPECT_EQ(count(std::format("locations WHERE id = {} AND next_full_sync_at = '{}'::timestamptz", spa, db::to_timestamptz(clock_.now() + 1h))), 1);
+
+    clock_.advance(59min);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1) << "not due yet";
+    clock_.advance(1min);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
+}
+
+// A job that finds its location lost still spends the due time it was keyed on: once the location is back,
+// it is due again under a key of its own, not stuck behind the spent one (nor holding one of the open places).
+TEST_F(SyncTest, AFullSyncSkippedWhileItsLocationWasLostIsDueAgainOnceItIsBack) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    const auto spa = enabled_spa();
+    await(sync_->poll_reviews());
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
+    exec(std::format("UPDATE locations SET access_status = 'lost' WHERE id = {}", spa));
+    run_jobs(registry);
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'succeeded'"), 1) << "skipped";
+    exec(std::format("UPDATE locations SET access_status = 'active' WHERE id = {}", spa));
+
+    clock_.advance(1h);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
+}
+
+TEST_F(SyncTest, AtMostFourFullSyncsAreQueuedOrRunningAtOnce) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    for (const auto* id : {"9003", "9004", "9005"}) gbp_.add_location(id, id);
+    await(sync_->discover_locations());
+    for (const auto* id : {"9001", "9002", "9003", "9004", "9005"}) switch_location(location_id(id), true);
+
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 4);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 4);
+
+    run_jobs(registry);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1) << "the fifth, once there is room";
 }
 
 TEST_F(SyncTest, FullSyncStoresEveryReviewAcrossPages) {
@@ -643,18 +735,52 @@ TEST_F(SyncTest, ANotifiedReviewIsFetchedAndStored) {
     EXPECT_THAT(events("fresh"), testing::ElementsAre("discovered:notification"));
 }
 
-TEST_F(SyncTest, ANotifiedReviewThatIsGoneIsMarkedRemoved) {
+TEST_F(SyncTest, ANotifiedReviewIsReadUnderTheLocationsStoredAccount) {
+    const auto spa = enabled_spa();
+    seed_reviews(1);
+    await(sync_->full_sync(spa));
+    gbp_.account_id = "222";  // the location moved; a late message still names the account it left
+    await(sync_->discover_locations());
+
+    await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
+    EXPECT_EQ(gbp_.last_get_account, "222");
+}
+
+TEST_F(SyncTest, ANotifiedReviewThatIsNotFoundMarksNothingAndQueuesOneFullSync) {
     const auto spa = enabled_spa();
     seed_reviews(2);
     await(sync_->full_sync(spa));
+    // A post whose outcome is unknown: while it is open, nothing posts to r1 again.
+    const auto r1 = value<std::int64_t>("SELECT id FROM reviews WHERE google_review_id = 'r1'");
+    const auto analysis = stored(std::format(
+        "INSERT INTO review_analyses (review_id, review_updated_at, status, language, script, sentiment, contains_complaint, "
+        "manipulation_suspected, industry_key, prompt_version, created_at) "
+        "VALUES ({}, now(), 'ok', 'en', 'Latn', 'positive', false, false, 'wellness', 'test', now()) RETURNING id",
+        r1));
+    const auto draft = stored(std::format(
+        "INSERT INTO reply_drafts (review_id, analysis_id, review_updated_at, route, mode, text, generated_text, language, "
+        "generation_ok, model, prompt_version, inputs, created_at, updated_at) VALUES ({}, {}, now(), 'approval_queue', "
+        "'positive', 'Thank you.', 'Thank you.', 'en', true, 'test', 'test', '{{}}', now(), now()) RETURNING id",
+        r1, analysis));
+    exec(std::format("INSERT INTO reply_posts (review_id, draft_id, text, policy_version, status, started_at, updated_at) "
+                     "VALUES ({}, {}, 'Thank you.', 'test', 'posting', now(), now())",
+                     r1, draft));
     gbp_.remove(std::string(kSpa), "r1");
 
     await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
-    EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync", "removed:notification"));
+    await(sync_->ingest_notification("accounts/111/locations/9001/reviews/r1"));
+    EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync")) << "a NOT_FOUND alone proves nothing";
+    EXPECT_EQ(count("reply_posts WHERE status = 'posting'"), 1);
+    EXPECT_EQ(count(std::format("jobs WHERE kind = 'reviews.full_sync' AND (payload->>'location_id')::bigint = {}", spa)), 1);
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync'"), 1);
 
     // Notified and gone before we ever saw it: nothing to store, and not an error.
     await(sync_->ingest_notification("accounts/111/locations/9001/reviews/never-seen"));
     EXPECT_EQ(count("reviews"), 2);
+
+    // The full sync lists the location's reviews first, and decides.
+    await(sync_->full_sync(spa));
+    EXPECT_THAT(events("r1"), testing::ElementsAre("discovered:full_sync", "removed:full_sync"));
 }
 
 TEST_F(SyncTest, NotificationsForOtherLocationsOrWithBadNamesAreIgnored) {
@@ -692,6 +818,24 @@ TEST_F(SyncTest, PullingNotificationsEnqueuesEachReviewOnceAndAcknowledges) {
     subscriber.publish("m1", R"({"type": "NEW_REVIEW", "review": "accounts/111/locations/9001/reviews/n1"})");
     await(sync_->pull_notifications(subscriber));
     EXPECT_EQ(count("jobs WHERE kind = 'reviews.ingest_notification'"), 2);
+}
+
+// Each sweep scans every pending review, so the syncs of one minute wake it once, whichever sync stored something.
+TEST_F(SyncTest, WhatTheSyncsOfOneMinuteStoreWakesTheSweepOnce) {
+    const auto spa = enabled_spa();
+    const auto notify = [&](const std::string& id) {
+        gbp_.put(make_review(kAccount, kSpa, id, "FIVE", "Lovely", "2026-11-10T11:59:00Z", "2026-11-10T11:59:00Z"));
+        await(sync_->ingest_notification("accounts/111/locations/9001/reviews/" + id));
+    };
+    seed_reviews(1);
+    await(sync_->full_sync(spa));
+    notify("n1");
+    notify("n2");
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.analyze_pending'"), 1);
+
+    clock_.advance(1min);
+    notify("n3");
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.analyze_pending'"), 2);
 }
 
 TEST_F(SyncTest, AFailedPullShowsOnTheStatusAndDoesNotThrow) {

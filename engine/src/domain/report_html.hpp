@@ -35,4 +35,8 @@ inline constexpr std::string_view kReportPageContentType = "text/html; charset=u
 // The plain-text email that goes with a report: headline numbers and the link.
 std::string render_report_email(const ReportData& data, std::string_view link);
 
+// The email's subject, which names the location and the period on one line: a client with several locations gets one
+// email for each.
+std::string report_email_subject(const ReportData& data);
+
 }  // namespace poni::domain

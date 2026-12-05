@@ -42,19 +42,22 @@ std::string encoded_words(std::string_view text) {
 
 // The sending mailbox's tokens, remembering whether the last one could be
 // had: google::send returns the token source's error (its not_found, a token
-// endpoint's 404, as not_configured), and a message to a person should say
-// that it was the token.
+// endpoint's 404, as not_configured, and with status 0), and a message to a
+// person should say that it was the token.
 struct WatchedTokens final : google::TokenSource {
     explicit WatchedTokens(google::TokenSource& inner) : inner(inner) {}
     asio::awaitable<google::Result<std::string>> access_token() override {
         auto token = co_await inner.access_token();
         failed = !token;
+        unconnected = !token && token.error().kind == ApiError::Kind::not_configured;
         co_return token;
     }
     void invalidate() override { inner.invalidate(); }
 
     google::TokenSource& inner;
     bool failed = false;
+    // The token source's own not_configured, before any token endpoint was asked: no mailbox connected.
+    bool unconnected = false;
 };
 
 }  // namespace
@@ -102,7 +105,7 @@ asio::awaitable<std::expected<void, SendError>> GmailChannel::send(Message messa
         if (error.kind == ApiError::Kind::rate_limited || error.kind == ApiError::Kind::unavailable) failure.kind = Kind::transient;
         // No mailbox connected is a token source's not_configured that had no answer from a token endpoint: a 404 of
         // one comes back as not_configured too, and stays the token's failure.
-        if (tokens.failed && error.kind == ApiError::Kind::not_configured && error.http_status == 0) {
+        if (tokens.unconnected && error.kind == ApiError::Kind::not_configured) {
             failure = SendError{Kind::not_configured, error.message};
         }
         co_return std::unexpected(std::move(failure));

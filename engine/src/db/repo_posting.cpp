@@ -292,8 +292,10 @@ AutoVerdict no(AutoVerdict verdict, std::string reason, bool by_configuration = 
 // claim, just before the PUT, so that a switch flipped, a pause, an edit or
 // changed settings in between stop the post. The review's own state (still
 // there, unchanged, no reply, no open post) is the claim's business, as for
-// an approved draft.
-AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePoint now, bool at_claim) {
+// an approved draft. `written_with`: the fingerprint of the configuration
+// that wrote the draft (at the claim, the one recorded when it was scheduled).
+AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, std::string_view written_with, core::TimePoint now,
+                         bool at_claim) {
     // One decision at a time per location, so two drafts that arrive together
     // can't both take the last place under the daily cap. Taken after the
     // review's and the draft's locks, the order every caller has them in.
@@ -381,6 +383,9 @@ AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, core
     // 5. The go-live gate, recomputed for the configuration as it is now (D-074, D-126).
     const auto go_live = go_live_gate(tx, verdict.location_id);
     if (!go_live.passed) return no(std::move(verdict), go_live.reason);
+    // The pass is of the configuration in force, so it covers only a draft that configuration wrote.
+    if (written_with.empty()) return no(std::move(verdict), "This draft was written from an analysis made earlier, which no go-live pass is known to cover.");
+    if (go_live.fingerprint != written_with) return no(std::move(verdict), "The location's configuration changed after this draft was written.");
 
     // 6. Timing.
     const auto timing = domain::posting_timing(settings->reply);
@@ -453,8 +458,9 @@ void stop_auto_reply(pqxx::transaction_base& tx, std::int64_t draft_id, std::int
 
 }  // namespace
 
-bool schedule_auto_reply(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePoint now, double roll) {
-    const auto verdict = auto_verdict(tx, draft_id, now, false);
+bool schedule_auto_reply(pqxx::transaction_base& tx, std::int64_t draft_id, const std::string& written_with, core::TimePoint now,
+                         double roll) {
+    const auto verdict = auto_verdict(tx, draft_id, written_with, now, false);
     if (!verdict.ok) {
         if (verdict.by_configuration) return false;
         // The queue says why a draft the policy would have posted is waiting.
@@ -573,16 +579,20 @@ Claim claim_post(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePo
         return {.outcome = Outcome::stopped, .detail = *off};
     }
     if (automatic) {
+        const auto then = boost::json::parse(*state->policy_snapshot);
+        const auto* snapshot = then.if_object();
+        // The configuration that wrote the draft: scheduling recorded it, and only when it was the one in force.
+        const auto* fingerprint = snapshot ? snapshot->if_contains("fingerprint") : nullptr;
+        const std::string written_with = fingerprint && fingerprint->is_string() ? std::string(fingerprint->get_string()) : std::string();
         // Everything that allowed the auto reply when it was scheduled, as it is now.
-        const auto verdict = auto_verdict(tx, draft_id, now, true);
+        const auto verdict = auto_verdict(tx, draft_id, written_with, now, true);
         if (!verdict.ok) {
             stop_auto_reply(tx, draft_id, state->review_id, verdict.reason, now);
             return {.outcome = Outcome::auto_reply_stopped, .detail = verdict.reason};
         }
         // The route was decided under the reply policy as it was then. If the
         // policy's rules or timing changed since, that decision no longer stands.
-        const auto then = boost::json::parse(*state->policy_snapshot);
-        const auto* policy_then = then.is_object() ? then.get_object().if_contains("policy") : nullptr;
+        const auto* policy_then = snapshot ? snapshot->if_contains("policy") : nullptr;
         if (!policy_then || *policy_then != verdict.snapshot.at("policy")) {
             const std::string why = "The reply policy changed after this reply was scheduled.";
             stop_auto_reply(tx, draft_id, state->review_id, why, now);

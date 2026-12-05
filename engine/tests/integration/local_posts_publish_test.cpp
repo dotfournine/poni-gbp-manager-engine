@@ -674,6 +674,10 @@ TEST_F(LocalPostsPublish, OnlyAnAnswerThatSaysForCertainThatNothingWasCreatedIsA
         {{Kind::permission_denied, 403, "HTTP 403 PERMISSION_DENIED"}, "draft"},
         {{Kind::not_found, 404, "HTTP 404 NOT_FOUND"}, "draft"},
         {{Kind::not_configured, 0, "the GBP account is not connected"}, "approved"},  // no request went out; tried again
+        // No token whatever kept it from being had (google::send): the token endpoint down or unreachable, or the
+        // engine's own failure. Nothing went out either.
+        {{Kind::unavailable, 0, "network error: Operation timed out"}, "approved"},
+        {{Kind::invalid_response, 0, "token response: not JSON"}, "approved"},
     };
     int n = 0;
     for (const auto& item : cases) {

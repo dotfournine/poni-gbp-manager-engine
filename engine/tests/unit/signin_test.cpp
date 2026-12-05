@@ -108,7 +108,7 @@ TEST_F(GoogleProvider, RedeemsACodeAndVerifiesTheIdToken) {
     identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", "heyponi.com");
     http_.reply(200, token_answer(id_token(claims())));
     const auto identity = await(provider.redeem("the-code", "the-verifier", "https://gbp.example/cb", "the-nonce"));
-    ASSERT_TRUE(identity) << identity.error();
+    ASSERT_TRUE(identity) << identity.error().reason;
     EXPECT_EQ(identity->email, "staff@heyponi.com");
     ASSERT_EQ(http_.requests.size(), 1u) << "one request: the code exchange. No keys are fetched";
     const auto& request = http_.requests.at(0);
@@ -141,7 +141,7 @@ TEST_F(GoogleProvider, ATokenIsStillRefusedForWhatItClaims) {
         return await(provider.redeem("the-code", "the-verifier", "https://gbp.example/cb", "the-nonce"));
     };
     const auto signed_in = redeem(claims());
-    ASSERT_TRUE(signed_in) << signed_in.error();
+    ASSERT_TRUE(signed_in) << signed_in.error().reason;
     EXPECT_TRUE(http::domain_allowed(*signed_in, allowed));
 
     EXPECT_FALSE(redeem(with("aud", "another-client"))) << "a token Google issued to another application";
@@ -157,19 +157,38 @@ TEST_F(GoogleProvider, ATokenIsStillRefusedForWhatItClaims) {
     outsider["email"] = "someone@elsewhere.example";
     outsider["hd"] = "elsewhere.example";
     const auto other_domain = redeem(outsider);
-    ASSERT_TRUE(other_domain) << other_domain.error();
+    ASSERT_TRUE(other_domain) << other_domain.error().reason;
     EXPECT_FALSE(http::domain_allowed(*other_domain, allowed));
     auto consumer = claims();
     consumer["email"] = "someone@gmail.com";
     consumer.erase("hd");
     const auto personal = redeem(consumer);
-    ASSERT_TRUE(personal) << personal.error();
+    ASSERT_TRUE(personal) << personal.error().reason;
     EXPECT_FALSE(http::domain_allowed(*personal, allowed));
     const auto unverified = redeem(with("email_verified", false));
-    ASSERT_TRUE(unverified) << unverified.error();
+    ASSERT_TRUE(unverified) << unverified.error().reason;
     EXPECT_FALSE(http::domain_allowed(*unverified, allowed));
 
     for (const auto& request : http_.requests) EXPECT_EQ(request.url.buffer(), "https://oauth2.googleapis.com/token");
+}
+
+// Anybody can send callbacks, and each takes a turn at Google's token endpoint
+// whatever its code: past identity::kSignInMaxWait a sign-in is refused at
+// once, sends nothing and joins no queue, so strangers cannot make staff wait.
+TEST_F(GoogleProvider, RefusesASignInAtOnceWhileTooManyWaitForGoogle) {
+    identity::GoogleProvider provider(http_, clock_, limiter_, "client-id", "client-secret", "heyponi.com");
+    while (limiter_.try_reserve(identity::kSignInApi, identity::kSignInMaxWait)) {
+    }
+    const auto busy = await(provider.redeem("the-code", "the-verifier", "https://gbp.example/cb", "the-nonce"));
+    ASSERT_FALSE(busy);
+    EXPECT_EQ(busy.error().busy_for, identity::kSignInMaxWait);
+    EXPECT_TRUE(http_.requests.empty()) << "nothing was sent to Google";
+
+    clock_.advance(identity::kSignInMaxWait + 1s);
+    http_.reply(200, token_answer(id_token(claims())));
+    const auto signed_in = await(provider.redeem("the-code", "the-verifier", "https://gbp.example/cb", "the-nonce"));
+    ASSERT_TRUE(signed_in) << signed_in.error().reason;
+    EXPECT_EQ(http_.requests.size(), 1u);
 }
 
 TEST(SignInDomain, OnlyVerifiedWorkspaceAccountsOfTheDomainPass) {
@@ -238,6 +257,36 @@ TEST(LoginThrottle, ForgetsAttemptsWhenTheWindowPasses) {
     EXPECT_FALSE(throttle.attempt("a"));
     EXPECT_FALSE(throttle.attempt("a"));
     EXPECT_TRUE(throttle.attempt("a"));
+}
+
+// One subscriber holds a whole /64, so a new address in it is no new client.
+TEST(LoginThrottle, CountsAnIpv6AddressByItsSlash64) {
+    core::ManualClock clock(test::t0());
+    http::LoginThrottle throttle(clock, {.max_attempts = 2, .window = 600s, .lockout = 900s});
+    EXPECT_FALSE(throttle.attempt("2001:db8:1:2::1"));
+    EXPECT_FALSE(throttle.attempt("2001:db8:1:2:ffff:ffff:ffff:ffff"));
+    EXPECT_EQ(throttle.attempt("2001:db8:1:2:abcd::9"), 900s) << "one /64, one count";
+    EXPECT_FALSE(throttle.attempt("2001:db8:1:3::1")) << "the next /64 is another client";
+
+    EXPECT_FALSE(throttle.attempt("::ffff:203.0.113.9"));
+    EXPECT_FALSE(throttle.attempt("203.0.113.9"));
+    EXPECT_EQ(throttle.attempt("203.0.113.9"), 900s) << "an IPv4 address written as IPv6 is the same address";
+    EXPECT_FALSE(throttle.attempt("203.0.113.10"));
+}
+
+// Whoever fills the map must not lock everyone else out: a new address then goes uncounted.
+TEST(LoginThrottle, ANewAddressGoesUncountedWhileItCountsAsManyAsItMay) {
+    core::ManualClock clock(test::t0());
+    http::LoginThrottle throttle(clock, {.max_attempts = 2, .window = 60s, .lockout = 900s, .max_clients = 3});
+    for (const auto* address : {"198.51.100.1", "198.51.100.2", "198.51.100.3"}) EXPECT_FALSE(throttle.attempt(address));
+    for (int i = 0; i < 5; ++i) EXPECT_FALSE(throttle.attempt("198.51.100.4")) << "not refused, and not counted";
+    EXPECT_FALSE(throttle.attempt("198.51.100.1")) << "its second attempt";
+    EXPECT_EQ(throttle.attempt("198.51.100.1"), 900s) << "an address counted already is still limited";
+
+    clock.advance(61s);
+    EXPECT_FALSE(throttle.attempt("198.51.100.4"));
+    EXPECT_FALSE(throttle.attempt("198.51.100.4"));
+    EXPECT_EQ(throttle.attempt("198.51.100.4"), 900s) << "once addresses whose window passed make room, it is counted";
 }
 
 // The settings sign-in reads are checked where every setting is (core::load_config).

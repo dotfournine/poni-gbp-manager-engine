@@ -83,7 +83,8 @@ asio::awaitable<domain::LocationPerformance> Reporter::read_performance(const re
         out.error = "access to the location is lost";
         co_return out;
     }
-    auto days = co_await performance_.daily_metrics(location.google_location_id, from, period.end);
+    // A transport failure comes back as `unavailable`, an outage like a 5xx.
+    auto days = co_await google::guarded(performance_.daily_metrics(location.google_location_id, from, period.end));
     if (!days) {
         log::warn("report: daily metrics not read", {{"location_id", location.id}, {"error", days.error().message}});
         // An outage may pass: let the job try again, except on its last attempt.
@@ -96,12 +97,16 @@ asio::awaitable<domain::LocationPerformance> Reporter::read_performance(const re
     out.days = std::move(*days);
 
     // Keywords are monthly. The month the period ends in, or the one before while Google has nothing for it yet.
-    auto keywords = co_await newest_search_keywords(performance_, location.google_location_id, month, 2);
+    auto keywords = co_await google::guarded(newest_search_keywords(performance_, location.google_location_id, month, 2));
     if (keywords) {
         out.keywords_month = std::move(keywords->month);
         out.keywords = std::move(keywords->keywords);
     } else {
         log::warn("report: search keywords not read", {{"location_id", location.id}, {"error", keywords.error().message}});
+        // As for the daily numbers: a report is built once, so an outage that may pass is waited out, except on the last attempt.
+        if (passing(keywords.error()) && !last_attempt) {
+            throw std::runtime_error(std::format("the Performance API gave no search keywords: {}", keywords.error().message));
+        }
     }
     co_return out;
 }

@@ -35,6 +35,7 @@
 #include "http/router.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <span>
@@ -44,14 +45,17 @@
 
 namespace poni::http {
 
-// Limits sign-in attempts per client address: at most `max_attempts` in
-// `window`, then every attempt is refused until `lockout` has passed.
+// Limits sign-in attempts per client address (an IPv6 address by its /64):
+// at most `max_attempts` in `window`, then every attempt is refused until
+// `lockout` has passed. While `max_clients` others are still counted, a new
+// address is not counted (nor refused).
 class LoginThrottle {
 public:
     struct Options {
         int max_attempts = 20;
         std::chrono::seconds window{600};
         std::chrono::seconds lockout{900};
+        std::size_t max_clients = 10'000;
     };
 
     LoginThrottle(const core::Clock& clock, Options options) : clock_(clock), options_(options) {}
