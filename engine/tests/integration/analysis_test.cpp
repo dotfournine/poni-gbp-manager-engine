@@ -308,6 +308,20 @@ TEST_F(Analysis, RatingOnlyRepliesAreToldToDifferFromRecentOnes) {
     EXPECT_THAT(llm_.requests[1].messages[0].content, HasSubstr("- Thank you for the five stars! We hope to see you again soon."));
 }
 
+// Only a review without text is written in a rating-only mode, so only its context reads those replies.
+TEST_F(Analysis, OnlyAReviewWithoutTextReadsTheRecentRatingOnlyReplies) {
+    llm_.generator = FakeLlm::always(R"({"reply": "Thank you for the five stars! We hope to see you again soon.", "language": "en",
+        "script": "Latn", "manipulation_suspected": false})");
+    process(store(kSpa, "r1", "FIVE", std::nullopt), true);
+    const auto recent = [&](std::int64_t id) {
+        pqxx::work tx{conn()};
+        return repo::review_context(tx, id).value().recent_rating_only_replies;
+    };
+    EXPECT_THAT(recent(store(kSpa, "r2", "FIVE", std::nullopt)),
+                testing::ElementsAre("Thank you for the five stars! We hope to see you again soon."));
+    EXPECT_THAT(recent(store(kSpa, "r3", "FIVE", "Lovely massage")), testing::IsEmpty());
+}
+
 // ---- routes ----------------------------------------------------------------------
 
 TEST_F(Analysis, ASeverityFlagEscalatesWithAHoldingReply) {

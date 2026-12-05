@@ -4,7 +4,6 @@
 #include "db/repo_posting.hpp"
 
 #include "core/log.hpp"
-#include "core/text.hpp"
 #include "db/repo_analysis.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_escalations.hpp"
@@ -43,8 +42,6 @@ double random_roll() {
     static std::mt19937_64 engine{std::random_device{}()};
     return std::uniform_real_distribution<double>(0.0, 1.0)(engine);
 }
-
-bool review_has_text(const repo::ReviewContext& context) { return !text::trim(context.text).empty(); }
 
 // What a failed model call means for the pipeline: stop and retry the job
 // later, or go on without an answer. A wrong key or address is never a
@@ -184,7 +181,7 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
         co_return;
     }
     const auto& setup = *context.setup;
-    const bool has_text = review_has_text(context);
+    const bool has_text = context.has_text();
 
     // ---- 1. analysis -------------------------------------------------------------
     domain::Analysis analysis;
@@ -310,7 +307,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
     const auto review_id = context.review_id;
     const auto& setup = *context.setup;
     const auto& settings = setup.settings;
-    const bool has_text = review_has_text(context);
+    const bool has_text = context.has_text();
 
     const auto plan = domain::plan_draft(analysis, context.stars, has_text, settings);
     auto input = domain::generator_input(setup.business_name, settings, context.stars, context.text, plan);
