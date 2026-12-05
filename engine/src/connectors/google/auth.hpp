@@ -49,9 +49,11 @@ template <class T>
 using Result = std::expected<T, ApiError>;
 
 // Google refused before doing anything, and trying again may work: a rate
-// limit, a token it refused, or no token to ask with.
-inline bool worth_retrying(ApiError::Kind kind) {
-    return kind == ApiError::Kind::rate_limited || kind == ApiError::Kind::unauthenticated || kind == ApiError::Kind::not_configured;
+// limit, a token it refused, or no token to ask with (status 0 from `send`:
+// whatever kept the token from being had, nothing went out).
+inline bool worth_retrying(const ApiError& error) {
+    using Kind = ApiError::Kind;
+    return error.http_status == 0 || error.kind == Kind::rate_limited || error.kind == Kind::unauthenticated || error.kind == Kind::not_configured;
 }
 
 // A transport failure turned into ApiError `unavailable`, so a caller handles
@@ -189,9 +191,11 @@ struct Api {
 // limiter under `limiter_key`. Only a first 401 is sent again, once, with a
 // new token: a write goes out once. Any other non-2xx is an ApiError with
 // Google's status and words (a 429 also keeps every caller off that API for a
-// minute). Without a token nothing is sent, and a token endpoint's not_found
-// becomes not_configured: callers read not_found as "it is gone". A transport
-// failure throws, which for a write means "the outcome is unknown".
+// minute). Without a token nothing is sent: any failure to get one, a token
+// endpoint that answered or could not be reached included, is returned with
+// status 0, and its not_found becomes not_configured (callers read not_found
+// as "it is gone"). A transport failure of the request itself throws, which
+// for a write means "the outcome is unknown".
 boost::asio::awaitable<Result<http::ClientResponse>> send(Api api, std::string_view limiter_key, http::ClientRequest request);
 
 // The member `key` of a JSON object if it is a list; nothing otherwise. Google
