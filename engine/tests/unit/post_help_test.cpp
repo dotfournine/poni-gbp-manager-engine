@@ -68,7 +68,8 @@ TEST(PostHelp, AReviewCountsOnceAndStaffAreCountedNowhere) {
     const auto rules = buffet();
     const std::vector<HelpReview> reviews{
         review(1, 5, "Great", {{"food_quality", "positive"}, {"food_quality", "positive"}},
-               {{"Crab legs", "dish", "positive"}, {"crab legs ", "dish", "positive"}, {"Mina", "staff", "positive"}}),
+               {{"Crab legs", "dish", "positive"}, {"crab legs ", "dish", "positive"}, {"Mina", "staff", "positive"},
+                {"Jin", "server", "positive"}}),
         review(2, 5, "Great again", {{"food_quality", "positive"}, {"service", "negative"}}, {{"CRAB LEGS", "dish", "positive"}}, "zh"),
         review(3, 2, "Cold", {{"food_quality", "negative"}, {"unknown_topic", "positive"}, {"service", "neutral"}},
                {{"Soup", "dish", "negative"}}),
@@ -79,7 +80,7 @@ TEST(PostHelp, AReviewCountsOnceAndStaffAreCountedNowhere) {
     EXPECT_EQ(counts.topics_praised[0].count, 2);
     EXPECT_EQ(counts.topics_praised[1].label, "unknown_topic") << "a topic the profile no longer has is shown by its id";
     ASSERT_EQ(counts.topics_complained.size(), 2u);
-    ASSERT_EQ(counts.items_praised.size(), 1u) << "the staff member is no item";
+    ASSERT_EQ(counts.items_praised.size(), 1u) << "neither the staff member nor one of a type the industry no longer has is an item";
     EXPECT_EQ(counts.items_praised[0].label, "Crab legs");
     EXPECT_EQ(counts.items_praised[0].count, 2);
     ASSERT_EQ(counts.items_complained.size(), 1u);
@@ -87,10 +88,11 @@ TEST(PostHelp, AReviewCountsOnceAndStaffAreCountedNowhere) {
     EXPECT_EQ(counts.languages[0].label, "en");
     EXPECT_EQ(counts.languages[0].count, 2);
 
-    // Without an industry nothing is a person and a topic is its id.
+    // Without an industry a topic is its id, and no item is counted: any of them may be a person.
     const auto bare = count_post_help(reviews, nullptr);
     EXPECT_EQ(bare.topics_praised[0].label, "food_quality");
-    EXPECT_EQ(bare.items_praised.size(), 2u);
+    EXPECT_TRUE(bare.items_praised.empty());
+    EXPECT_TRUE(bare.items_complained.empty());
 }
 
 TEST(PostHelp, TheModelGetsTheNewestTwoHundredWithCutTextAndNoStaffNames) {
@@ -98,13 +100,14 @@ TEST(PostHelp, TheModelGetsTheNewestTwoHundredWithCutTextAndNoStaffNames) {
     std::vector<HelpReview> reviews;
     for (int i = 0; i < 230; ++i) reviews.push_back(review(i + 1, 5, "fine"));
     reviews[0].text = "  " + std::string(700, 'x') + "  ";
-    reviews[0].items = {{"Mina", "staff", "positive"}, {"Crab legs", "dish", "positive"}};
+    reviews[0].items = {{"Mina", "staff", "positive"}, {"Crab legs", "dish", "positive"}, {"Jin", "server", "positive"}};
     const auto given = reviews_for_model(reviews, &rules);
     ASSERT_EQ(given.size(), kPostHelpMaxReviews);
     EXPECT_EQ(given.front().id, 1) << "the order they came in: newest first";
     EXPECT_EQ(given.front().text, std::string(kPostHelpReviewLength, 'x') + "…") << "trimmed, then cut";
-    ASSERT_EQ(given.front().items.size(), 1u);
+    ASSERT_EQ(given.front().items.size(), 1u) << "only items of a type the industry has now that is no person";
     EXPECT_EQ(given.front().items[0].name, "Crab legs");
+    EXPECT_TRUE(reviews_for_model(reviews, nullptr).front().items.empty()) << "without an industry, no item";
 }
 
 TEST(PostHelp, ADayIsWrittenInWords) {
