@@ -366,6 +366,8 @@ paths:
 
         The client secret, the refresh token and the encryption key never
         reach the browser.
+
+        Admins only (D-127).
       tags: [connections]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -379,7 +381,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -1368,6 +1370,8 @@ paths:
         The model per task (D-059 point 3) and the batch size. Each setting's
         default is in the knowledge base (`Knowledge.defaults.analysis`), and
         so are the model prices for the cost estimate.
+
+        Admins only (D-127).
       tags: [ai]
       responses:
         "200":
@@ -1381,6 +1385,8 @@ paths:
                 $ref: "#/components/schemas/AiSettings"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
     patch:
       operationId: updateAiSettings
       summary: Change the analysis pipeline settings
@@ -1390,6 +1396,8 @@ paths:
         The `ETag` covers the members this body can set (D-108): not
         `providers`, which come from the engine's configuration, nor
         `prompt_version` or `updated_at`.
+
+        Admins only (D-127).
       tags: [ai]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -1416,7 +1424,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
         "428":
@@ -1738,6 +1746,8 @@ paths:
         the pause. This lifts the global pause only: a location's own pause
         stays until it is lifted there. Replies stopped meanwhile stay in the
         approval queue. Needs no `If-Match`.
+
+        Admins only (D-127).
       tags: [auto-reply]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -1751,7 +1761,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
 
   /api/locations/{id}/auto-reply/resume:
     parameters:
@@ -3493,6 +3503,8 @@ paths:
         schedules' (D-111). A `push` rule (D-097) is for `escalation` or
         `system_problem` only; its recipients are staff, and each is
         delivered to that person's devices with the phone app.
+
+        Admins only (D-127).
       tags: [notifications]
       responses:
         "200":
@@ -3503,9 +3515,12 @@ paths:
                 $ref: "#/components/schemas/NotificationRuleList"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
     post:
       operationId: createNotificationRule
       summary: Add a notification rule
+      description: Admins only (D-127).
       tags: [notifications]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3527,7 +3542,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
         "409":
           $ref: "#/components/responses/RuleConflict"
 
@@ -3537,6 +3552,7 @@ paths:
     get:
       operationId: getNotificationRule
       summary: Get a notification rule
+      description: Admins only (D-127).
       tags: [notifications]
       responses:
         "200":
@@ -3550,12 +3566,14 @@ paths:
                 $ref: "#/components/schemas/NotificationRule"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
         "404":
           $ref: "#/components/responses/NotFound"
     patch:
       operationId: updateNotificationRule
       summary: Change a notification rule
-      description: Changes the fields that are given. The `ETag` covers `recipients` and `enabled` (D-108).
+      description: Changes the fields that are given. The `ETag` covers `recipients` and `enabled` (D-108). Admins only (D-127).
       tags: [notifications]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3582,7 +3600,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3594,7 +3612,7 @@ paths:
     delete:
       operationId: deleteNotificationRule
       summary: Remove a notification rule
-      description: Removes the rule. Deliveries it caused stay in the log. It needs the rule's `ETag` (D-108).
+      description: Removes the rule. Deliveries it caused stay in the log. It needs the rule's `ETag` (D-108). Admins only (D-127).
       tags: [notifications]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3605,7 +3623,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
         "404":
           $ref: "#/components/responses/NotFound"
         "412":
@@ -3742,6 +3760,8 @@ paths:
       description: |
         The `ETag` covers the two switches (D-108). A pause of auto reply
         that the engine puts on itself does not make it stale.
+
+        Admins only (D-127).
       tags: [system]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -3768,7 +3788,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/AdminOnly"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
         "428":
@@ -3967,6 +3987,16 @@ components:
   responses:
     Unauthenticated:
       description: Nobody is signed in, or the session has ended (`unauthenticated`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    AdminOnly:
+      description: |
+        Only an administrator can do this (`admin_only`, D-127): the
+        signed-in person is staff. On a changing request the CSRF and Origin
+        checks come first, and their refusals (`csrf_token_invalid`,
+        `forbidden_origin`) have this status too.
       content:
         application/json:
           schema:
