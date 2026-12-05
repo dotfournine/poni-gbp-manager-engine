@@ -548,6 +548,20 @@ TEST_F(Reports, ANetworkFailureIsRetriedAndThenTheReportIsBuiltWithoutVisibility
     EXPECT_THAT(html(id), HasSubstr("Google could not be asked for the visibility numbers"));
 }
 
+// A report is built once: keywords that a network failure kept out are waited for, not left out for good.
+TEST_F(Reports, ANetworkFailureWhileReadingSearchKeywordsIsRetried) {
+    add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
+    performance_.keywords["9001"]["2026-10"] = {{"head spa nyc", 400, {}}};
+    performance_.keyword_timeouts = 1;
+    const auto id = generate(chelsea_);
+    EXPECT_EQ(status(id), "building");
+    clock_.advance(2h);
+    run_jobs();
+    EXPECT_EQ(status(id), "ready");
+    EXPECT_EQ(data(id).at("keywords").at("month").as_string(), "2026-10");
+    EXPECT_THAT(html(id), HasSubstr("head spa nyc"));
+}
+
 TEST_F(Reports, AnAccountThatIsNotConnectedDoesNotStopAReportAndIsNotRetried) {
     add_review(chelsea_, "a1", 5, "2026-10-05T15:00:00Z", "Lovely");
     performance_.failures.push_back({google::ApiError::Kind::not_configured, 0, "no GBP account is connected"});

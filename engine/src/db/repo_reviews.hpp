@@ -112,9 +112,10 @@ void mark_reviews_seen(pqxx::transaction_base& tx, std::int64_t location_id, con
 void finish_poll(pqxx::transaction_base& tx, const std::vector<std::int64_t>& location_ids, core::TimePoint now,
                  std::chrono::seconds poll_interval);
 
-// A full reconciliation of the location starts. It is due again `next_in` from
-// now whatever becomes of this run, so a run that fails is not retried at every
-// poll, and the due time its job was keyed on is spent.
+// A full sync job of the location starts, whether or not it then finds the
+// location synced. It is due again `next_in` from now whatever becomes of this
+// run, so a run that fails is not retried at every poll, and the due time its
+// job was keyed on is spent.
 void start_full_sync(pqxx::transaction_base& tx, std::int64_t location_id, core::TimePoint now, std::chrono::seconds next_in);
 
 // A full reconciliation succeeded. `detail` holds its numbers.

@@ -274,15 +274,19 @@ TEST(LoginThrottle, CountsAnIpv6AddressByItsSlash64) {
     EXPECT_FALSE(throttle.attempt("203.0.113.10"));
 }
 
-TEST(LoginThrottle, RefusesANewAddressWhileItCountsAsManyAsItMay) {
+// Whoever fills the map must not lock everyone else out: a new address then goes uncounted.
+TEST(LoginThrottle, ANewAddressGoesUncountedWhileItCountsAsManyAsItMay) {
     core::ManualClock clock(test::t0());
     http::LoginThrottle throttle(clock, {.max_attempts = 2, .window = 60s, .lockout = 900s, .max_clients = 3});
     for (const auto* address : {"198.51.100.1", "198.51.100.2", "198.51.100.3"}) EXPECT_FALSE(throttle.attempt(address));
-    EXPECT_EQ(throttle.attempt("198.51.100.4"), 900s) << "refused, and not counted";
-    EXPECT_FALSE(throttle.attempt("198.51.100.1")) << "an address counted already goes on";
+    for (int i = 0; i < 5; ++i) EXPECT_FALSE(throttle.attempt("198.51.100.4")) << "not refused, and not counted";
+    EXPECT_FALSE(throttle.attempt("198.51.100.1")) << "its second attempt";
+    EXPECT_EQ(throttle.attempt("198.51.100.1"), 900s) << "an address counted already is still limited";
 
     clock.advance(61s);
-    EXPECT_FALSE(throttle.attempt("198.51.100.4")) << "addresses whose window has passed make room";
+    EXPECT_FALSE(throttle.attempt("198.51.100.4"));
+    EXPECT_FALSE(throttle.attempt("198.51.100.4"));
+    EXPECT_EQ(throttle.attempt("198.51.100.4"), 900s) << "once addresses whose window passed make room, it is counted";
 }
 
 // The settings sign-in reads are checked where every setting is (core::load_config).

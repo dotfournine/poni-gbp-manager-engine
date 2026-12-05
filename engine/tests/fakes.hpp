@@ -892,6 +892,8 @@ public:
     std::deque<gbp::ApiError> failures;
     // Transport failures thrown, one per call of daily_metrics, before anything else.
     int daily_timeouts = 0;
+    // The same, per call of search_keywords.
+    int keyword_timeouts = 0;
     int daily_calls = 0;
     int keyword_calls = 0;
 
@@ -922,6 +924,10 @@ public:
     boost::asio::awaitable<gbp::Result<std::vector<domain::SearchKeyword>>> search_keywords(std::string location_id,
                                                                                           std::chrono::year_month month) override {
         ++keyword_calls;
+        if (keyword_timeouts > 0) {
+            --keyword_timeouts;
+            throw boost::system::system_error(boost::asio::error::timed_out);
+        }
         const auto key = std::format("{:04}-{:02}", static_cast<int>(month.year()), static_cast<unsigned>(month.month()));
         auto out = keywords[location_id][key];
         co_return out;

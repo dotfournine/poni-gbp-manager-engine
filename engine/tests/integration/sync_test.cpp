@@ -399,6 +399,24 @@ TEST_F(SyncTest, AFullSyncThatFailedForGoodIsDueAgainAnIntervalLater) {
     EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
 }
 
+// A job that finds its location lost still spends the due time it was keyed on: once the location is back,
+// it is due again under a key of its own, not stuck behind the spent one (nor holding one of the open places).
+TEST_F(SyncTest, AFullSyncSkippedWhileItsLocationWasLostIsDueAgainOnceItIsBack) {
+    jobs::Registry registry;
+    jobs::install(registry, *sync_, nullptr);
+    const auto spa = enabled_spa();
+    await(sync_->poll_reviews());
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
+    exec(std::format("UPDATE locations SET access_status = 'lost' WHERE id = {}", spa));
+    run_jobs(registry);
+    ASSERT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'succeeded'"), 1) << "skipped";
+    exec(std::format("UPDATE locations SET access_status = 'active' WHERE id = {}", spa));
+
+    clock_.advance(1h);
+    await(sync_->poll_reviews());
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.full_sync' AND status = 'queued'"), 1);
+}
+
 TEST_F(SyncTest, AtMostFourFullSyncsAreQueuedOrRunningAtOnce) {
     jobs::Registry registry;
     jobs::install(registry, *sync_, nullptr);

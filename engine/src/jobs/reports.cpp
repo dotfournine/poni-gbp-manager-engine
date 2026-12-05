@@ -103,6 +103,10 @@ asio::awaitable<domain::LocationPerformance> Reporter::read_performance(const re
         out.keywords = std::move(keywords->keywords);
     } else {
         log::warn("report: search keywords not read", {{"location_id", location.id}, {"error", keywords.error().message}});
+        // As for the daily numbers: a report is built once, so an outage that may pass is waited out, except on the last attempt.
+        if (passing(keywords.error()) && !last_attempt) {
+            throw std::runtime_error(std::format("the Performance API gave no search keywords: {}", keywords.error().message));
+        }
     }
     co_return out;
 }

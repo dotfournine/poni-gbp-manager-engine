@@ -1056,6 +1056,25 @@ TEST_F(AutoReply, ADraftWrittenUnderAnotherConfigurationThanTheOneInForceWaitsFo
     EXPECT_EQ(gbp_.puts[0].review_id, "r1");
 }
 
+// A retried job reuses the analysis an earlier attempt stored, made under a configuration nobody recorded: its draft
+// waits for a person, since no pass is known to cover that analysis (D-074 point 2).
+TEST_F(AutoReply, ADraftWrittenFromAReusedAnalysisWaitsForAPerson) {
+    switch_on(spa_);
+    llm_.generator = [](const llm::ChatRequest&) { return test::FakeLlm::failure(llm::Error::Kind::unavailable); };
+    const auto id = review(kSpa, "r1", "FIVE", "Lovely head spa with Eva, so relaxing!");
+    EXPECT_THROW(await(pipeline_->process(id, false, false)), std::runtime_error) << "the writer failed: the job runs again";
+    ASSERT_EQ(count("review_analyses"), 1);
+
+    llm_.generator = [](const llm::ChatRequest&) { return test::FakeLlm::json_answer(test::FakeLlm::kCleanReply); };
+    await(pipeline_->process(id, false, false));
+    EXPECT_EQ(count("review_analyses"), 1) << "the analysis is reused";
+    const auto draft_id = live_draft(id);
+    EXPECT_EQ(draft(draft_id, "route"), "auto_reply");
+    EXPECT_EQ(draft(draft_id, "status"), "draft");
+    EXPECT_THAT(draft(draft_id, "status_reason"), HasSubstr("analysis made earlier"));
+    EXPECT_EQ(count("jobs WHERE kind = 'replies.post'"), 0);
+}
+
 // The same at the claim: a configuration that took over after scheduling, even one with a pass of its own, did not write the draft.
 TEST_F(AutoReply, AScheduledDraftIsNotPostedUnderAnotherConfigurationEvenOneThatPassed) {
     switch_on(spa_);

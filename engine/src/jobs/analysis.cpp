@@ -262,7 +262,10 @@ asio::awaitable<void> ReviewPipeline::process(std::int64_t review_id, bool force
     }
     // The pipeline's own draft always comes: empty on the last attempt, if the model gave nothing.
     const auto draft = co_await compose_draft(context, analysis, analysis_id, last_attempt, nullptr);
-    const bool stored = co_await store_own_draft(context, analysis, draft.value());
+    // A reused analysis was made under a configuration nobody recorded, which may not be the one in force: no
+    // go-live pass is known to cover it, so its draft is not the policy's to post (D-074 point 2).
+    const std::string written_with = reuse ? std::string() : setup.fingerprint.hash;
+    const bool stored = co_await store_own_draft(context, analysis, draft.value(), written_with);
     if (!stored) skip("the review changed or was replied to while its draft was written");
 }
 
@@ -368,7 +371,7 @@ asio::awaitable<std::optional<repo::NewDraft>> ReviewPipeline::compose_draft(
 }
 
 asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext& context, const domain::Analysis& analysis,
-                                                      const repo::NewDraft& draft) {
+                                                      const repo::NewDraft& draft, const std::string& written_with) {
     const auto& setup = *context.setup;
     // The words of the "approval needed" message. The review and the draft are in the body only.
     const auto& place = setup.location_title;
@@ -397,7 +400,7 @@ asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext&
         // for a person as before.
         bool scheduled = false;
         if (draft.outcome.route == domain::kRouteAutoReply) {
-            scheduled = repo::schedule_auto_reply(tx, *id, setup.fingerprint.hash, now, roll);
+            scheduled = repo::schedule_auto_reply(tx, *id, written_with, now, roll);
         }
         // A draft that waits for a person says so. An escalated review
         // already raised its own alert.

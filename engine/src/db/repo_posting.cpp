@@ -384,6 +384,7 @@ AutoVerdict auto_verdict(pqxx::transaction_base& tx, std::int64_t draft_id, std:
     const auto go_live = go_live_gate(tx, verdict.location_id);
     if (!go_live.passed) return no(std::move(verdict), go_live.reason);
     // The pass is of the configuration in force, so it covers only a draft that configuration wrote.
+    if (written_with.empty()) return no(std::move(verdict), "This draft was written from an analysis made earlier, which no go-live pass is known to cover.");
     if (go_live.fingerprint != written_with) return no(std::move(verdict), "The location's configuration changed after this draft was written.");
 
     // 6. Timing.

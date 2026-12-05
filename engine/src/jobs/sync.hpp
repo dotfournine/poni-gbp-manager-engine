@@ -93,7 +93,8 @@ private:
     // at most once a minute, however many syncs store something in it.
     boost::asio::awaitable<void> reviews_changed();
 
-    // Enqueues the location's full sync, at most once per full-sync interval slot.
+    // Enqueues the location's full sync, keyed on the time it falls due (`due`, as
+    // repo::DueFullSync has it): no second job while one for that time is waiting.
     boost::asio::awaitable<void> enqueue_full_sync(std::int64_t location_id, std::string due);
 
     // One batch: locations of one account, polled with one call per page.

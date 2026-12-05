@@ -47,8 +47,8 @@ namespace poni::http {
 
 // Limits sign-in attempts per client address (an IPv6 address by its /64):
 // at most `max_attempts` in `window`, then every attempt is refused until
-// `lockout` has passed. A new address is refused for `lockout` while
-// `max_clients` others are still counted.
+// `lockout` has passed. While `max_clients` others are still counted, a new
+// address is not counted (nor refused).
 class LoginThrottle {
 public:
     struct Options {

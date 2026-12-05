@@ -266,9 +266,10 @@ asio::awaitable<void> Sync::poll_batch(std::vector<repo::SyncLocation> locations
 asio::awaitable<void> Sync::full_sync(std::int64_t location_id) {
     const auto now = clock_.now();
     const auto location = co_await db_.tx([location_id, now, next = options_.full_sync_interval](pqxx::work& tx) {
-        auto found = repo::syncable_location(tx, location_id);
-        if (found) repo::start_full_sync(tx, location_id, now, next);
-        return found;
+        // The due time this job was keyed on is spent even when the location is not synced now: one lost and
+        // then restored would otherwise stay due under a key already used. Switching on sets its own due time.
+        repo::start_full_sync(tx, location_id, now, next);
+        return repo::syncable_location(tx, location_id);
     });
     if (!location) {
         log::debug("full review sync skipped: the location is not synced", {{"location_id", location_id}});

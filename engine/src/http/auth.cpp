@@ -189,8 +189,9 @@ std::optional<std::chrono::seconds> LoginThrottle::attempt(std::string_view clie
                 return now >= item.second.locked_until && now - item.second.window_start >= options_.window;
             });
         }
-        // Still full: a new address waits, so that the map cannot grow without end.
-        if (entries_.size() >= options_.max_clients) return options_.lockout;
+        // Still full: a new address goes uncounted rather than refused. The map cannot grow without end, and
+        // whoever fills it cannot lock staff out; Google's token endpoint has its own limit (kSignInMaxWait).
+        if (entries_.size() >= options_.max_clients) return std::nullopt;
         it = entries_.emplace(std::move(key), Entry{now, 0, {}}).first;
     }
     auto& entry = it->second;
