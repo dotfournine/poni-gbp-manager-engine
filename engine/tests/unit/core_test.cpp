@@ -140,6 +140,21 @@ TEST(RateLimiter, AcquireReturnsAtOnceWithinTheBurst) {
     EXPECT_EQ(limiter.reserve("api"), 1s);
 }
 
+// Sign-in's way (identity::kSignInMaxWait): a caller anybody can make queue
+// is refused past a wait, and a refusal leaves the queue as it was.
+TEST(RateLimiter, TryAcquireRefusesPastTheMaximumWaitWithoutJoiningTheQueue) {
+    boost::asio::io_context io;
+    core::ManualClock clock(test::t0());
+    core::RateLimiter limiter(io.get_executor(), clock);
+    limiter.configure("api", {.per_minute = 60, .burst = 1});
+
+    EXPECT_TRUE(test::run(io, limiter.try_acquire("api", 0s))) << "nothing to wait for";
+    EXPECT_EQ(limiter.try_reserve("api", 1s), 1s);
+    EXPECT_FALSE(test::run(io, limiter.try_acquire("api", 1s))) << "two seconds to wait";
+    EXPECT_FALSE(limiter.try_reserve("api", 1s));
+    EXPECT_EQ(limiter.reserve("api"), 2s) << "the refusals took no slot";
+}
+
 // Test vectors from FIPS 180-4.
 TEST(Sha256, MatchesKnownVectors) {
     EXPECT_EQ(core::sha256_hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

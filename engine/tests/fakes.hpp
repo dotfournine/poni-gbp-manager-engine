@@ -644,19 +644,22 @@ public:
         return "https://idp.example/authorize?state=" + request.state;
     }
 
-    boost::asio::awaitable<std::expected<identity::Identity, std::string>> redeem(std::string code, std::string code_verifier,
-                                                                                  std::string redirect_uri,
-                                                                                  std::string nonce) override {
+    boost::asio::awaitable<std::expected<identity::Identity, identity::RedeemError>> redeem(std::string code, std::string code_verifier,
+                                                                                            std::string redirect_uri,
+                                                                                            std::string nonce) override {
         redeemed_verifier = code_verifier;
+        if (busy_for) co_return std::unexpected(identity::RedeemError{.reason = "busy", .busy_for = busy_for});
         if (!last_request || nonce != last_request->nonce || redirect_uri != last_request->redirect_uri) {
-            co_return std::unexpected(std::string("nonce or redirect address doesn't match the authorization request"));
+            co_return std::unexpected(identity::RedeemError{.reason = "nonce or redirect address doesn't match the authorization request"});
         }
         const auto it = identities.find(code);
-        if (it == identities.end()) co_return std::unexpected(std::string("unknown code"));
+        if (it == identities.end()) co_return std::unexpected(identity::RedeemError{.reason = "unknown code"});
         co_return it->second;
     }
 
     std::string redeemed_verifier;
+    // Set: every redeem is refused as the real provider refuses one while too many sign-ins wait.
+    std::optional<std::chrono::seconds> busy_for;
 };
 
 // A model whose answers the test scripts. Every request is kept, so a test

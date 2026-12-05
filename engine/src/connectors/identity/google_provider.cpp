@@ -74,17 +74,26 @@ std::string GoogleProvider::authorization_url(const AuthorizationRequest& reques
     return std::string(url.buffer());
 }
 
-asio::awaitable<std::expected<Identity, std::string>> GoogleProvider::redeem(std::string code, std::string code_verifier,
+asio::awaitable<std::expected<Identity, RedeemError>> GoogleProvider::redeem(std::string code, std::string code_verifier,
                                                                              std::string redirect_uri,
                                                                              std::string nonce) {
     const auto exchanged = co_await google::exchange_code(http_, limiter_, kSignInApi, client_id_, client_secret_, std::move(code), std::move(redirect_uri),
-                                                          std::move(code_verifier));
-    if (!exchanged) co_return std::unexpected(std::format("the code was not accepted: {}", exchanged.error().message));
-    if (!exchanged->tokens.id_token) co_return std::unexpected(std::string("Google returned no ID token"));
-    if (!exchanged->id_token_claims) co_return std::unexpected(std::string("the token is malformed"));
+                                                          std::move(code_verifier), kSignInMaxWait);
+    if (!exchanged) {
+        const auto& error = exchanged.error();
+        // No HTTP status: the limiter refused, and nothing was sent.
+        if (error.kind == google::ApiError::Kind::rate_limited && error.http_status == 0) {
+            co_return std::unexpected(RedeemError{.reason = error.message, .busy_for = kSignInMaxWait});
+        }
+        co_return std::unexpected(RedeemError{.reason = std::format("the code was not accepted: {}", error.message)});
+    }
+    if (!exchanged->tokens.id_token) co_return std::unexpected(RedeemError{.reason = "Google returned no ID token"});
+    if (!exchanged->id_token_claims) co_return std::unexpected(RedeemError{.reason = "the token is malformed"});
     // The token is the token endpoint's own answer to this exchange, so its
     // signature is not checked (D-033 point 3). Everything it claims is.
-    co_return identity_from_claims(*exchanged->id_token_claims, client_id_, nonce, clock_.now());
+    auto identity = identity_from_claims(*exchanged->id_token_claims, client_id_, nonce, clock_.now());
+    if (!identity) co_return std::unexpected(RedeemError{.reason = std::move(identity.error())});
+    co_return std::move(*identity);
 }
 
 }  // namespace poni::identity
