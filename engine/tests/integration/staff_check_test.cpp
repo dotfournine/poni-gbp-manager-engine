@@ -691,6 +691,31 @@ TEST_F(StaffCheck, AGroupThatCouldNotBeReadChangesNoRoleButStillDisablesAndSaysS
     EXPECT_EQ(notices("The staff check could not use the Workspace directory"), 0) << "the list's own notice is another";
 }
 
+TEST_F(StaffCheck, AnUnreadableGroupStillMakesARoleAccountStaffAndTheInitialAdminAdmin) {
+    const auto desk = add_user("200", "desk@example.com", "Front Desk");  // admin, moved into the role accounts' unit
+    const auto boss = add_user("201", "boss@example.com", "Boss");        // the initial admin, whose row reads staff
+    const auto sam = add_user("202", "sam@example.com", "Sam Staff");     // admin through the group
+    make_admin(desk);
+    make_admin(sam);
+    list("200", "desk@example.com", "Front Desk", false, false, "/Role Accounts");
+    list("201", "boss@example.com", "Boss");
+    list("202", "sam@example.com", "Sam Staff");
+    directory_.group_failure = google::ApiError{google::ApiError::Kind::unavailable, 500, "HTTP 500"};
+    with_roles(std::string(kGroup), "boss@example.com");
+
+    run();
+
+    EXPECT_EQ(role(desk), "staff") << "a role account is never admin, whatever the group (D-127 point 1)";
+    EXPECT_EQ(role_changes(desk, "staff", "role_account"), 1);
+    EXPECT_EQ(count("notification_deliveries WHERE subject = 'An administrator became staff: desk@example.com' AND "
+                    "body LIKE '%is now a role account (PONI_DIRECTORY_ROLE_ACCOUNT_OU)%'"),
+              1);
+    EXPECT_EQ(role(boss), "admin") << "the initial admin is admin whatever the group says (D-127 point 4)";
+    EXPECT_EQ(role_changes(boss, "admin", "initial_admin"), 1);
+    EXPECT_EQ(role(sam), "admin") << "what depends on the group is left as it is";
+    EXPECT_EQ(count("audit_log WHERE action = 'user.role_change'"), 2);
+}
+
 TEST_F(StaffCheck, AGroupReadThatThrowsIsAnErrorNotAFailedJob) {
     const auto sam = add_user("200", "sam@example.com", "Sam Staff");
     make_admin(sam);

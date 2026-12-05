@@ -5280,7 +5280,7 @@ components:
           type: [string, "null"]
           description: >-
             What the last staff check could not do (read the list, find the connected administrator in it,
-            or read the admin group (the statuses were still checked; the roles were left as they were));
+            or read the admin group (the statuses were still checked; the roles that depend on the group were left as they were));
             null after a success.
         last_error_at:
           type: [string, "null"]
@@ -6996,11 +6996,13 @@ components:
           check found the person added to the admin group, or they are the
           initial administrator, and made them an admin (D-127). No ids.
         - `An administrator became staff: <address>`: the staff check found
-          the person taken out of the admin group, or no longer the initial
-          administrator, and made them staff (D-127). No ids.
+          the person taken out of the admin group, no longer the initial
+          administrator, or now a role account, and made them staff (D-127).
+          No ids.
         - `The staff check could not read the admin group`: the members of
-          the admin group could not be read, so no role changed; statuses
-          were still checked (D-127). At most once a day. No ids.
+          the admin group could not be read, so the roles that depend on the
+          group were left as they were; statuses were still checked (D-127).
+          At most once a day. No ids.
 
         New problems are added to this list, and a client shows a subject
         it does not know as it is.

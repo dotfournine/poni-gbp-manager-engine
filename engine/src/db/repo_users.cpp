@@ -203,27 +203,41 @@ bool enable(pqxx::transaction_base& tx, const LockedUser& user, core::TimePoint 
     return true;
 }
 
-// What staff are told when a run changed someone's role.
-std::string role_change_body(const std::string& email, std::string_view role, bool initial_admin, const RoleRule& rule) {
+// What staff are told when a run changed someone's role, by the source its audit entry names.
+std::string role_change_body(const std::string& email, std::string_view role, std::string_view source, const RoleRule& rule) {
+    if (source == "role_account") {
+        return std::format("{} is now a role account (PONI_DIRECTORY_ROLE_ACCOUNT_OU), and a role account is never an administrator, "
+                           "so the staff check made them staff. Nothing they did changes.",
+                           email);
+    }
     if (role == "staff") {
         return std::format("{} is no longer in the admin group, so the staff check made them staff. Nothing they did changes.", email);
     }
-    const auto why = initial_admin ? std::format("that {} is the initial administrator (PONI_INITIAL_ADMIN_ACCOUNT)", email)
-                                   : std::format("{} in the admin group {}", email, rule.group.value_or(""));
+    const auto why = source == "initial_admin" ? std::format("that {} is the initial administrator (PONI_INITIAL_ADMIN_ACCOUNT)", email)
+                                               : std::format("{} in the admin group {}", email, rule.group.value_or(""));
     return std::format("The staff check found {}, so they can now change the notification rules, the connections, the AI settings "
                        "and the system settings.",
                        why);
 }
 
 // The role this run gives the user (D-127 points 1 to 4), written when it differs from the row's. `active` is their
-// status after this run. Only staff is written while the group is unread: a disabled user is never admin.
+// status after this run. While the group is unread, what needs no group still applies: a disabled user or a role
+// account is staff, the active initial admin admin; every other role is left as it is.
 void follow_role(pqxx::transaction_base& tx, const LockedUser& user, const StaffFinding& finding, bool active, const RoleRule& rule,
                  core::TimePoint now) {
-    if (active && !rule.group_read) return;
     // A user the list does not hold keeps the role-account flag they had (follow_role_account).
     const bool role_account = finding.answer == DirectoryAnswer::missing ? user.role_account : finding.role_account;
     const bool initial_admin = rule.initial_admin && text::ascii_iequals(user.email, *rule.initial_admin);
-    const std::string role = active && !role_account && (initial_admin || finding.admin_member) ? "admin" : "staff";
+    std::string role;
+    if (!active || role_account) {
+        role = "staff";
+    } else if (initial_admin || (rule.group_read && finding.admin_member)) {
+        role = "admin";
+    } else if (rule.group_read) {
+        role = "staff";
+    } else {
+        return;
+    }
     if (role == user.role) return;
     tx.exec("UPDATE users SET role = $2 WHERE id = $1", pqxx::params{user.id, role}).no_rows();
     if (!active) {
@@ -237,12 +251,13 @@ void follow_role(pqxx::transaction_base& tx, const LockedUser& user, const Staff
                       now);
         return;
     }
+    const std::string_view source = role_account ? "role_account" : initial_admin ? "initial_admin" : "admin_group";
     audit::record(tx, workspace_actor(),
                   {.action = "user.role_change",
                    .object_type = "user",
                    .object_id = std::to_string(user.id),
                    .before = {{"role", user.role}},
-                   .after = {{"role", role}, {"source", initial_admin ? "initial_admin" : "admin_group"}}},
+                   .after = {{"role", role}, {"source", source}}},
                   now);
     emit(tx,
          {.type = std::string(kEventSystemProblem),
@@ -251,7 +266,7 @@ void follow_role(pqxx::transaction_base& tx, const LockedUser& user, const Staff
           .review_id = std::nullopt,
           .subject = role == "admin" ? std::format("A staff account became an administrator: {}", user.email)
                                      : std::format("An administrator became staff: {}", user.email),
-          .body = role_change_body(user.email, role, initial_admin, rule),
+          .body = role_change_body(user.email, role, source, rule),
           .link_path = "/#/status"},
          now);
 }
@@ -346,8 +361,9 @@ void record_staff_check(pqxx::transaction_base& tx, const StaffCheckResult& resu
           .location_id = std::nullopt,
           .review_id = std::nullopt,
           .subject = "The staff check could not read the admin group",
-          .body = std::format("The staff check could not read the members of the admin group ({}), so every role was left as it "
-                              "was. Who may sign in was still checked.\n\n"
+          .body = std::format("The staff check could not read the members of the admin group ({}), so the roles that depend on "
+                              "the group were left as they were: a role account or a disabled user was still made staff, and the "
+                              "initial administrator admin. Who may sign in was still checked.\n\n"
                               "The initial administrator can still sign in and change the settings. If the Workspace account was "
                               "connected before the group was set, its token may lack the group scope: connect it again on the "
                               "status page. Otherwise check the group's address (PONI_DIRECTORY_ADMIN_GROUP).",
