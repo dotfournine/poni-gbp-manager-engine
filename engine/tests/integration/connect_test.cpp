@@ -444,6 +444,7 @@ TEST_F(Connect, AnAttemptStartedWithATokenStandsOnThatTokensSession) {
     // Every route takes the app's token (D-095). Whether the person who started is still signed in is asked of
     // the kind of session that started: a token's session here, with its own lifetime.
     const auto token = app_sign_in(staff("phone@heyponi.com"));
+    make_admin("phone@heyponi.com");  // only an administrator connects an account (D-127)
     auto started = start("gbp", token);
     clock_.advance(9min);
     google_accepts_the_code();

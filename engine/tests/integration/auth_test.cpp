@@ -150,7 +150,7 @@ TEST_F(Auth, EveryApiEndpointNeedsASession) {
     // route marked open by mistake fails this test instead of leaving the walk.
     std::vector<std::string> open;
     for (const auto& route : router_->routes()) {
-        if (route.info.access != http::Access::user) {
+        if (route.info.access == http::Access::anonymous) {
             std::string path;
             for (const auto& segment : route.segments) path += "/" + segment;
             open.push_back(std::format("{} {}", boost::beast::http::to_string(route.method), path));

@@ -187,7 +187,7 @@ ConnectService::ConnectService(db::Database& db, const core::Clock& clock, Clien
       flow_("poni-connect", kFlowCookie, "/api/connections", served_over_https(config)) {}
 
 void ConnectService::add_routes(Router& router) {
-    router.add(verb::post, "/api/connections/{account}/start", {Access::user, "connections.start"},
+    router.add(verb::post, "/api/connections/{account}/start", {Access::admin, "connections.start"},
                [this](const Request& request) { return start(request); });
     // Anonymous as far as the router goes: the session cookie is not sent with Google's redirect. Who it is
     // for is decided by the attempt the flow cookie belongs to.
