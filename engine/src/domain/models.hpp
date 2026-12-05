@@ -327,11 +327,12 @@ BOOST_DESCRIBE_STRUCT(GbpStatus, (), (connected, account_email, last_ok_at, last
 struct WorkspaceStatus {
     bool connected = false;
     std::optional<std::string> account_email;
+    std::optional<std::string> admin_group;  // from the configuration (D-127), not the database
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
     std::optional<std::string> last_error_at;
 };
-BOOST_DESCRIBE_STRUCT(WorkspaceStatus, (), (connected, account_email, last_ok_at, last_error, last_error_at))
+BOOST_DESCRIBE_STRUCT(WorkspaceStatus, (), (connected, account_email, admin_group, last_ok_at, last_error, last_error_at))
 
 struct IntegrationStatus {
     std::optional<std::string> last_ok_at;

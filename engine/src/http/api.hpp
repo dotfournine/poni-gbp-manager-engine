@@ -35,6 +35,8 @@ struct ApiOptions {
     std::optional<core::ApnsEnvironment> push_environment;
     // PONI_DIRECTORY_ROLE_ACCOUNT_OU: the directory's people in this unit are never offered or made users (D-106).
     std::optional<std::string> role_account_unit;
+    // PONI_DIRECTORY_ADMIN_GROUP, shown on the status page (D-127).
+    std::optional<std::string> admin_group;
 };
 
 } // namespace poni::http
