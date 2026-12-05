@@ -394,6 +394,24 @@ TEST_F(Posting, ARateLimitedPutIsRetriedBecauseNothingWasPosted) {
     EXPECT_EQ(open_posts(), 1);
 }
 
+// Status 0 (google::send): no PUT went out, because no token could be had, whether the token endpoint failed
+// or could not be reached. Not a 5xx of the PUT's: nothing is left open, and the job tries again.
+TEST_F(Posting, APutThatNeverWentOutForWantOfATokenIsRetried) {
+    const auto draft_id = waiting_draft();
+    gbp_.fail_put = gbp::ApiError{gbp::ApiError::Kind::unavailable, 0, "network error: Operation timed out"};
+    approve_and_post(draft_id);
+    EXPECT_EQ(post(draft_id, "status"), "failed");
+    EXPECT_EQ(draft(draft_id, "status"), "approved");
+    EXPECT_EQ(open_posts(), 0);
+    EXPECT_EQ(problems(), 0);
+    gbp_.fail_put.reset();
+    clock_.advance(2min);
+    run_jobs();
+    EXPECT_EQ(gbp_.puts.size(), 2u);
+    EXPECT_EQ(draft(draft_id, "status"), "posted");
+    EXPECT_EQ(open_posts(), 1);
+}
+
 TEST_F(Posting, ATimeoutAfterTheReplyWasStoredIsNotPostedAgainAndConfirmsLater) {
     const auto draft_id = waiting_draft();
     gbp_.put_times_out = true;

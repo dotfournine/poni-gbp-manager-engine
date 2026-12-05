@@ -18,9 +18,10 @@ class ReplyWriter {
 public:
     virtual ~ReplyWriter() = default;
 
-    // PUT .../reviews/{id}/reply. A 5xx (`unavailable`) or a transport failure
-    // (a throw) leaves the outcome unknown: never treat it as "not posted" and
-    // never send it again (D-062).
+    // PUT .../reviews/{id}/reply. A 5xx (`unavailable` with Google's status)
+    // or a transport failure (a throw) leaves the outcome unknown: never treat
+    // it as "not posted" and never send it again (D-062). Status 0: no PUT
+    // went out, for want of a token (google::send).
     virtual boost::asio::awaitable<Result<ReviewReply>> put_reply(ReviewName name, std::string comment) = 0;
 };
 

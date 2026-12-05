@@ -225,6 +225,26 @@ TEST_F(LocalPostsRemove, ARequestThatTheOutboundClientWouldNotSendIsGivenBackAtO
     EXPECT_EQ(problems(), 1);
 }
 
+// Only the outbound client's refusal is final. Any other failure on the way (the engine's own, its database say)
+// is no answer of Google's: the request stands and the job runs again, before the read and before the delete.
+TEST_F(LocalPostsRemove, AFailureOfTheEnginesOwnIsTriedAgainNotTakenForARefusal) {
+    const auto id = at_google(kSpaPosts, 1, "The engine stumbled.");
+    ASSERT_TRUE(request(id));
+    google_.get_fails_inside = true;
+    EXPECT_THROW(remove(id), std::runtime_error) << "the job runs again";
+    google_.get_fails_inside = false;
+    google_.delete_fails_inside = true;
+    EXPECT_THROW(remove(id), std::runtime_error);
+    EXPECT_EQ(post(id, "status"), "sent");
+    EXPECT_NE(post(id, "removal_requested_at"), "") << "the request stands";
+    EXPECT_EQ(problems(), 0);
+
+    google_.delete_fails_inside = false;
+    remove(id);
+    EXPECT_EQ(post(id, "status"), "removed");
+    EXPECT_EQ(google_.deletes.size(), 1u);
+}
+
 TEST_F(LocalPostsRemove, ARequestIsCarriedOutPromptlyOrGivenBack) {
     // Its job is gone: the request is given back, with a notice, instead of standing forever.
     const auto orphaned = at_google(kSpaPosts, 1, "The job vanished.");

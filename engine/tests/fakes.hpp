@@ -374,6 +374,9 @@ public:
     // The connection drops; with `timeout_after_deleting` the post is gone anyway.
     bool delete_times_out = false;
     bool timeout_after_deleting = false;
+    // The engine fails on the way (its database, say), and nothing is sent: neither a transport error nor the
+    // outbound client's refusal. As `get_fails_inside` for a get.
+    bool delete_fails_inside = false;
     struct Update {
         std::string name;
         std::vector<std::string> mask;
@@ -424,6 +427,7 @@ public:
 
     boost::asio::awaitable<gbp::Result<void>> delete_local_post(gbp::LocalPostName name) override {
         if (client_refuses) throw std::invalid_argument("the outbound client only sends DELETE for a local post");
+        if (delete_fails_inside) throw std::runtime_error("the engine's own failure");
         deletes.push_back(name.str());
         if (fail_delete) co_return std::unexpected(*fail_delete);
         if (delete_times_out && !timeout_after_deleting) throw boost::system::system_error(boost::asio::error::timed_out);
@@ -551,6 +555,7 @@ public:
     int get_calls = 0;
     // A get goes out and no answer comes back: a transport error.
     bool get_times_out = false;
+    bool get_fails_inside = false;
 
     boost::asio::awaitable<gbp::Result<gbp::LocalPostsPage>> list_local_posts(std::string account, std::string location_id,
                                                                               std::optional<std::string> page_token) override {
@@ -574,6 +579,7 @@ public:
         ++get_calls;
         if (client_refuses) throw std::invalid_argument("the outbound client does not send this request");
         if (get_times_out) throw boost::system::system_error(boost::asio::error::timed_out);
+        if (get_fails_inside) throw std::runtime_error("the engine's own failure");
         if (fail_get) co_return std::unexpected(*fail_get);
         if (name.account_id == account_id) {
             if (const auto* post = find_post(name.location_id, name.post_id)) co_return *post;
