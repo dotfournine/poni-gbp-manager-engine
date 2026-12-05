@@ -213,6 +213,7 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    status.version = std::string(core::kVersion);
                    status.pubsub.enabled = api.options.pubsub_enabled;
                    status.connect_configured = api.options.connect_configured;
+                   status.workspace.admin_group = api.options.admin_group;
                    status.ai.providers = api.options.llm_providers;
                    status.ai.llm_configured = std::ranges::contains(api.options.llm_providers, status.ai.models.analyzer.provider) &&
                                               std::ranges::contains(api.options.llm_providers, status.ai.models.generator.provider);

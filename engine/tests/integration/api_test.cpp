@@ -859,6 +859,13 @@ TEST_F(Api, SystemStatusShowsTokenSyncAndFailedJobs) {
     EXPECT_EQ(status.at("version").as_string(), PONI_VERSION);
 }
 
+TEST_F(Api, SystemStatusShowsTheAdminGroupFromTheConfiguration) {
+    EXPECT_TRUE(read("/api/system/status").at("workspace").at("admin_group").is_null());
+    api_options_.admin_group = "admins@heyponi.com";
+    build({});
+    EXPECT_EQ(read("/api/system/status").at("workspace").at("admin_group").as_string(), "admins@heyponi.com");
+}
+
 TEST_F(Api, TheStoredGbpTokenRoundTripsOnlyWithTheSameKey) {
     const auto box = core::SecretBox::from_base64_key(core::base64_encode(std::string(32, 'k'))).value();
     const auto other = core::SecretBox::from_base64_key(core::base64_encode(std::string(32, 'z'))).value();
