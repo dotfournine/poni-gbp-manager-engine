@@ -18,6 +18,7 @@
 #include <boost/json/serialize.hpp>
 #include <boost/json/value_from.hpp>
 
+#include <algorithm>
 #include <format>
 #include <map>
 #include <span>
@@ -439,7 +440,18 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
 
     for (const auto& [account_id, location, time_zone] : seen) {
         const auto location_id = gbp::strip_prefix(location.name, "locations/");
-        if (!location_id) continue;
+        if (!location_id || std::ranges::contains(seen_ids, *location_id)) continue;
+        const auto existing = tx.exec(
+            "SELECT id, access_status, google_account_id, title FROM locations WHERE google_location_id = $1 FOR UPDATE",
+            pqxx::params{*location_id});
+        // Google can list one location under two accounts: it is applied once a run, under the account it has when that
+        // is among them (else the first listed), so that its account does not flip on every run.
+        if (!existing.empty() && existing[0][2].as<std::string>() != account_id &&
+            std::ranges::any_of(seen, [&](const SeenLocation& other) {
+                return other.location.name == location.name && other.account_id == existing[0][2].as<std::string>();
+            })) {
+            continue;
+        }
         seen_ids.push_back(*location_id);
         ++outcome.seen;
 
@@ -465,9 +477,6 @@ DiscoveryOutcome apply_discovery(pqxx::transaction_base& tx, const std::vector<S
             now_text,
         };
 
-        const auto existing = tx.exec(
-            "SELECT id, access_status, google_account_id, title FROM locations WHERE google_location_id = $1 FOR UPDATE",
-            pqxx::params{*location_id});
         if (existing.empty()) {
             const auto id = tx.query_value<std::int64_t>(
                 R"sql(
