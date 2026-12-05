@@ -58,6 +58,7 @@ add_test(NAME drop_test_database
   COMMAND "${PONI_UV}" run --project "${PONI_REPOSITORY_DIR}/tools" --locked --no-dev poni-tools test-db --drop --name "${PONI_TEST_TEMPLATE}")
 set_tests_properties(drop_test_database PROPERTIES FIXTURES_CLEANUP prepared_database LABELS integration)
 add_executable(poni_integration_tests
+  integration/admin_routes_test.cpp
   integration/analysis_test.cpp
   integration/api_analysis_test.cpp
   integration/api_bodies_test.cpp
