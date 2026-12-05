@@ -69,6 +69,9 @@ services:
       # Development sign-in, so the contract check can reach the API. The
       # engine only allows it because PONI_PUBLIC_URL is plain http://localhost.
       PONI_DEV_LOGIN_EMAIL: contract-check@localhost
+      # The contract check signs in as the initial admin, so it can reach the
+      # admin routes (D-127 point 4).
+      PONI_INITIAL_ADMIN_ACCOUNT: contract-check@localhost
       # A folder stands in for the public bucket: the contract check builds a
       # report, whose page needs somewhere to go. It is gone with the container.
       PONI_PUBLIC_BUCKET: /tmp/poni-public

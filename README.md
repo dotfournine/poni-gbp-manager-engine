@@ -71,11 +71,12 @@ The engine refuses to start while migrations are pending or no knowledge base is
 Secrets live outside the repository, in `~/.config/poni-gbp/`. The engine reads `~/.config/poni-gbp/engine.env` by itself when no `--config` is given. Create it once (mode 600):
 
 ```bash
-umask 077 && printf 'PONI_SECRET_KEY=%s\nPONI_DEV_LOGIN_EMAIL=dev@localhost\n' "$(openssl rand -base64 32)" > ~/.config/poni-gbp/engine.env
+umask 077 && printf 'PONI_SECRET_KEY=%s\nPONI_DEV_LOGIN_EMAIL=dev@localhost\nPONI_INITIAL_ADMIN_ACCOUNT=dev@localhost\n' "$(openssl rand -base64 32)" > ~/.config/poni-gbp/engine.env
 ```
 
 - `PONI_SECRET_KEY` encrypts the GBP token in the database.
 - `PONI_DEV_LOGIN_EMAIL` switches on development sign-in, so the dashboard works locally without a Google OAuth client. The engine only accepts it while `PONI_PUBLIC_URL` is plain `http://localhost`.
+- `PONI_INITIAL_ADMIN_ACCOUNT` makes the development sign-in the initial admin, so the local dashboard can reach the admin-only routes (D-127).
 
 The GBP managing account is connected in the dashboard. That needs `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `PONI_CONNECTIONS_OAUTH_CLIENT_SECRET` in `engine.env`, the connections OAuth client with its local redirect addresses (creating it: [deploy/README.md](deploy/README.md)). The status page shows whether Google still accepts the stored token.
 
@@ -128,6 +129,8 @@ Settings are environment variables. `--config FILE` (or `PONI_CONFIG`) names an 
 | `PONI_REVIEW_FULL_SYNC_INTERVAL_S` | `3600` | How often every review of a location is reconciled |
 | `PONI_STAFF_CHECK_INTERVAL_S` | `300` | How often the staff check reads the Workspace directory's list and disables or enables users (D-106); at least 60 |
 | `PONI_DIRECTORY_ROLE_ACCOUNT_OU` | none | The Workspace's organizational unit of role accounts, its full path as in the Admin console (`/Role Accounts`). Accounts in it or in a unit under it are not listed and cannot be assigned an escalation (D-106). Unset: there are none |
+| `PONI_DIRECTORY_ADMIN_GROUP` | none | The address of the Workspace group whose members are the admins; every other user is staff. The group may be of another domain of the Workspace (D-127). Unset: only the initial admin is one |
+| `PONI_INITIAL_ADMIN_ACCOUNT` | none | One address of the sign-in domain, or the development sign-in's own, that is admin whenever its user is active and not a role account, whatever the group says: the way in on a new installation (D-127) |
 | `PONI_PUBSUB_SUBSCRIPTION` | none | `projects/…/subscriptions/…`; empty means polling only |
 | `PONI_GOOGLE_CREDENTIALS` | `adc` | Pub/Sub credentials: `adc` (gcloud, development) or `metadata` (the VM's service account) |
 | `PONI_PUBSUB_PULL_INTERVAL_S` | `30` | How often notifications are pulled |

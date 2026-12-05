@@ -96,6 +96,8 @@ services:
       # to start without it when the OAuth client above is set.
       PONI_GOOGLE_PLACES_API_KEY: ${PONI_GOOGLE_PLACES_API_KEY:-}
       PONI_DIRECTORY_ROLE_ACCOUNT_OU: ${PONI_DIRECTORY_ROLE_ACCOUNT_OU:-}
+      PONI_DIRECTORY_ADMIN_GROUP: ${PONI_DIRECTORY_ADMIN_GROUP:-}
+      PONI_INITIAL_ADMIN_ACCOUNT: ${PONI_INITIAL_ADMIN_ACCOUNT:-}
       # Caddy is the only client, so the visitor's address is in X-Forwarded-For.
       PONI_TRUST_FORWARDED_FOR: "true"
       # Pub/Sub as the VM's service account; empty subscription = polling only.
