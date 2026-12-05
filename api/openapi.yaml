@@ -5083,8 +5083,11 @@ components:
             `location.discovery_deferred`, and the object id is Google's
             location id), `user` (signing in and out,
             a person's `user.create` of someone from the Workspace directory,
-            and the staff check's `user.disable`, `user.enable` and
-            `user.update` by `system:workspace`, D-106), `device` and
+            the staff check's `user.disable`, `user.enable` and
+            `user.update` by `system:workspace`, D-106, and `user.role_change`
+            by `system:workspace`, the staff check, or by `system:bootstrap`,
+            the initial administrator's or a development sign-in, D-127),
+            `device` and
             `credential`. Entries about a `report_share_link`
             are from before D-104, which removed share links. The list grows
             like the actions do.
@@ -5255,7 +5258,7 @@ components:
       type: object
       description: The Workspace administrator's connection.
       additionalProperties: false
-      required: [connected, account_email, last_ok_at, last_error, last_error_at]
+      required: [connected, account_email, admin_group, last_ok_at, last_error, last_error_at]
       properties:
         connected:
           type: boolean
@@ -5263,6 +5266,9 @@ components:
         account_email:
           type: [string, "null"]
           description: The address of the connected administrator, as Google named it when the account was connected (D-100). Null while nothing is connected.
+        admin_group:
+          type: [string, "null"]
+          description: The admin group's address (`PONI_DIRECTORY_ADMIN_GROUP`, D-127); null when none is set, and then only the initial administrator is an admin.
         last_ok_at:
           type: [string, "null"]
           format: date-time
@@ -5272,7 +5278,10 @@ components:
             could use it.
         last_error:
           type: [string, "null"]
-          description: What the last staff check could not do (read the list, or find the connected administrator in it); null after a success.
+          description: >-
+            What the last staff check could not do (read the list, find the connected administrator in it,
+            or read the admin group (the statuses were still checked; the roles were left as they were));
+            null after a success.
         last_error_at:
           type: [string, "null"]
           format: date-time
@@ -6983,6 +6992,15 @@ components:
           of the directory's users could not be read, or does not hold the
           connected administrator as an active administrator, so nobody was
           disabled or enabled. At most once a day. No ids.
+        - `A staff account became an administrator: <address>`: the staff
+          check found the person added to the admin group, or they are the
+          initial administrator, and made them an admin (D-127). No ids.
+        - `An administrator became staff: <address>`: the staff check found
+          the person taken out of the admin group, or no longer the initial
+          administrator, and made them staff (D-127). No ids.
+        - `The staff check could not read the admin group`: the members of
+          the admin group could not be read, so no role changed; statuses
+          were still checked (D-127). At most once a day. No ids.
 
         New problems are added to this list, and a client shows a subject
         it does not know as it is.
