@@ -6,6 +6,7 @@
 #include "db/repo_auth.hpp"
 #include "http/api_support.hpp"
 
+#include <boost/asio/ip/address.hpp>
 #include <boost/describe/class.hpp>
 #include <boost/json/value_from.hpp>
 
@@ -44,7 +45,20 @@ BOOST_DESCRIBE_STRUCT(AppTokenRequest, (), (code, code_verifier))
 // the sign-in flow needs no server-side storage (http/browser_flow.hpp).
 constexpr std::string_view kFlowCookie = "poni_signin";
 constexpr auto kFlowLifetime = 600s;
-constexpr std::size_t kMaxThrottleEntries = 10'000;
+
+// What the attempt limit counts an address under. An IPv6 address counts by
+// its /64, the least a subscriber is given, so that one network cannot try
+// from endless addresses; an IPv4 address written as IPv6 counts as itself.
+std::string throttle_key(std::string_view client) {
+    boost::system::error_code ec;
+    const auto address = asio::ip::make_address(client, ec);
+    if (ec || !address.is_v6()) return std::string(client);
+    const auto v6 = address.to_v6();
+    if (v6.is_v4_mapped()) return asio::ip::make_address_v4(asio::ip::v4_mapped, v6).to_string();
+    auto bytes = v6.to_bytes();
+    std::fill(bytes.begin() + 8, bytes.end(), 0);
+    return asio::ip::address_v6(bytes).to_string() + "/64";
+}
 
 Response too_many_attempts(std::chrono::seconds wait) {
     auto response = Response::error(429, "too_many_attempts", "Too many sign-in attempts. Try again later.");
@@ -167,13 +181,18 @@ bool address_in_domain(std::string_view email, std::string_view domain) {
 
 std::optional<std::chrono::seconds> LoginThrottle::attempt(std::string_view client) {
     const auto now = clock_.now();
-    if (entries_.size() >= kMaxThrottleEntries) {
-        std::erase_if(entries_, [&](const auto& item) {
-            return now >= item.second.locked_until && now - item.second.window_start >= options_.window;
-        });
+    auto key = throttle_key(client);
+    auto it = entries_.find(key);
+    if (it == entries_.end()) {
+        if (entries_.size() >= options_.max_clients) {
+            std::erase_if(entries_, [&](const auto& item) {
+                return now >= item.second.locked_until && now - item.second.window_start >= options_.window;
+            });
+        }
+        // Still full: a new address waits, so that the map cannot grow without end.
+        if (entries_.size() >= options_.max_clients) return options_.lockout;
+        it = entries_.emplace(std::move(key), Entry{now, 0, {}}).first;
     }
-    auto it = entries_.find(client);
-    if (it == entries_.end()) it = entries_.emplace(std::string(client), Entry{now, 0, {}}).first;
     auto& entry = it->second;
 
     if (now < entry.locked_until) {
@@ -333,7 +352,10 @@ asio::awaitable<Response> AuthService::google_callback(const Request& request) {
     const auto secret = flow_.secret(request);
     const auto challenge = secret ? BrowserFlow::note(*secret) : std::nullopt;
     const auto kind = challenge ? SessionKind::app : SessionKind::browser;
-    if (wait) co_return kind == SessionKind::app ? login_error("too_many_attempts", kind) : too_many_attempts(*wait);
+    const auto refuse = [&](std::chrono::seconds wait_for) {
+        return kind == SessionKind::app ? login_error("too_many_attempts", kind) : too_many_attempts(wait_for);
+    };
+    if (wait) co_return refuse(*wait);
     if (!provider_) co_return login_error("not_configured", kind);
 
     if (!secret) co_return login_error("expired", kind);
@@ -341,15 +363,17 @@ asio::awaitable<Response> AuthService::google_callback(const Request& request) {
     const auto code = flow_.returned_code(request, *secret);
     if (!code) co_return login_error(code.error(), kind);
 
-    std::expected<identity::Identity, std::string> identity = std::unexpected(std::string("not attempted"));
+    std::expected<identity::Identity, identity::RedeemError> identity = std::unexpected(identity::RedeemError{.reason = "not attempted"});
     try {
         identity = co_await provider_->redeem(*code, flow_.verifier(*secret), config_.public_url + "/api/auth/google/callback",
                                               flow_.derive("nonce", *secret));
     } catch (const std::exception& e) {
-        identity = std::unexpected(std::string(e.what()));
+        identity = std::unexpected(identity::RedeemError{.reason = e.what()});
     }
     if (!identity) {
-        log::warn("sign-in failed", {{"reason", identity.error()}});
+        log::warn("sign-in failed", {{"reason", identity.error().reason}});
+        // Too many sign-ins wait for Google already: refused, not queued, as over the attempt limit.
+        if (const auto busy = identity.error().busy_for) co_return refuse(*busy);
         co_return login_error("failed", kind);
     }
     if (!domain_allowed(*identity, config_.signin_domain)) {

@@ -110,15 +110,21 @@ Result<TokenResponse> read_token(const http::ClientResponse& response, std::stri
     return std::move(*token);
 }
 
-// POST https://oauth2.googleapis.com/token with the given form fields, after a slot from the limiter under `limiter_key`.
+// POST https://oauth2.googleapis.com/token with the given form fields, after a slot from the limiter under `limiter_key`;
+// with `max_wait`, nothing is sent if that slot is further off.
 asio::awaitable<Result<TokenResponse>> token_request(http::Client& http, core::RateLimiter& limiter, std::string_view limiter_key,
-                                                     std::string form_body) {
+                                                     std::string form_body, std::optional<std::chrono::seconds> max_wait = std::nullopt) {
     http::ClientRequest request;
     request.method = http::ClientMethod::post;
     request.url = boost::urls::url("https://oauth2.googleapis.com/token");
     request.content_type = "application/x-www-form-urlencoded";
     request.body = std::move(form_body);
-    co_await limiter.acquire(limiter_key);
+    if (!max_wait) {
+        co_await limiter.acquire(limiter_key);
+    } else if (const bool slot = co_await limiter.try_acquire(limiter_key, *max_wait); !slot) {
+        co_return std::unexpected(ApiError{ApiError::Kind::rate_limited, 0,
+                                           std::format("the wait for a slot under {} is over {} s: nothing was sent", limiter_key, max_wait->count())});
+    }
     const auto response = co_await http.send(std::move(request));
     co_return read_token(response, "token response");
 }
@@ -195,11 +201,13 @@ ApiError invalid_response(std::string message) { return {ApiError::Kind::invalid
 
 asio::awaitable<Result<CodeExchange>> exchange_code(http::Client& http, core::RateLimiter& limiter, std::string_view limiter_key,
                                                     std::string client_id, std::string client_secret, std::string code,
-                                                    std::string redirect_uri, std::string code_verifier) {
+                                                    std::string redirect_uri, std::string code_verifier,
+                                                    std::optional<std::chrono::seconds> max_wait) {
     auto tokens = co_await token_request(
         http, limiter, limiter_key,
         std::format("grant_type=authorization_code&code={}&client_id={}&client_secret={}&redirect_uri={}&code_verifier={}", http::form_encode(code),
-                    http::form_encode(client_id), http::form_encode(client_secret), http::form_encode(redirect_uri), http::form_encode(code_verifier)));
+                    http::form_encode(client_id), http::form_encode(client_secret), http::form_encode(redirect_uri), http::form_encode(code_verifier)),
+        max_wait);
     if (!tokens) co_return std::unexpected(std::move(tokens.error()));
     CodeExchange exchanged{.tokens = std::move(*tokens), .id_token_claims = std::nullopt};
     if (exchanged.tokens.id_token) exchanged.id_token_claims = decode_claims(*exchanged.tokens.id_token);

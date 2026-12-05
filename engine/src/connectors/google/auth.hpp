@@ -170,9 +170,12 @@ struct CodeExchange {
 // for sign-in (identity::GoogleProvider) and connecting an account
 // (http/connect). Sign-in has a limiter key of its own, so it cannot hold up
 // the engine's refreshes. The only way to an ID token's claims (D-033 point 3).
+// With `max_wait`, nothing is sent if the limiter would hold the request
+// longer: the answer is then `rate_limited` without an HTTP status.
 boost::asio::awaitable<Result<CodeExchange>> exchange_code(http::Client& http, core::RateLimiter& limiter, std::string_view limiter_key,
                                                            std::string client_id, std::string client_secret, std::string code,
-                                                           std::string redirect_uri, std::string code_verifier);
+                                                           std::string redirect_uri, std::string code_verifier,
+                                                           std::optional<std::chrono::seconds> max_wait = std::nullopt);
 
 // ---- one authorised call ---------------------------------------------------------------
 

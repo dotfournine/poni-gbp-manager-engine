@@ -257,6 +257,20 @@ TEST_F(Auth, TooManySignInAttemptsFromOneAddressAreRefused) {
     EXPECT_EQ(get("/api/auth/google/start").status, 302u);
 }
 
+// While too many sign-ins wait for Google's token endpoint, a callback is
+// answered at once as over the attempt limit, instead of joining the queue.
+TEST_F(Auth, ASignInIsRefusedNotQueuedWhileTooManyWaitForGoogle) {
+    provider_.busy_for = 5s;
+    const auto refused = sign_in_response(staff());
+    EXPECT_EQ(refused.status, 429u);
+    EXPECT_EQ(error_code(refused), "too_many_attempts");
+    EXPECT_EQ(header(refused, "Retry-After"), "5");
+    EXPECT_EQ(count("sessions"), 0);
+
+    provider_.busy_for.reset();
+    EXPECT_EQ(header(sign_in_response(staff()), "Location"), "http://localhost:5173/");
+}
+
 TEST_F(Auth, DevelopmentSignInExistsOnlyWhenSwitchedOn) {
     const auto off = call(verb::post, "/api/auth/dev-login");
     EXPECT_EQ(off.status, 404u);
