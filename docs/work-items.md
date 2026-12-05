@@ -20,19 +20,11 @@ What is left is the owner's.
 
 ## Admin role from a Workspace group (D-127)
 
-### Build the admin role
-
-**What and why.** Two roles, `admin` and `staff`. The admins are the members of one Workspace group, read by the staff check, plus `PONI_INITIAL_ADMIN_EMAIL`. The notification rules, the connections, the AI settings, the change of the system settings, the lift of the global auto-reply pause, and audit entries that are neither a location's nor a client's become admin-only. The whole request is the owner's `change-request-admin-role.md`, kept outside the repository.
-
-**Done when:** the request's section 5 is built and its checks pass, and the message to the web app (its section 8) is written.
-
-**Touches:** `AuthService::authorize`, `repo::apply_staff_check`, `http::why_refused`, `connect.cpp`, the mock; D-007, D-042, D-106, D-127.
-
 ### Make the admin group (the owner)
 
-**What.** After the release: create the security group and add the admins, give the custom admin role "Groups: Read", set `PONI_DIRECTORY_ADMIN_GROUP` and `PONI_INITIAL_ADMIN_EMAIL`, and connect the Workspace account again.
+**What.** After the release: create the security group and add the admins, give the custom admin role "Groups: Read", set `PONI_DIRECTORY_ADMIN_GROUP` and `PONI_INITIAL_ADMIN_ACCOUNT`, and connect the Workspace account again.
 
-**Done when:** the status page shows the group, and an admin and a staff member see what D-127 point 5 says.
+**Done when:** the status page shows the group, an admin and a staff member see what D-127 point 5 says, and the points Google's documentation leaves open are tried on the real Workspace: a custom role with Users → Read and Groups → Read can call the members list with derived membership; a `USER` member's `id` equals the users list's `id`; what a nested member of another domain does; how a suspended member appears; what a missing or unreadable group answers.
 
 **Touches:** `deploy/README.md`; D-106 point 2, D-127 points 2 to 4.
 
