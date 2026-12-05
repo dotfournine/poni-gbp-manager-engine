@@ -302,14 +302,12 @@ void check_combinations(Settings& s, const Config& c) {
     if (s.failed()) return;
     if (const auto problem = public_url_problem(c)) return s.fail(*problem);
     // The development address is let through because parse_domain refuses "localhost"; it is refused with https anyway.
+    // The sign-in domain is lower-cased (parse_domain), and so is what parse_address gives.
     const auto& admin = c.initial_admin_account;
-    const bool development_address = admin && !c.dev_login_email.empty() && text::ascii_iequals(*admin, c.dev_login_email);
-    if (admin && !development_address) {
-        const auto address = parse_address(*admin);
-        if (!address || !text::ascii_iequals(address->substr(address->find('@') + 1), c.signin_domain)) {
-            return s.fail(std::format("PONI_INITIAL_ADMIN_ACCOUNT must be an address of {}, or the development sign-in's PONI_DEV_LOGIN_EMAIL",
-                                      c.signin_domain));
-        }
+    const bool development_address = !c.dev_login_email.empty() && text::ascii_iequals(admin.value_or(""), c.dev_login_email);
+    if (admin && !development_address && !parse_address(*admin).value_or("").ends_with("@" + c.signin_domain)) {
+        return s.fail(std::format("PONI_INITIAL_ADMIN_ACCOUNT must be an address of {}, or the development sign-in's PONI_DEV_LOGIN_EMAIL",
+                                  c.signin_domain));
     }
     if (!c.public_folder_url.empty() && !c.public_bucket_is_folder()) {
         return s.fail("PONI_PUBLIC_FOLDER_URL is the address of a local folder: PONI_PUBLIC_BUCKET must be that folder's path "
