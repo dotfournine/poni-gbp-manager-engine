@@ -1,8 +1,9 @@
 // What an upload needs before anything is stored: reading what a file is
 // from its own bytes (a JPEG or PNG and its size; an MP4 or QuickTime video,
 // its size and its length), Google's requirements for a post's photo and for
-// its video, and a request body limit that belongs to the route, with the
-// question of who is calling asked before a large body is read.
+// its video, a request body limit that belongs to the route, with the
+// question of who is calling asked before a large body is read, and the cap
+// on connections at once, of which a slow upload holds a place.
 
 #include "core/crypto.hpp"
 #include "core/tls.hpp"
@@ -30,6 +31,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace poni;
@@ -512,4 +514,34 @@ TEST_F(BodyLimit, AFileOnItsWayInIsGivenUpWhenTheServerStops) {
         co_return rest.empty();
     }());
     EXPECT_TRUE(closed) << "the connection is closed at once, without an answer: the engine does not wait minutes for a file while it stops";
+}
+
+TEST_F(BodyLimit, ASlowUploadHoldsAPlaceAndAtTheCapTheNextCallerWaitsForOneToEnd) {
+    // Each connection costs a descriptor, and a slow upload holds one for minutes: at the cap the
+    // next caller waits in the system's queue, and is served once a connection ends.
+    http::Server server(io_.get_executor(), router_, "127.0.0.1", 0, 1);
+    server.start();
+    const auto [answered_while_full, status] = test::run(io_, [&]() -> asio::awaitable<std::pair<bool, std::string>> {
+        const asio::ip::tcp::endpoint at{asio::ip::make_address("127.0.0.1"), server.port()};
+        asio::ip::tcp::socket upload(io_);
+        co_await upload.async_connect(at, asio::use_awaitable);
+        const auto start = std::format("POST /files HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/octet-stream\r\n"
+                                       "Content-Length: {}\r\n\r\n{}",
+                                       2 * 1024 * 1024, std::string(1000, 'x'));
+        co_await asio::async_write(upload, asio::buffer(start), asio::use_awaitable);
+        asio::ip::tcp::socket next(io_);
+        co_await next.async_connect(at, asio::use_awaitable);
+        const std::string small = "POST /small HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\nhi";
+        co_await asio::async_write(next, asio::buffer(small), asio::use_awaitable);
+        asio::steady_timer pause(io_, std::chrono::milliseconds(200));
+        co_await pause.async_wait(asio::use_awaitable);
+        const bool answered = next.available() > 0;
+        upload.close();
+        std::string text(12, ' ');
+        co_await asio::async_read(next, asio::buffer(text), asio::use_awaitable);
+        server.stop();
+        co_return std::pair{answered, text};
+    }());
+    EXPECT_FALSE(answered_while_full) << "the second caller is not served while the upload holds the one place";
+    EXPECT_EQ(status, "HTTP/1.1 200") << "and is served once the upload's connection ends";
 }
