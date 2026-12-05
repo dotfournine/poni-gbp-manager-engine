@@ -62,16 +62,6 @@ std::expected<std::optional<google::OAuthCredentials>, std::string> load_oauth_c
     return std::optional(std::move(*credentials));
 }
 
-void save_gbp_credentials(pqxx::transaction_base& tx, const core::SecretBox& box,
-                          const google::OAuthCredentials& credentials, core::TimePoint now) {
-    save_oauth_credentials(tx, box, kGbpCredential, credentials, std::nullopt, now);
-}
-
-std::expected<std::optional<google::OAuthCredentials>, std::string> load_gbp_credentials(pqxx::transaction_base& tx,
-                                                                                         const core::SecretBox& box) {
-    return load_oauth_credentials(tx, box, kGbpCredential);
-}
-
 void mark_integration_ok(pqxx::transaction_base& tx, std::string_view name, core::TimePoint now,
                          const boost::json::object& detail) {
     tx.exec(

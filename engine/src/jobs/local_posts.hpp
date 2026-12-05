@@ -86,8 +86,6 @@ public:
     // many syncs were enqueued.
     boost::asio::awaitable<std::size_t> enqueue_due();
 
-    const LocalPostOptions& options() const { return options_; }
-
 private:
     db::Database& db_;
     const core::Clock& clock_;

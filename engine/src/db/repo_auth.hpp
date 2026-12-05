@@ -51,12 +51,6 @@ std::expected<std::optional<google::OAuthCredentials>, std::string> load_oauth_c
                                                                                            const core::SecretBox& box,
                                                                                            std::string_view name);
 
-// The same for the GBP managing account ("gbp"), saved without an address.
-void save_gbp_credentials(pqxx::transaction_base& tx, const core::SecretBox& box,
-                          const google::OAuthCredentials& credentials, core::TimePoint now);
-std::expected<std::optional<google::OAuthCredentials>, std::string> load_gbp_credentials(pqxx::transaction_base& tx,
-                                                                                         const core::SecretBox& box);
-
 // ---- integration status --------------------------------------------------------
 
 inline constexpr std::string_view kGbpTokenStatus = "gbp_token";

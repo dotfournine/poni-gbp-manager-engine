@@ -836,7 +836,7 @@ TEST_F(Api, SystemStatusShowsTokenSyncAndFailedJobs) {
         const auto box = core::SecretBox::from_base64_key(core::base64_encode(std::string(32, 'k'))).value();
         pqxx::connection conn{url()};
         pqxx::work tx{conn};
-        repo::save_gbp_credentials(tx, box, {"id", "secret", "refresh"}, clock_.now());
+        repo::save_oauth_credentials(tx, box, repo::kGbpCredential, {"id", "secret", "refresh"}, std::nullopt, clock_.now());
         repo::mark_integration_error(tx, repo::kGbpTokenStatus, "HTTP 400 invalid_grant", clock_.now());
         repo::record_sync_error(tx, {location_id("9002")}, "HTTP 403 PERMISSION_DENIED", clock_.now(), 120s, false);
         tx.exec("INSERT INTO jobs (kind, status, run_at, attempts, last_error, created_at, updated_at, finished_at) "
@@ -863,14 +863,15 @@ TEST_F(Api, TheStoredGbpTokenRoundTripsOnlyWithTheSameKey) {
     const auto box = core::SecretBox::from_base64_key(core::base64_encode(std::string(32, 'k'))).value();
     const auto other = core::SecretBox::from_base64_key(core::base64_encode(std::string(32, 'z'))).value();
     pqxx::work tx{conn()};
-    EXPECT_FALSE(repo::load_gbp_credentials(tx, box).value()) << "nothing stored yet";
+    EXPECT_FALSE(repo::load_oauth_credentials(tx, box, repo::kGbpCredential).value()) << "nothing stored yet";
 
-    repo::save_gbp_credentials(tx, box, {"client-id", "client-secret", "the-refresh-token"}, clock_.now());
-    const auto loaded = repo::load_gbp_credentials(tx, box);
+    repo::save_oauth_credentials(tx, box, repo::kGbpCredential, {"client-id", "client-secret", "the-refresh-token"}, std::nullopt,
+                                 clock_.now());
+    const auto loaded = repo::load_oauth_credentials(tx, box, repo::kGbpCredential);
     ASSERT_TRUE(loaded && *loaded);
     EXPECT_EQ((*loaded)->refresh_token, "the-refresh-token");
 
-    const auto wrong_key = repo::load_gbp_credentials(tx, other);
+    const auto wrong_key = repo::load_oauth_credentials(tx, other, repo::kGbpCredential);
     ASSERT_FALSE(wrong_key);
     EXPECT_THAT(wrong_key.error(), testing::HasSubstr("another PONI_SECRET_KEY"));
 
