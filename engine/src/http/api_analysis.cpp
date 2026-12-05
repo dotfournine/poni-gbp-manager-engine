@@ -109,14 +109,14 @@ void add_analysis_routes(Router& router, const Api& api) {
     // The ETag covers what the PATCH can set, not the providers the engine is configured with (D-108).
     const auto ai_etag = [](const model::AiSettings& settings) { return core::etag(repo::editable(settings)); };
 
-    router.add(verb::get, "/api/ai/settings", {Access::user, "ai_settings.read"},
+    router.add(verb::get, "/api/ai/settings", {Access::admin, "ai_settings.read"},
                [api, ai_etag](const Request&) -> asio::awaitable<Response> {
                    auto settings = co_await api.query([](pqxx::work& tx) { return repo::get_ai_settings(tx); });
                    settings.providers = api.options.llm_providers;
                    co_return respond_tagged(repo::Result<model::AiSettings>(std::move(settings)), ai_etag);
                });
 
-    router.add(verb::patch, "/api/ai/settings", {Access::user, "ai_settings.update"},
+    router.add(verb::patch, "/api/ai/settings", {Access::admin, "ai_settings.update"},
                [api, ai_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto patch = body_as<repo::AiSettingsPatch>(request);
                    if (!patch) co_return patch.error();

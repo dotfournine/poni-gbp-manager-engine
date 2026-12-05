@@ -325,8 +325,11 @@ asio::awaitable<std::optional<Response>> AuthService::authorize(Request& request
             co_return Response::error(403, "csrf_token_invalid", "The request is missing a valid X-CSRF-Token header.");
         }
     }
-    // One role today (D-007): a signed-in user may do everything. Roles will
-    // be decided here, from request.principal and route.action.
+    // After the CSRF and Origin checks, so that a changing request another site made is refused as that (D-127).
+    if (route.access == Access::admin && request.principal->role != "admin") {
+        log::info("refused a route for administrators", {{"user_id", request.principal->user_id}, {"action", route.action}});
+        co_return Response::error(403, "admin_only", "Only an administrator can do this.");
+    }
     co_return std::nullopt;
 }
 
