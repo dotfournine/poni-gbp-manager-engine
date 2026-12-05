@@ -1536,7 +1536,9 @@ std::vector<SyncLocation> locations_due_for_local_posts_sync(pqxx::transaction_b
     return db::rows_as<SyncLocation>(
         tx,
         "SELECT l.id, l.google_location_id, l.google_account_id FROM locations l WHERE l.enabled AND l.access_status = 'active' "
-        "AND (l.local_posts_synced_at IS NULL OR l.local_posts_synced_at <= $1::timestamptz "
+        // A failed read counts as a read for the hour: retrying every tick would spend the budget creates, edits and deletes share.
+        "AND (greatest(l.local_posts_synced_at, l.local_posts_sync_error_at) IS NULL "
+        "     OR greatest(l.local_posts_synced_at, l.local_posts_sync_error_at) <= $1::timestamptz "
         "     OR EXISTS (SELECT 1 FROM local_posts p WHERE p.location_id = l.id AND p.status IN ('sending', 'unknown'))) "
         "ORDER BY l.id",
         pqxx::params{to_timestamptz(read_before)});
