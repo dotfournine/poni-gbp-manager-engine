@@ -9,6 +9,7 @@
 #include <boost/asio/detached.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
@@ -44,6 +45,9 @@ constexpr auto kWriteTimeout = 30s;
 // connection does not arrive in a minute. This is the slowest sender that
 // is still waited for.
 constexpr std::size_t kSlowestUploadBytesPerSecond = 128 * 1024;
+// A failed accept (out of descriptors, above all) fails again at once: without
+// a pause the one thread would spin and every job and request with it.
+constexpr auto kAcceptRetry = 100ms;
 
 // The router's Request for what the header says: the method, the target and
 // the header names in lower case. Nothing for a target that is no path.
@@ -64,30 +68,53 @@ std::optional<Request> request_of(const Header& header, const std::string& remot
 
 // All members are used on the io_context thread only.
 struct Server::Impl : std::enable_shared_from_this<Server::Impl> {
-    Impl(asio::any_io_executor ex, const Router& r) : acceptor(ex), router(r) {}
+    Impl(asio::any_io_executor ex, const Router& r, std::size_t max) : acceptor(ex), pause(ex), router(r), max_connections(max) {}
 
     tcp::acceptor acceptor;
+    // The accept loop's wait, for room under the cap or after a failed accept; a connection's end
+    // and stop() cut it short.
+    asio::steady_timer pause;
     const Router& router;
+    const std::size_t max_connections;
+    std::size_t connections = 0;
     bool stopping = false;
     // Connections waiting for a request, or in the middle of sending a file; closed on stop().
     std::unordered_set<beast::tcp_stream*> waiting;
+
+    // Gives a connection's place under the cap back however its session ends.
+    struct Release {
+        Impl& impl;
+        ~Release() {
+            --impl.connections;
+            impl.pause.cancel();
+        }
+    };
 
     asio::awaitable<void> accept_loop() {
         const auto self = shared_from_this();
         while (!stopping) {
             boost::system::error_code ec;
+            if (connections >= max_connections) {
+                pause.expires_at(asio::steady_timer::time_point::max());
+                co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ec));
+                continue;
+            }
             auto socket = co_await acceptor.async_accept(asio::redirect_error(asio::use_awaitable, ec));
             if (ec) {
                 if (stopping || ec == asio::error::operation_aborted) break;
                 log::warn("http: accept failed", {{"error", ec.message()}});
+                pause.expires_after(kAcceptRetry);
+                co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ec));
                 continue;
             }
+            ++connections;
             asio::co_spawn(acceptor.get_executor(), session(beast::tcp_stream(std::move(socket))), asio::detached);
         }
     }
 
     asio::awaitable<void> session(beast::tcp_stream stream) {
         const auto self = shared_from_this();
+        const Release release{*this};
         beast::flat_buffer buffer;
         boost::system::error_code ec;
         std::string remote_ip;
@@ -261,8 +288,9 @@ struct Server::Impl : std::enable_shared_from_this<Server::Impl> {
     }
 };
 
-Server::Server(asio::any_io_executor ex, const Router& router, const std::string& host, std::uint16_t port)
-    : impl_(std::make_shared<Impl>(std::move(ex), router)) {
+Server::Server(asio::any_io_executor ex, const Router& router, const std::string& host, std::uint16_t port,
+               std::size_t max_connections)
+    : impl_(std::make_shared<Impl>(std::move(ex), router, max_connections)) {
     const tcp::endpoint endpoint(asio::ip::make_address(host), port);
     impl_->acceptor.open(endpoint.protocol());
     impl_->acceptor.set_option(asio::socket_base::reuse_address(true));
@@ -279,6 +307,7 @@ void Server::stop() {
     impl_->stopping = true;
     boost::system::error_code ec;
     impl_->acceptor.close(ec);
+    impl_->pause.cancel();
     for (auto* stream : impl_->waiting) stream->cancel();
 }
 
