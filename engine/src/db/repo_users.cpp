@@ -229,14 +229,12 @@ void follow_role(pqxx::transaction_base& tx, const LockedUser& user, const Staff
     const bool role_account = finding.answer == DirectoryAnswer::missing ? user.role_account : finding.role_account;
     const bool initial_admin = rule.initial_admin && text::ascii_iequals(user.email, *rule.initial_admin);
     std::string role;
-    if (!active || role_account) {
-        role = "staff";
-    } else if (initial_admin || (rule.group_read && finding.admin_member)) {
+    if (active && !role_account && (initial_admin || (rule.group_read && finding.admin_member))) {
         role = "admin";
-    } else if (rule.group_read) {
+    } else if (!active || role_account || rule.group_read) {
         role = "staff";
     } else {
-        return;
+        return;  // an active person's role that only the unread group can say
     }
     if (role == user.role) return;
     tx.exec("UPDATE users SET role = $2 WHERE id = $1", pqxx::params{user.id, role}).no_rows();
