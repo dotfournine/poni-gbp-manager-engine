@@ -16,10 +16,9 @@
 namespace poni::repo {
 
 using db::iso;
+using db::json_column;
 
 namespace {
-
-boost::json::value json_column(const pqxx::field_ref& field) { return boost::json::parse(field.as<std::string>()); }
 
 boost::json::object object_column(const pqxx::field_ref& field) {
     auto value = json_column(field);

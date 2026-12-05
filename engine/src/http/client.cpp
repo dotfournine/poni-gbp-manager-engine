@@ -46,10 +46,16 @@ using namespace std::chrono_literals;
 
 namespace {
 
-// Whether the URL's host is `domain` or a name under it, whatever its case and trailing dots.
-bool host_under(const boost::urls::url& url, std::string_view domain) {
+// The URL's host as the host checks compare it: lower case, without trailing dots.
+std::string normal_host(const boost::urls::url& url) {
     std::string host = text::ascii_lower(url.host());
     while (host.ends_with('.')) host.pop_back();
+    return host;
+}
+
+// Whether the URL's host is `domain` or a name under it, whatever its case and trailing dots.
+bool host_under(const boost::urls::url& url, std::string_view domain) {
+    const std::string host = normal_host(url);
     return host == domain || (host.ends_with(domain) && host[host.size() - domain.size() - 1] == '.');
 }
 
@@ -365,15 +371,11 @@ bool is_directory_user_list_url(const boost::urls::url& url) {
 }
 
 bool is_directory_host(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
-    return host == kDirectoryHost;
+    return normal_host(url) == kDirectoryHost;
 }
 
 bool is_places_host(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
-    return host == kPlacesHost;
+    return normal_host(url) == kPlacesHost;
 }
 
 bool is_media_download_url(const boost::urls::url& url) {
@@ -419,15 +421,11 @@ bool is_place_time_zone_request(const ClientRequest& request) {
 }
 
 bool is_gbp_host(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
-    return host == kGbpHost;
+    return normal_host(url) == kGbpHost;
 }
 
 bool is_apns_host(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
-    return std::ranges::contains(kApnsHosts, std::string_view(host));
+    return std::ranges::contains(kApnsHosts, std::string_view(normal_host(url)));
 }
 
 bool is_apns_device_url(const boost::urls::url& url) {
@@ -447,9 +445,7 @@ bool is_apns_device_url(const boost::urls::url& url) {
 }
 
 bool is_storage_host(const boost::urls::url& url) {
-    std::string host = text::ascii_lower(url.host());
-    while (host.ends_with('.')) host.pop_back();
-    return host == kStorageHost;
+    return normal_host(url) == kStorageHost;
 }
 
 bool is_storage_upload_url(const boost::urls::url& url) {
