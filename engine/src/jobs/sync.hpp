@@ -86,7 +86,8 @@ public:
 
 private:
     // A sync stored a new or changed review: enqueues the pipeline's sweep
-    // (reviews.analyze_pending), so the analysis doesn't wait for its next minute.
+    // (reviews.analyze_pending), so the analysis doesn't wait for its next minute;
+    // at most once a minute, however many syncs store something in it.
     boost::asio::awaitable<void> reviews_changed();
 
     // One batch: locations of one account, polled with one call per page.

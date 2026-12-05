@@ -694,6 +694,24 @@ TEST_F(SyncTest, PullingNotificationsEnqueuesEachReviewOnceAndAcknowledges) {
     EXPECT_EQ(count("jobs WHERE kind = 'reviews.ingest_notification'"), 2);
 }
 
+// Each sweep scans every pending review, so the syncs of one minute wake it once, whichever sync stored something.
+TEST_F(SyncTest, WhatTheSyncsOfOneMinuteStoreWakesTheSweepOnce) {
+    const auto spa = enabled_spa();
+    const auto notify = [&](const std::string& id) {
+        gbp_.put(make_review(kAccount, kSpa, id, "FIVE", "Lovely", "2026-11-10T11:59:00Z", "2026-11-10T11:59:00Z"));
+        await(sync_->ingest_notification("accounts/111/locations/9001/reviews/" + id));
+    };
+    seed_reviews(1);
+    await(sync_->full_sync(spa));
+    notify("n1");
+    notify("n2");
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.analyze_pending'"), 1);
+
+    clock_.advance(1min);
+    notify("n3");
+    EXPECT_EQ(count("jobs WHERE kind = 'reviews.analyze_pending'"), 2);
+}
+
 TEST_F(SyncTest, AFailedPullShowsOnTheStatusAndDoesNotThrow) {
     test::FakeSubscriber subscriber;
     subscriber.fail_pull = ApiError{ApiError::Kind::unauthenticated, 400, "HTTP 400 invalid_grant: reauth related error"};
