@@ -6872,9 +6872,10 @@ components:
         is the type of a report's delivery rows only, and no rule has it
         (D-111): the report's email to the recipients of the location's
         report schedules, subject `Your Google reviews and visibility
-        report, <period>`. Email only. Its deliveries are written by a send
-        of a report, one per address, already `sent` or `failed`, with
-        `report_id` and `requested_by`. It carries the location's id.
+        report for <location title>, <period>`. Email only. Its deliveries
+        are written by a send of a report, one per address, already `sent`
+        or `failed`, with `report_id` and `requested_by`. It carries the
+        location's id.
 
         `system_problem`: something the engine cannot put right by itself.
         These are all of them, with the subject as a person reads it (what

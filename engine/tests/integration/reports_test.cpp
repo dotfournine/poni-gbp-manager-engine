@@ -1057,7 +1057,8 @@ TEST_F(Reports, AReportIsSentToEachRecipientOfItsLocationApart) {
     EXPECT_EQ(channel_.sent[0].recipient, "manager@spa.example");
     EXPECT_EQ(channel_.sent[1].recipient, "owner@spa.example");
     for (const auto& message : channel_.sent) {
-        EXPECT_EQ(message.subject, "Your Google reviews and visibility report, October 1 to 31, 2026");
+        EXPECT_EQ(message.subject, "Your Google reviews and visibility report for LU DREAM SPA - Chelsea, October 1 to 31, 2026");
+        EXPECT_THAT(message.body, testing::StartsWith("Your Google reviews and visibility report for LU DREAM SPA - Chelsea, October 1 to 31, 2026, is ready.\n"));
         EXPECT_THAT(message.body, HasSubstr(url));
         EXPECT_THAT(message.body, HasSubstr("New reviews: 1"));
         // The business is not sent to the dashboard, and no review text or reviewer's name is in an email.

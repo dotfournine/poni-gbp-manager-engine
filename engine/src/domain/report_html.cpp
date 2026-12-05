@@ -481,9 +481,16 @@ std::string render_report(const ReportData& data) {
     return out;
 }
 
+std::string report_email_subject(const ReportData& data) {
+    // The title is Google's: a line break in it would put a line of its own into the email's first line.
+    auto title = data.location_title;
+    std::ranges::replace_if(title, [](char c) { return c == '\r' || c == '\n'; }, ' ');
+    return std::format("Your Google reviews and visibility report for {}, {}", title, period_label(data.period_start, data.period_end));
+}
+
 std::string render_report_email(const ReportData& data, std::string_view link) {
     const auto& now = data.reviews;
-    std::string out = std::format("Your Google reviews and visibility report for {} is ready.\n\n", period_label(data.period_start, data.period_end));
+    std::string out = std::format("{}, is ready.\n\n", report_email_subject(data));
     out += std::format("New reviews: {}\n", number(now.new_reviews));
     if (now.average_rating) out += std::format("Average rating in the period: {}\n", rating(now.average_rating));
     if (data.running_average) out += std::format("Overall rating: {} ({} reviews)\n", rating(data.running_average), number(data.running_count));
