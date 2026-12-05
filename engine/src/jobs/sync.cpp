@@ -206,7 +206,13 @@ asio::awaitable<void> Sync::enqueue_full_sync(std::int64_t location_id, std::str
                              .idempotency_key = std::format("{}@{}", location_id, due)});
 }
 
-asio::awaitable<void> Sync::reviews_changed() { co_await queue_.enqueue({.kind = std::string(kAnalyzePendingKind), .max_attempts = 1}); }
+asio::awaitable<void> Sync::reviews_changed() {
+    // One sweep a minute however many syncs store something, since each scans every pending review; the key
+    // can't meet the scheduler's own "<kind>@<slot start>".
+    const auto minute = std::chrono::floor<std::chrono::minutes>(clock_.now().time_since_epoch()).count();
+    co_await queue_.enqueue(
+        {.kind = std::string(kAnalyzePendingKind), .idempotency_key = std::format("changed@{}", minute), .max_attempts = 1});
+}
 
 asio::awaitable<void> Sync::poll_batch(std::vector<repo::SyncLocation> locations) {
     const auto now = clock_.now();

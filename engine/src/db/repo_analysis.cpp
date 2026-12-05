@@ -1,5 +1,6 @@
 #include "db/repo_analysis.hpp"
 
+#include "core/text.hpp"
 #include "db/database.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_posting.hpp"
@@ -170,6 +171,7 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
                             .one_row();
     context.has_live_draft = drafts[0].as<bool>();
     context.draft_in_flight = drafts[1].as<bool>();
+    if (context.has_text()) return context;
     for (const auto& reply : tx.exec(
              "SELECT d.text FROM reply_drafts d JOIN reviews r ON r.id = d.review_id "
              "WHERE r.location_id = $1 AND d.mode = 'rating_only' AND d.generation_ok AND d.review_id <> $2 "
@@ -179,6 +181,8 @@ std::optional<ReviewContext> review_context(pqxx::transaction_base& tx, std::int
     }
     return context;
 }
+
+bool ReviewContext::has_text() const { return !text::trim(text).empty(); }
 
 bool review_is_current(pqxx::transaction_base& tx, std::int64_t review_id, const std::string& google_updated_at) {
     const auto rows = tx.exec(std::format("SELECT {} FROM reviews WHERE id = $1 AND removed_at IS NULL FOR UPDATE", iso("google_updated_at")),

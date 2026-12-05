@@ -72,6 +72,8 @@ struct ReviewContext {
     // The location has nothing to run a review with, and that is its state
     // (no industry profile), not a fault in its stored settings.
     bool unsupported() const { return !setup && !setup.error().settings_error; }
+    // The reviewer wrote words, not only stars.
+    bool has_text() const;
     // The newest analysis of this version, if there is one.
     std::optional<model::ReviewAnalysis> analysis;
     // This version of the review has a draft that settles it: one that is
@@ -79,7 +81,8 @@ struct ReviewContext {
     bool has_live_draft = false;
     // That draft is scheduled, approved or being posted: it must not be replaced.
     bool draft_in_flight = false;
-    // Texts of the last few drafts for rating-only reviews at this location.
+    // Texts of the last few drafts for rating-only reviews at this location;
+    // read only for a review without text, the one kind written in that mode.
     std::vector<std::string> recent_rating_only_replies;
 };
 
