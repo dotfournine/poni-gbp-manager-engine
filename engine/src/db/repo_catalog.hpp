@@ -167,6 +167,10 @@ struct AuditFilter {
     std::string actor;  // part of the actor label
     std::optional<std::int64_t> location_id;
     db::Page page;
+    // The reader's role and locations (D-127 point 9): an admin reads every entry; anyone else only the entries that
+    // name a location (one of `visible_locations`, when set) and those about a client, whatever the filters above say.
+    bool admin = false;
+    std::optional<std::vector<std::int64_t>> visible_locations;
 };
 
 model::AuditList list_audit(pqxx::transaction_base& tx, const AuditFilter& filter);

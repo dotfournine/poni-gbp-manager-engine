@@ -203,6 +203,8 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    filter.actor = query.get("actor").value_or("");
                    filter.location_id = query.integer("location_id", bad);
                    if (!read_page(query, filter.page, bad)) co_return bad_query();
+                   filter.admin = request.principal->role == "admin";
+                   filter.visible_locations = request.principal->visible_locations;
                    co_return ok(co_await api.query([filter](pqxx::work& tx) { return repo::list_audit(tx, filter); }));
                });
 
@@ -213,6 +215,7 @@ void add_api_routes(Router& router, db::Database& db, const core::Clock& clock, 
                    status.version = std::string(core::kVersion);
                    status.pubsub.enabled = api.options.pubsub_enabled;
                    status.connect_configured = api.options.connect_configured;
+                   status.workspace.admin_group = api.options.admin_group;
                    status.ai.providers = api.options.llm_providers;
                    status.ai.llm_configured = std::ranges::contains(api.options.llm_providers, status.ai.models.analyzer.provider) &&
                                               std::ranges::contains(api.options.llm_providers, status.ai.models.generator.provider);

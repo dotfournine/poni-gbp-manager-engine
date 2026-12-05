@@ -70,15 +70,20 @@ bool is_gbp_host(const boost::urls::url& url);
 
 // True when the address names the host of Google's Admin SDK,
 // admin.googleapis.com, in any case, with a trailing dot, a port or another
-// scheme: the host to which the client sends one GET, the list below, and nothing else.
+// scheme: the host to which the client sends a GET of one of the two lists below, and nothing else.
 bool is_directory_host(const boost::urls::url& url);
 
-// True for the only address the client sends the Admin SDK, the list of the
-// account's users (D-106 point 3):
+// True for the list of the account's users (D-106 point 3):
 // https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=500
 // alone or followed by &pageToken=<token>, the token 1 to 2,048 unreserved
 // characters and %XX escapes, as form_encode writes it.
 bool is_directory_user_list_url(const boost::urls::url& url);
+
+// True for the list of the admin group's members, nested members included (D-127 point 3):
+// https://admin.googleapis.com/admin/directory/v1/groups/<group>/members?includeDerivedMembership=true&maxResults=200
+// alone or followed by &pageToken=<token>, as above. <group> is the group's address, unencoded: 3 to 254 letters,
+// digits, '.', '-', '_' and '+', and one '@', neither first nor last.
+bool is_directory_group_members_url(const boost::urls::url& url);
 
 // True when the address names Google Places' host, places.googleapis.com,
 // in any case, with a trailing dot, a port or another scheme: the host to

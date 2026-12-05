@@ -13,6 +13,7 @@
 #include "connectors/workspace/directory.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_notifications.hpp"
+#include "db/repo_users.hpp"
 #include "http/connect.hpp"
 
 #include <boost/url/parse.hpp>
@@ -34,8 +35,14 @@ constexpr std::string_view kClientSecret = "the-oauth-client-secret";
 // the `sub` of its sign-in and its Directory id (D-106 point 2).
 constexpr std::string_view kAdministrator = "directory-admin@example.com";
 constexpr std::string_view kAdministratorId = "104000000000000000042";
-constexpr std::string_view kDirectoryScopes = "https://www.googleapis.com/auth/admin.directory.user.readonly openid email";
+constexpr std::string_view kDirectoryScopes =
+    "https://www.googleapis.com/auth/admin.directory.user.readonly https://www.googleapis.com/auth/admin.directory.group.member.readonly "
+    "openid email";
 constexpr std::string_view kDirectoryList = "https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=500";
+// The admin group (D-127), made up, and the read of its members.
+constexpr std::string_view kAdminGroup = "poni-admins@example.com";
+constexpr std::string_view kGroupMembers =
+    "https://admin.googleapis.com/admin/directory/v1/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200";
 
 class Connect : public test::ApiTest {
 protected:
@@ -444,6 +451,7 @@ TEST_F(Connect, AnAttemptStartedWithATokenStandsOnThatTokensSession) {
     // Every route takes the app's token (D-095). Whether the person who started is still signed in is asked of
     // the kind of session that started: a token's session here, with its own lifetime.
     const auto token = app_sign_in(staff("phone@heyponi.com"));
+    make_admin("phone@heyponi.com");  // only an administrator connects an account (D-127)
     auto started = start("gbp", token);
     clock_.advance(9min);
     google_accepts_the_code();
@@ -573,6 +581,21 @@ TEST_F(Connect, TheWorkspaceAccountIsAnAdministratorThatCanReadTheDirectory) {
     EXPECT_THAT(after, Not(HasSubstr(std::string(kAdministratorId)))) << "the sub is stored nowhere";
     EXPECT_FALSE(stored(repo::kGbpCredential));
     EXPECT_FALSE(stored(repo::kGmailCredential));
+
+    // With an admin group set, one more read: the group's members, with the same token (D-127 point 3).
+    connect_config_.directory_admin_group = std::string(kAdminGroup);
+    const auto again = start("workspace");
+    const auto asked = google_.requests.size();
+    google_accepts_the_administrator();
+    google_refreshes();
+    google_.reply(200, directory_with(directory_user(kAdministratorId, kAdministrator)));
+    google_.reply(200, std::format(R"({{"members": [{{"id": "{}", "type": "USER", "email": "{}"}}]}})", kAdministratorId, kAdministrator));
+    EXPECT_EQ(location(finish("workspace", again)), "http://localhost:5173/#/status?connected=workspace");
+    ASSERT_EQ(google_.requests.size(), asked + 4);
+    const auto members = google_.requests.back();
+    EXPECT_EQ(members.method, http::ClientMethod::get);
+    EXPECT_EQ(members.url.buffer(), kGroupMembers);
+    EXPECT_TRUE(google_.refused.empty());
 }
 
 TEST_F(Connect, ConnectingTheWorkspaceLeavesTheOtherTwoAlone) {
@@ -615,16 +638,18 @@ TEST_F(Connect, ConnectingTheWorkspaceLeavesTheOtherTwoAlone) {
     EXPECT_EQ((std::vector{row("credentials", "workspace"), row("integration_status", "workspace")}), workspace);
 }
 
-TEST_F(Connect, TheWorkspaceNeedsThePermissionToReadUsers) {
-    // The person unticked it at Google, or a scope list holds only one whose name contains it.
-    for (const auto scope : {"openid email", "https://www.googleapis.com/auth/admin.directory.user.readonly.more openid email"}) {
+TEST_F(Connect, TheWorkspaceNeedsThePermissionsToReadUsersAndGroupMembers) {
+    // The person unticked one or both at Google, or a scope list holds only one whose name contains it.
+    for (const auto scope : {"openid email", "https://www.googleapis.com/auth/admin.directory.user.readonly.more openid email",
+                             "https://www.googleapis.com/auth/admin.directory.user.readonly openid email",
+                             "https://www.googleapis.com/auth/admin.directory.group.member.readonly openid email"}) {
         SCOPED_TRACE(scope);
         const auto started = start("workspace");
         google_accepts_the_administrator(kAdministratorId, scope);
         EXPECT_EQ(location(finish("workspace", started)),
                   "http://localhost:5173/#/status?account=workspace&connect_error=no_directory_permission");
     }
-    EXPECT_EQ(google_.requests.size(), 2u) << "only the exchanges: the token was not tried";
+    EXPECT_EQ(google_.requests.size(), 4u) << "only the exchanges: the token was not tried";
     EXPECT_FALSE(stored(repo::kWorkspaceCredential));
     EXPECT_FALSE(status().at("workspace").at("connected").as_bool());
     EXPECT_EQ(count("audit_log WHERE action = 'credential.store'"), 0);
@@ -705,6 +730,92 @@ TEST_F(Connect, AnAdministratorOfAnotherWorkspaceIsRefused) {
     EXPECT_TRUE(directory_requests().empty()) << "the directory was not asked";
     EXPECT_FALSE(stored(repo::kWorkspaceCredential));
     EXPECT_EQ(count("audit_log WHERE action = 'credential.store'"), 0);
+}
+
+// The staff check reads the admin group with this token (D-127 point 3): a connection that cannot read it is refused.
+TEST_F(Connect, TheAdminGroupMustBeReadable) {
+    connect_config_.directory_admin_group = std::string(kAdminGroup);
+    const auto connect = [&](std::optional<std::pair<unsigned, std::string>> members) {
+        const auto started = start("workspace");
+        google_accepts_the_administrator();
+        google_refreshes();
+        google_.reply(200, directory_with(directory_user(kAdministratorId, kAdministrator)));
+        if (members) google_.reply(members->first, members->second);
+        else google_.fail();
+        return location(finish("workspace", started));
+    };
+    // A group without members is readable: Google omits the empty list.
+    ASSERT_EQ(connect(std::pair{200u, std::string("{}")}), "http://localhost:5173/#/status?connected=workspace");
+    const auto sealed = value<std::string>("SELECT ciphertext FROM credentials WHERE name = 'workspace'");
+
+    const std::string denied = R"({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "Not Authorized to access this resource/api"}})";
+    for (const auto& members : {std::optional{std::pair{403u, denied}},
+                                std::optional{std::pair{404u, std::string(R"({"error": {"code": 404, "message": "Resource Not Found: groupKey"}})")}},
+                                std::optional<std::pair<unsigned, std::string>>{}}) {
+        SCOPED_TRACE(members ? members->first : 0u);
+        EXPECT_EQ(connect(members), "http://localhost:5173/#/status?account=workspace&connect_error=admin_group_unreadable");
+    }
+    EXPECT_EQ(value<std::string>("SELECT ciphertext FROM credentials WHERE name = 'workspace'"), sealed) << "the previous connection stays";
+    EXPECT_EQ(count("audit_log WHERE action = 'credential.store'"), 1);
+    EXPECT_THAT(connected_, testing::ElementsAre("workspace"));
+    EXPECT_TRUE(google_.refused.empty());
+}
+
+// Only an administrator connects an account, and still is one when the token is stored (D-127 point 5).
+TEST_F(Connect, AStarterWhoIsNoLongerAnAdministratorConnectsNothing) {
+    for (const std::string account : {"gbp", "workspace"}) {
+        SCOPED_TRACE(account);
+        make_admin("staff@heyponi.com");
+        const auto started = start(account);
+        exec("UPDATE users SET role = 'staff' WHERE email = 'staff@heyponi.com'");
+        google_accepts_the_administrator();
+        EXPECT_EQ(location(finish(account, started)), std::format("http://localhost:5173/#/status?account={}&connect_error=admin_only", account));
+        EXPECT_TRUE(google_.requests.empty()) << "nothing is exchanged";
+    }
+    EXPECT_FALSE(stored(repo::kGbpCredential));
+    EXPECT_FALSE(stored(repo::kWorkspaceCredential));
+    EXPECT_EQ(count("audit_log WHERE action = 'credential.store'"), 0);
+    EXPECT_TRUE(connected_.empty());
+}
+
+// Made staff while Google is asked: the storing transaction reads the role again, under a lock, and stores nothing.
+TEST_F(Connect, AStarterMadeStaffDuringTheChecksConnectsNothing) {
+    auto started = start("workspace");
+    google_accepts_the_administrator();
+    google_refreshes();
+    google_.reply(200, directory_with(directory_user(kAdministratorId, kAdministrator)));
+    ASSERT_EQ(location(finish("workspace", started)), "http://localhost:5173/#/status?connected=workspace");
+    const auto sealed = value<std::string>("SELECT ciphertext FROM credentials WHERE name = 'workspace'");
+
+    started = start("workspace");
+    const auto asked = google_.requests.size();
+    google_.before_send = [&] {
+        // The read of the directory: after the exchange and the refresh.
+        if (google_.requests.size() == asked + 2) exec("UPDATE users SET role = 'staff' WHERE email = 'staff@heyponi.com'");
+    };
+    google_accepts_the_administrator();
+    google_refreshes();
+    google_.reply(200, directory_with(directory_user(kAdministratorId, kAdministrator)));
+    EXPECT_EQ(location(finish("workspace", started)), "http://localhost:5173/#/status?account=workspace&connect_error=admin_only");
+    EXPECT_EQ(google_.requests.size(), asked + 3) << "every check ran";
+    EXPECT_EQ(value<std::string>("SELECT ciphertext FROM credentials WHERE name = 'workspace'"), sealed) << "the previous connection stays";
+    EXPECT_EQ(count("audit_log WHERE action = 'credential.store'"), 1);
+    EXPECT_THAT(connected_, testing::ElementsAre("workspace"));
+}
+
+TEST_F(Connect, OnlyAnActiveAdministratorIsLocked) {
+    sign_in(staff("other@heyponi.com"));
+    sign_in(staff("gone@heyponi.com"));
+    make_admin("gone@heyponi.com");
+    exec("UPDATE users SET status = 'disabled' WHERE email = 'gone@heyponi.com'");
+    const auto locked = [&](std::string_view email) {
+        return tx([&](pqxx::work& work) {
+            return repo::lock_active_admin(work, work.query_value<std::int64_t>("SELECT id FROM users WHERE email = $1", pqxx::params{email}));
+        });
+    };
+    EXPECT_TRUE(locked("staff@heyponi.com"));
+    EXPECT_FALSE(locked("other@heyponi.com")) << "staff";
+    EXPECT_FALSE(locked("gone@heyponi.com")) << "a disabled administrator";
 }
 
 TEST_F(Connect, TheWorkspaceTokenIsLoadedUnderItsOwnName) {

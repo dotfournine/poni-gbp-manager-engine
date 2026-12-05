@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-from .data import directory_users, initial_state, rfc3339
+from .data import ADMIN_GROUP, admin_group, directory_users, initial_state, rfc3339
 
 STARS = {1: "ONE", 2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE"}
 PAGE_SIZE = 50
@@ -83,10 +83,11 @@ class MockGoogle:
             self._save()
         else:
             self.state = json.loads(path.read_text(encoding="utf-8"))
-            # A state file from before the directory or the time zones: it gains them, and nothing else of it changes.
-            changed = "directory" not in self.state
-            if changed:
-                self.state["directory"] = directory_users()
+            # A state file from before the directory, the admin group or the time zones: it gains them, and nothing
+            # else of it changes.
+            changed = "directory" not in self.state or "admin_group" not in self.state
+            self.state.setdefault("directory", directory_users())
+            self.state.setdefault("admin_group", admin_group())
             if any("time_zone" not in loc for loc in self.state["locations"]):
                 changed = True
                 zones = {loc["id"]: loc["time_zone"] for loc in initial_state(knowledge_dir, clock())["locations"]}
@@ -364,6 +365,42 @@ class MockGoogle:
                 body["nextPageToken"] = token
             return Answer(200, body)
 
+    def list_group_members(self, group_key: str, query: dict[str, str]) -> Answer:
+        """members.list of the one group the mock has, the admin group (D-127).
+
+        The mock has no nested groups, so includeDerivedMembership changes nothing. A member carries no status:
+        Google documents none of its values. A deleted user leaves the group; a suspended one stays, as at Google.
+        """
+        if group_key.lower() != ADMIN_GROUP:
+            return directory_error(404, "notFound", "Resource Not Found: groupKey")
+        if query.get("includeDerivedMembership", "false") not in ("true", "false"):
+            return directory_error(400, "invalid", "Invalid Input")
+        try:
+            size = int(query.get("maxResults") or 200)
+        except ValueError:
+            return directory_error(400, "invalid", "Invalid Input")
+        if not 1 <= size <= 200:
+            return directory_error(400, "invalid", "Invalid Input")
+        with self.lock:
+            members = [self._directory_find("id", user_id) for user_id in self.state["admin_group"]]
+            members = [user for user in members if user is not None and not user["deleted"]]
+            page, token = self._page(members, query.get("pageToken"), size)
+            body: dict = {"kind": "admin#directory#members"}
+            if page:
+                body["members"] = [
+                    {
+                        "kind": "admin#directory#member",
+                        "id": user["id"],
+                        "email": user["primaryEmail"],
+                        "role": "MEMBER",
+                        "type": "USER",
+                    }
+                    for user in page
+                ]
+            if token:
+                body["nextPageToken"] = token
+            return Answer(200, body)
+
     # ---- the Performance API ------------------------------------------------------------------
 
     def daily_metrics(self, location_id: str, query: dict[str, list[str]]) -> Answer:
@@ -479,6 +516,7 @@ class MockGoogle:
                 "reply_delay_s": self.state["reply_delay_s"],
                 "locations": locations,
                 "outbox": self.state["outbox"],
+                "admin_group": ADMIN_GROUP,
                 "directory": [
                     {
                         "id": user["id"],
@@ -488,6 +526,7 @@ class MockGoogle:
                         "deleted": user["deleted"],
                         "administrator": user["isAdmin"] or user["isDelegatedAdmin"],
                         "org_unit_path": user.get("orgUnitPath", "/"),
+                        "admin_group": user["id"] in self.state["admin_group"],
                     }
                     for user in self.state["directory"]
                 ],
@@ -637,6 +676,26 @@ class MockGoogle:
             if user is None:
                 raise PortalError("No such user.")
             user["deleted"] = False
+            self._save()
+            return {"id": user_id}
+
+    def add_admin_group_member(self, user_id: str) -> dict:
+        with self.lock:
+            if self._directory_find("id", user_id) is None:
+                raise PortalError("No such user.")
+            if user_id in self.state["admin_group"]:
+                raise PortalError("The user is in the admin group already.")
+            self.state["admin_group"].append(user_id)
+            self._save()
+            return {"id": user_id}
+
+    def remove_admin_group_member(self, user_id: str) -> dict:
+        with self.lock:
+            if self._directory_find("id", user_id) is None:
+                raise PortalError("No such user.")
+            if user_id not in self.state["admin_group"]:
+                raise PortalError("The user is not in the admin group.")
+            self.state["admin_group"].remove(user_id)
             self._save()
             return {"id": user_id}
 

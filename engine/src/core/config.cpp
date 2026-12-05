@@ -87,6 +87,20 @@ std::expected<std::string, std::string> parse_domain(std::string_view key, std::
     return domain;
 }
 
+// " Boss@Example.com " -> "boss@example.com": one "@", a local part of 1 to 64 of [A-Za-z0-9._+-] and of `extra`, and
+// a domain that parse_domain takes. None for anything else.
+std::optional<std::string> parse_address(std::string_view value, std::string_view extra) {
+    const auto address = text::ascii_lower(trim(value));
+    const auto at = address.find('@');
+    if (at == std::string::npos || address.find('@', at + 1) != std::string::npos) return std::nullopt;
+    const std::string_view local(address.data(), at);
+    const bool local_valid = !local.empty() && local.size() <= 64 && std::ranges::all_of(local, [extra](char ch) {
+        return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '.' || ch == '_' || ch == '+' || ch == '-' || extra.contains(ch);
+    });
+    if (!local_valid || !parse_domain("", address.substr(at + 1))) return std::nullopt;
+    return address;
+}
+
 // "http://127.0.0.1:8090" (a trailing slash is dropped); a message that names
 // `key` if the address is not plain http on a loopback address with a port.
 // The Google mock and the server of the public folder are programs on the
@@ -287,6 +301,15 @@ void read_apns(Settings& s, Config& c) {
 void check_combinations(Settings& s, const Config& c) {
     if (s.failed()) return;
     if (const auto problem = public_url_problem(c)) return s.fail(*problem);
+    // The development address is let through because parse_domain refuses "localhost"; it is refused with https anyway.
+    // The sign-in domain is lower-cased (parse_domain), and so is what parse_address gives. A Workspace username may hold
+    // an apostrophe; the initial admin is only ever compared, never put in an address.
+    const auto& admin = c.initial_admin_account;
+    const bool development_address = !c.dev_login_email.empty() && text::ascii_iequals(admin.value_or(""), c.dev_login_email);
+    if (admin && !development_address && !parse_address(*admin, "'").value_or("").ends_with("@" + c.signin_domain)) {
+        return s.fail(std::format("PONI_INITIAL_ADMIN_ACCOUNT must be an address of {}, or the development sign-in's PONI_DEV_LOGIN_EMAIL",
+                                  c.signin_domain));
+    }
     if (!c.public_folder_url.empty() && !c.public_bucket_is_folder()) {
         return s.fail("PONI_PUBLIC_FOLDER_URL is the address of a local folder: PONI_PUBLIC_BUCKET must be that folder's path "
                       "(a bucket's address is Cloud Storage's own)");
@@ -436,6 +459,14 @@ std::expected<Config, std::string> load_config(const Environment& env, const std
     s.seconds("PONI_STAFF_CHECK_INTERVAL_S", 60, c.staff_check_interval);
     s.parsed("PONI_DIRECTORY_ROLE_ACCOUNT_OU", c.directory_role_account_ou,
              [](std::string_view v) { return parse_org_unit("PONI_DIRECTORY_ROLE_ACCOUNT_OU", v); });
+    s.parsed("PONI_DIRECTORY_ADMIN_GROUP", c.directory_admin_group, [](std::string_view v) -> std::expected<std::string, std::string> {
+        // No apostrophe: the address becomes a path segment of the members read, held to the same set (http::why_refused).
+        if (auto address = parse_address(v, "")) return std::move(*address);
+        return std::unexpected(std::format("PONI_DIRECTORY_ADMIN_GROUP: '{}' is not an email address", v));
+    });
+    // Checked in check_combinations, where the sign-in domain and the development address are known.
+    s.parsed("PONI_INITIAL_ADMIN_ACCOUNT", c.initial_admin_account,
+             [](std::string_view v) -> std::expected<std::string, std::string> { return text::ascii_lower(trim(v)); });
     s.parsed("PONI_PUBSUB_SUBSCRIPTION", c.pubsub_subscription,
              [](std::string_view v) -> std::expected<std::optional<std::pair<std::string, std::string>>, std::string> {
                  if (auto parts = parse_subscription(v)) return parts;

@@ -32,6 +32,10 @@ struct Principal {
     std::string email;
     std::string name;
     std::optional<std::string> picture_url;
+    // "admin" or "staff" (D-127), read with the session on every request.
+    std::string role;
+    // The locations this person may see; none means every location (D-127 point 9). None for everyone today.
+    std::optional<std::vector<std::int64_t>> visible_locations;
     std::string session_token_hash;
     // How the session came: the dashboard's cookie, or the phone app's bearer token (D-095).
     domain::SessionKind kind = domain::SessionKind::browser;
@@ -84,6 +88,7 @@ using Handler = std::function<boost::asio::awaitable<Response>(Request&)>;
 enum class Access {
     anonymous,  // no sign-in needed: health, the sign-in flow itself
     user,       // a signed-in user
+    admin,      // a signed-in administrator (D-127)
 };
 
 struct RouteInfo {
@@ -106,7 +111,7 @@ public:
     // `pattern` is a path whose segments may be parameters: "/api/clients/{id}".
     void add(boost::beast::http::verb method, std::string pattern, RouteInfo info, Handler handler);
 
-    // Without a hook, routes with Access::user answer 401: closed by default.
+    // Without a hook, every route but an anonymous one answers 401: closed by default.
     void set_auth_hook(AuthHook hook) { hook_ = std::move(hook); }
 
     // Behind a reverse proxy the peer is the proxy: with this on, a request's

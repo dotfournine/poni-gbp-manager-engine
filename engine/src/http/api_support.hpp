@@ -75,7 +75,7 @@ struct Api {
     const core::Clock& clock;
     ApiOptions options;
 
-    // The signed-in person, for the audit log. Access::user routes always have one.
+    // The signed-in person, for the audit log. Every route that is not anonymous has one.
     static audit::Actor actor(const Request& request) {
         const auto& principal = *request.principal;
         return audit::Actor::user(principal.user_id, principal.email, request.remote_ip);
@@ -191,8 +191,8 @@ inline std::optional<std::int64_t> path_id(const Request& request, std::string_v
 // With `etag_of`, the answer carries the header ETag: etag_of(thing) (D-108).
 template <class Find, class EtagOf = std::nullptr_t>
 void add_get_by_id(Router& router, const Api& api, std::string path, std::string action, std::string what, Find find,
-                   EtagOf etag_of = nullptr) {
-    router.add(boost::beast::http::verb::get, std::move(path), {Access::user, std::move(action)},
+                   EtagOf etag_of = nullptr, Access access = Access::user) {
+    router.add(boost::beast::http::verb::get, std::move(path), {access, std::move(action)},
                [api, what = std::move(what), find = std::move(find), etag_of = std::move(etag_of)](
                    const Request& request) -> boost::asio::awaitable<Response> {
                    const auto id = path_id(request);

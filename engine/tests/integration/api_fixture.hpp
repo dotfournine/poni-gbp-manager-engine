@@ -197,7 +197,7 @@ protected:
     std::vector<UserRoute> user_routes(std::string_view id) {
         std::vector<UserRoute> out;
         for (const auto& route : router_->routes()) {
-            if (route.info.access != http::Access::user) continue;
+            if (route.info.access == http::Access::anonymous) continue;
             UserRoute found{.method = route.method, .pattern = {}, .path = {}, .name = {}};
             for (const auto& segment : route.segments) {
                 found.pattern += "/" + segment;
@@ -275,9 +275,20 @@ protected:
         return get("/api/auth/google/callback?code=" + code + "&state=" + provider_.last_request->state, {.cookie = flow});
     }
 
+    // Makes the user with this address an administrator (D-127) in the test's own database, without an audit entry,
+    // so that no test's count of the audit log changes. The one place a test gives a role. The role is read with the
+    // session on every request, so a session already made counts from its next request.
+    void make_admin(const std::string& email) {
+        tx([&](pqxx::work& tx) { tx.exec("UPDATE users SET role = 'admin' WHERE email = $1", pqxx::params{email}); });
+    }
+    // The default user, staff(), is an administrator after its sign-in, so that the tests of admin routes sign in as
+    // nobody else. A test of staff signs in with another address, or clears this.
+    bool default_user_is_admin_ = true;
+
     // Signs in and returns a browser carrying the session.
     Browser sign_in(const identity::Identity& identity = staff()) {
         const auto response = sign_in_response(identity);
+        if (default_user_is_admin_ && identity.email == staff().email) make_admin(identity.email);
         Browser browser{.cookie = pair_of(set_cookie(response, auth_->session_cookie_name()))};
         browser.csrf = std::string(json(get("/api/session", browser)).at("csrf_token").as_string());
         return browser;
@@ -326,6 +337,7 @@ protected:
     std::string app_sign_in(const identity::Identity& identity = staff()) {
         const auto answer = exchange(app_code(app_sign_in_response(identity)));
         EXPECT_EQ(answer.status, 200u) << answer.body;
+        if (default_user_is_admin_ && identity.email == staff().email) make_admin(identity.email);
         return answer.status == 200 ? std::string(json(answer).at("token").as_string()) : std::string{};
     }
 

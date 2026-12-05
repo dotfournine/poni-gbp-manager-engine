@@ -570,6 +570,12 @@ model::AuditList list_audit(pqxx::transaction_base& tx, const AuditFilter& filte
     if (!filter.object_id.empty()) where.add(std::format("a.object_id = {}", where.bind(filter.object_id)));
     if (!filter.actor.empty()) where.add(std::format("position(lower({}) in lower(a.actor)) > 0", where.bind(filter.actor)));
     if (filter.location_id) where.add(std::format("a.location_id = {}", where.bind(*filter.location_id)));
+    if (!filter.admin && filter.visible_locations) {
+        where.add(std::format("(a.location_id IN (SELECT jsonb_array_elements_text({}::jsonb)::bigint) OR a.object_type = 'client')",
+                              where.bind(db::json_list(*filter.visible_locations))));
+    } else if (!filter.admin) {
+        where.add("(a.location_id IS NOT NULL OR a.object_type = 'client')");
+    }
     return db::page<model::AuditEntry>(
         tx,
         std::format("SELECT a.id, {} AS occurred_at, a.actor_type, a.actor, a.action, a.object_type, a.object_id, "

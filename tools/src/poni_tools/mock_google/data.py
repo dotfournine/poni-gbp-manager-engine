@@ -139,6 +139,15 @@ def directory_users() -> list[dict]:
     ]
 
 
+# The group whose members are the engine's administrators (D-127); the runbook names it in PONI_DIRECTORY_ADMIN_GROUP.
+ADMIN_GROUP = "gbp-admins@example.com"
+
+
+def admin_group() -> list[str]:
+    """The admin group's member ids at the start: Avery Stone, so a new mock has one admin among the staff."""
+    return [next(u["id"] for u in directory_users() if u["primaryEmail"] == "avery.stone@example.com")]
+
+
 def initial_state(knowledge_dir: Path, now: datetime) -> dict:
     state: dict = {
         "account": {"id": ACCOUNT_ID, "name": ACCOUNT_NAME},
@@ -150,6 +159,7 @@ def initial_state(knowledge_dir: Path, now: datetime) -> dict:
         "codes": {},
         "refresh_tokens": {},
         "directory": directory_users(),
+        "admin_group": admin_group(),
     }
     number = 0
     clients = _test_clients(knowledge_dir) or [("generic", "Example Business")]

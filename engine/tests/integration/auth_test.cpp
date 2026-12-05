@@ -150,7 +150,7 @@ TEST_F(Auth, EveryApiEndpointNeedsASession) {
     // route marked open by mistake fails this test instead of leaving the walk.
     std::vector<std::string> open;
     for (const auto& route : router_->routes()) {
-        if (route.info.access != http::Access::user) {
+        if (route.info.access == http::Access::anonymous) {
             std::string path;
             for (const auto& segment : route.segments) path += "/" + segment;
             open.push_back(std::format("{} {}", boost::beast::http::to_string(route.method), path));
@@ -290,4 +290,94 @@ TEST_F(Auth, WithoutAnOAuthClientGoogleSignInSaysSo) {
     build({}, false);
     EXPECT_FALSE(json(get("/api/session")).at("sign_in").at("google").as_bool());
     EXPECT_EQ(header(get("/api/auth/google/start"), "Location"), "http://localhost:5173/#/login?error=not_configured");
+}
+
+// ---- the role (D-127) -------------------------------------------------------------
+// Not the fixture's default address: the tests of the admin-only routes make that one an admin.
+
+namespace {
+
+constexpr std::string_view kRoleChanges = "audit_log WHERE action = 'user.role_change' AND actor = 'system:bootstrap' AND actor_type = 'system'";
+
+std::string role_changes(std::string_view before, std::string_view after, std::string_view source) {
+    return std::format("{} AND before->>'role' = '{}' AND after->>'role' = '{}' AND after->>'source' = '{}'", kRoleChanges, before, after,
+                       source);
+}
+
+}  // namespace
+
+TEST_F(Auth, TheInitialAdminsSignInMakesThemAdminOnce) {
+    build({.initial_admin_account = "boss@heyponi.com"});
+    const auto browser = sign_in(staff("Boss@HeyPoni.com"));
+    EXPECT_EQ(json(get("/api/session", browser)).at("user").at("role").as_string(), "admin") << "compared without regard to case";
+    EXPECT_EQ(count("users WHERE email = 'Boss@HeyPoni.com' AND role = 'admin'"), 1);
+    EXPECT_EQ(count(role_changes("staff", "admin", "initial_admin") +
+                    " AND object_type = 'user' AND object_id = (SELECT id::text FROM users WHERE email = 'Boss@HeyPoni.com')"),
+              1);
+
+    const auto again = sign_in(staff("Boss@HeyPoni.com"));
+    EXPECT_EQ(json(get("/api/session", again)).at("user").at("role").as_string(), "admin");
+    EXPECT_EQ(count(std::string(kRoleChanges)), 1) << "nothing changed, so nothing is written";
+}
+
+TEST_F(Auth, AnyoneElsesGoogleSignInLeavesTheRoleAsItIs) {
+    build({.initial_admin_account = "boss@heyponi.com"});
+    const auto browser = sign_in(staff("other@heyponi.com"));
+    EXPECT_EQ(json(get("/api/session", browser)).at("user").at("role").as_string(), "staff");
+
+    // The staff check's admin stays one: a Google row's sign-in never writes staff.
+    exec("UPDATE users SET role = 'admin' WHERE email = 'other@heyponi.com'");
+    EXPECT_EQ(json(get("/api/session", sign_in(staff("other@heyponi.com")))).at("user").at("role").as_string(), "admin");
+    EXPECT_EQ(count(std::string(kRoleChanges)), 0);
+}
+
+TEST_F(Auth, ADisabledInitialAdminIsRefusedAndKeepsTheirRole) {
+    sign_in(staff("boss@heyponi.com"));
+    exec("UPDATE users SET status = 'disabled' WHERE email = 'boss@heyponi.com'");
+
+    build({.initial_admin_account = "boss@heyponi.com"});
+    EXPECT_EQ(header(sign_in_response(staff("boss@heyponi.com")), "Location"), "http://localhost:5173/#/login?error=disabled");
+    EXPECT_EQ(count("users WHERE email = 'boss@heyponi.com' AND role = 'staff'"), 1);
+    EXPECT_EQ(count(std::string(kRoleChanges)), 0);
+}
+
+TEST_F(Auth, AnInitialAdminWhoIsARoleAccountStaysStaff) {
+    sign_in(staff("boss@heyponi.com"));
+    exec("UPDATE users SET role_account = true WHERE email = 'boss@heyponi.com'");
+
+    build({.initial_admin_account = "boss@heyponi.com"});
+    EXPECT_EQ(json(get("/api/session", sign_in(staff("boss@heyponi.com")))).at("user").at("role").as_string(), "staff");
+    EXPECT_EQ(count(std::string(kRoleChanges)), 0);
+}
+
+// A development row's role follows the setting at each sign-in (D-127 point 4).
+TEST_F(Auth, ADevelopmentSignInsRoleFollowsTheSetting) {
+    const auto dev_role = [this] {
+        const auto answer = call(verb::post, "/api/auth/dev-login");
+        EXPECT_EQ(answer.status, 200u) << answer.body;
+        const auto browser = test::Browser{.cookie = pair_of(set_cookie(answer, "poni_session"))};
+        EXPECT_EQ(json(answer).at("user").at("role"), json(get("/api/session", browser)).at("user").at("role"));
+        return std::string(json(answer).at("user").at("role").as_string());
+    };
+    build({.dev_login_email = "dev@localhost", .initial_admin_account = "dev@localhost"});
+    EXPECT_EQ(dev_role(), "admin");
+    EXPECT_EQ(count(role_changes("staff", "admin", "initial_admin")), 1);
+
+    build({.dev_login_email = "dev@localhost", .initial_admin_account = "boss@heyponi.com"});
+    EXPECT_EQ(dev_role(), "staff");
+    EXPECT_EQ(count(role_changes("admin", "staff", "development_sign_in")), 1);
+    EXPECT_EQ(dev_role(), "staff");
+    EXPECT_EQ(count(std::string(kRoleChanges)), 2);
+}
+
+TEST_F(Auth, TheAppsSessionCarriesTheRole) {
+    build({.initial_admin_account = "boss@heyponi.com"});
+    const auto answer = exchange(app_code(app_sign_in_response(staff("boss@heyponi.com"))));
+    ASSERT_EQ(answer.status, 200u) << answer.body;
+    EXPECT_EQ(json(answer).at("session").at("user").at("role").as_string(), "admin");
+    const auto token = std::string(json(answer).at("token").as_string());
+    EXPECT_EQ(json(as_app(verb::get, "/api/session", token)).at("user").at("role").as_string(), "admin");
+    EXPECT_EQ(count(role_changes("staff", "admin", "initial_admin")), 1) << "written by the callback, not again by the exchange";
+
+    EXPECT_EQ(json(as_app(verb::get, "/api/session", app_sign_in(staff("other@heyponi.com")))).at("user").at("role").as_string(), "staff");
 }

@@ -22,10 +22,12 @@ namespace {
 
 // What a run makes of the list (D-106 point 5): nothing, unless the list holds the connected administrator as an
 // active administrator, which an empty list, another account's list, and a list read through a role that does not
-// reach the administrator's own unit do not; then a finding for every staff member with a Google id.
+// reach the administrator's own unit do not; then a finding for every staff member with a Google id, an admin member
+// when `admin_members` (the admin group's member ids, D-127) holds it.
 std::expected<std::vector<repo::StaffFinding>, repo::StaffCheckError> judge(const repo::StaffToCheck& staff,
                                                                             const std::vector<workspace::DirectoryUser>& list,
-                                                                            const std::optional<std::string>& role_account_unit) {
+                                                                            const std::optional<std::string>& role_account_unit,
+                                                                            const std::vector<std::string>& admin_members) {
     const auto admin = text::ascii_lower(staff.admin_email);
     const bool administrator_listed = std::ranges::any_of(list, [&](const workspace::DirectoryUser& user) {
         return text::ascii_lower(user.primary_email) == admin && !user.suspended && !user.archived &&
@@ -49,7 +51,11 @@ std::expected<std::vector<repo::StaffFinding>, repo::StaffCheckError> judge(cons
         }
         const auto& user = *found->second;
         const auto answer = user.suspended ? DirectoryAnswer::suspended : user.archived ? DirectoryAnswer::archived : DirectoryAnswer::present;
-        findings.push_back({.user_id = member.id, .answer = answer, .full_name = user.full_name, .role_account = user.role_account(role_account_unit)});
+        findings.push_back({.user_id = member.id,
+                            .answer = answer,
+                            .full_name = user.full_name,
+                            .role_account = user.role_account(role_account_unit),
+                            .admin_member = std::ranges::contains(admin_members, member.google_sub)});
     }
     return findings;
 }
@@ -62,13 +68,26 @@ asio::awaitable<void> StaffCheck::run() {
     if (!to_check) co_return;
 
     const auto list = co_await google::guarded(directory_.list_users());
-    auto findings = list ? judge(*to_check, *list, role_account_unit_)
+    auto findings = list ? judge(*to_check, *list, role_account_unit_, {})
                          : std::expected<std::vector<repo::StaffFinding>, repo::StaffCheckError>(std::unexpected(
                                repo::StaffCheckError{repo::StaffCheckProblem::unreadable, list.error().message}));
+    // The group only once the list can be used (D-127 point 3); judge is pure, so it judges again with the members.
+    repo::RoleRule rule{.group = admin_group_, .initial_admin = initial_admin_};
+    std::optional<std::string> group_error;
+    if (findings && admin_group_) {
+        const auto members = co_await google::guarded(directory_.list_group_members(*admin_group_));
+        if (members) {
+            findings = judge(*to_check, *list, role_account_unit_, *members);
+        } else {
+            rule.group_read = false;
+            group_error = members.error().message;
+            log::warn("the staff check could not read the admin group", {{"error", *group_error}});
+        }
+    }
     const auto now = clock_.now();
     if (!findings) {
         const auto error = findings.error();
-        co_await db_.tx([error, now](pqxx::work& tx) { repo::record_staff_check(tx, {}, 0, error, now); });
+        co_await db_.tx([error, now](pqxx::work& tx) { repo::record_staff_check(tx, {}, 0, error, std::nullopt, now); });
         log::warn("the staff check could not use the directory", {{"error", error.message}});
         co_return;
     }
@@ -76,13 +95,14 @@ asio::awaitable<void> StaffCheck::run() {
     const auto listed = list->size();
     const auto judged = findings->size();
     const auto result = co_await db_.tx(
-        [updated_at = to_check->credential_updated_at, findings = std::move(*findings), listed, now](pqxx::work& tx) {
-            const auto result = repo::apply_staff_check(tx, updated_at, findings, now);
-            if (!result.stale) repo::record_staff_check(tx, result, listed, std::nullopt, now);
+        [updated_at = to_check->credential_updated_at, findings = std::move(*findings), rule, group_error, listed, now](pqxx::work& tx) {
+            const auto result = repo::apply_staff_check(tx, updated_at, findings, rule, now);
+            if (!result.stale) repo::record_staff_check(tx, result, listed, std::nullopt, group_error, now);
             return result;
         });
     log::info("staff checked", {{"listed", listed},
                                 {"judged", judged},
+                                {"group_read", admin_group_.has_value() && rule.group_read},
                                 {"disabled", result.disabled},
                                 {"enabled", result.enabled},
                                 {"stale", result.stale}});

@@ -29,8 +29,10 @@ struct User {
     std::optional<std::string> picture_url;
     // Read from the row for a list; a session's user takes the default, since only an active user has a session.
     std::string status = "active";
+    // "admin" or "staff" (D-127), always read from the row: no default that could pass for one.
+    std::string role;
 };
-BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status))
+BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status, role))
 
 struct SignInMethods {
     bool google = false;
@@ -325,11 +327,12 @@ BOOST_DESCRIBE_STRUCT(GbpStatus, (), (connected, account_email, last_ok_at, last
 struct WorkspaceStatus {
     bool connected = false;
     std::optional<std::string> account_email;
+    std::optional<std::string> admin_group;  // from the configuration (D-127), not the database
     std::optional<std::string> last_ok_at;
     std::optional<std::string> last_error;
     std::optional<std::string> last_error_at;
 };
-BOOST_DESCRIBE_STRUCT(WorkspaceStatus, (), (connected, account_email, last_ok_at, last_error, last_error_at))
+BOOST_DESCRIBE_STRUCT(WorkspaceStatus, (), (connected, account_email, admin_group, last_ok_at, last_error, last_error_at))
 
 struct IntegrationStatus {
     std::optional<std::string> last_ok_at;

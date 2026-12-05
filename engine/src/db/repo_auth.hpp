@@ -94,11 +94,16 @@ struct UpsertedUser {
     model::User user;
     bool created = false;  // the person's first sign-in: the row is new, or was made from the directory and had no sign-in yet
     bool disabled = false;
+    bool role_account = false;  // never admin (D-127 point 1)
 };
 
 // Creates the user on first sign-in, otherwise refreshes email, name and picture (and, for a row made from the
-// Workspace directory, sets its first sign-in time).
+// Workspace directory, sets its first sign-in time). Locks the row until the transaction ends.
 UpsertedUser upsert_user(pqxx::transaction_base& tx, const NewUser& user, core::TimePoint now);
+
+// Writes the role a sign-in decided (D-127 point 4: "admin" for the initial admin, "staff" for any other development
+// row) on the row upsert_user locked, with a system:bootstrap entry if it changed. Nothing if the row has it already.
+void write_sign_in_role(pqxx::transaction_base& tx, std::int64_t user_id, const std::string& role, core::TimePoint now);
 
 struct NewSession {
     std::string token_hash;

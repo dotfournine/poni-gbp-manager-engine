@@ -1180,7 +1180,7 @@ TEST_F(WritePath, AReportsPageIsCopiedAndDeletedOnlyInTheConfiguredBucket) {
     EXPECT_EQ(http_.requests.size(), 3u);
 }
 
-// ---- Google's Admin SDK: one GET, the list of the account's users (D-106 point 3) -------------
+// ---- Google's Admin SDK: a GET of the list of the account's users (D-106 point 3) or of the admin group's members (D-127 point 3)
 
 namespace {
 
@@ -1188,6 +1188,13 @@ constexpr std::string_view kUsers = "https://admin.googleapis.com/admin/director
 constexpr std::string_view kUserListUrl = "https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=500";
 constexpr std::string_view kUserListPageUrl =
     "https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=500&pageToken=abc-DEF_123.~%2F%3D";
+constexpr std::string_view kGroups = "https://admin.googleapis.com/admin/directory/v1/groups";
+constexpr std::string_view kMembersQuery = "includeDerivedMembership=true&maxResults=200";
+constexpr std::string_view kGroupMembersUrl =
+    "https://admin.googleapis.com/admin/directory/v1/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200";
+constexpr std::string_view kGroupMembersPageUrl =
+    "https://admin.googleapis.com/admin/directory/v1/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200"
+    "&pageToken=abc-DEF_123.~%2F%3D";
 
 // Every other address on the host: what the engine never asks about, and the list's address written another way.
 std::vector<std::string> other_directory_addresses() {
@@ -1218,6 +1225,7 @@ std::vector<std::string> other_user_list_queries() {
     const std::string list(kUserListUrl);
     return {
         std::string(kUsers),
+        std::format("{}?{}", kUsers, kMembersQuery),
         std::format("{}?customer=my_customer", kUsers),
         std::format("{}?maxResults=500&customer=my_customer", kUsers),
         std::format("{}?customer=C0123&maxResults=500", kUsers),
@@ -1247,11 +1255,66 @@ std::vector<std::string> other_user_list_queries() {
     };
 }
 
+// The members' address of the group, and of every other group key, written any other way than the engine writes it.
+std::vector<std::string> other_group_addresses() {
+    const std::string members(kGroupMembersUrl);
+    const auto at = [](std::string_view key) { return std::format("{}/{}/members?{}", kGroups, key, kMembersQuery); };
+    return {
+        // other things about a group
+        std::format("{}/poni-admins@example.com", kGroups),
+        std::format("{}/poni-admins@example.com/members", kGroups),
+        std::format("{}/poni-admins@example.com/members/103456789012345678901?{}", kGroups, kMembersQuery),
+        std::format("{}/poni-admins@example.com/members/hasMember/103456789012345678901", kGroups),
+        std::format("{}/poni-admins@example.com/aliases", kGroups),
+        std::format("{}?customer=my_customer", kGroups),
+        std::format("{}/poni-admins@example.com/members/?{}", kGroups, kMembersQuery),
+        // a key that is none: encoded, a separator, two '@' or none, a space, empty, too long, a dot segment
+        at("poni-admins%40example.com"),
+        at("poni%2Badmins@example.com"),
+        at("poni-admins@example.com%2Fx"),
+        std::format("{}/poni/admins@example.com/members?{}", kGroups, kMembersQuery),
+        at("poni@admins@example.com"),
+        at("poni-admins.example.com"),
+        at("@example.com"),
+        at("poni-admins@"),
+        at("poni%20admins@example.com"),
+        at(""),
+        at("a@"),
+        at(std::string(250, 'a') + "@b.com"),
+        at(".."),
+        at("103456789012345678901"),
+        // the members' address, written another way
+        std::format("{}/poni-admins@example.com/Members?{}", kGroups, kMembersQuery),
+        "https://admin.googleapis.com/admin/directory/v2/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200",
+        "http://admin.googleapis.com/admin/directory/v1/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200",
+        "https://admin.googleapis.com:443/admin/directory/v1/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200",
+        "https://x@admin.googleapis.com/admin/directory/v1/groups/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=200",
+        // any other query
+        std::format("{}/poni-admins@example.com/members", kGroups),
+        std::format("{}/poni-admins@example.com/members?includeDerivedMembership=false&maxResults=200", kGroups),
+        std::format("{}/poni-admins@example.com/members?maxResults=200&includeDerivedMembership=true", kGroups),
+        std::format("{}/poni-admins@example.com/members?includeDerivedMembership=true&maxResults=500", kGroups),
+        std::format("{}/poni-admins@example.com/members?includeDerivedMembership=true", kGroups),
+        std::format("{}/poni-admins@example.com/members?{}", kGroups, "customer=my_customer&maxResults=500"),
+        members + "&roles=OWNER",
+        members + "&roles=",
+        members + "&maxResults=200",
+        members + "&pageToken=",
+        members + "&pageToken=a&b",
+        members + "&pageToken=a/b",
+        members + "&pageToken=" + std::string(2049, 'a'),
+        members + "&",
+        members + "#x",
+        members + "&pageToken=a#x",
+    };
+}
+
 void expect_refused_for_every_method(const std::vector<std::string>& addresses) {
     for (const auto& address : addresses) {
         const boost::urls::url url(address);
         EXPECT_TRUE(http::is_directory_host(url)) << address;
         EXPECT_FALSE(http::is_directory_user_list_url(url)) << address;
+        EXPECT_FALSE(http::is_directory_group_members_url(url)) << address;
         for (const auto method : {http::ClientMethod::get, http::ClientMethod::post, http::ClientMethod::put, http::ClientMethod::patch,
                                   http::ClientMethod::del}) {
             const auto refusal = http::why_refused(method, url);
@@ -1275,8 +1338,35 @@ TEST(OutboundDirectory, TheOneRequestIsAGetOfTheList) {
     EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url(encoded))) << encoded;
 }
 
+TEST(OutboundDirectory, TheGroupsMembersAreAGetToo) {
+    EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url(kGroupMembersUrl)));
+    EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url(kGroupMembersPageUrl)));
+    EXPECT_TRUE(http::is_directory_group_members_url(boost::urls::url(kGroupMembersUrl)));
+    EXPECT_TRUE(http::is_directory_group_members_url(boost::urls::url(kGroupMembersPageUrl)));
+    EXPECT_FALSE(http::is_directory_user_list_url(boost::urls::url(kGroupMembersUrl)));
+    EXPECT_FALSE(http::is_directory_group_members_url(boost::urls::url(kUserListUrl)));
+    // Every character a key may hold, at both ends of its length.
+    for (const auto* key : {"a@b", "Admins.Team-1_x+gbp@sub.example.com"}) {
+        const auto address = std::format("{}/{}/members?{}", kGroups, key, kMembersQuery);
+        EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url(address))) << address;
+    }
+    const auto longest = std::format("{}/{}@b.co/members?{}", kGroups, std::string(249, 'a'), kMembersQuery);
+    EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url(longest))) << "a key of 254 characters is the longest";
+    const auto encoded = std::format("{}&pageToken={}", kGroupMembersUrl, http::form_encode("a b&c=d/e+f%g?h#i"));
+    EXPECT_FALSE(http::why_refused(http::ClientMethod::get, boost::urls::url(encoded))) << encoded;
+}
+
+TEST(OutboundDirectory, AGroupKeyIsAPlainSegment) {
+    // '@' and '+' are characters of a path segment: Boost.URL writes them as they are, so the key the connector
+    // builds is the key the rule takes, and the rule never has to take an encoded one.
+    const auto url = google::url("https://admin.googleapis.com", {"admin", "directory", "v1", "groups", "a+b@example.com", "members"});
+    EXPECT_EQ(url.buffer(), "https://admin.googleapis.com/admin/directory/v1/groups/a+b@example.com/members");
+}
+
+TEST(OutboundDirectory, EveryOtherGroupAddressIsRefused) { expect_refused_for_every_method(other_group_addresses()); }
+
 TEST(OutboundDirectory, EveryOtherMethodIsRefused) {
-    for (const auto address : {kUserListUrl, kUserListPageUrl}) {
+    for (const auto address : {kUserListUrl, kUserListPageUrl, kGroupMembersUrl, kGroupMembersPageUrl}) {
         for (const auto method : {http::ClientMethod::post, http::ClientMethod::put, http::ClientMethod::patch, http::ClientMethod::del}) {
             const auto refusal = http::why_refused(method, boost::urls::url(address));
             ASSERT_TRUE(refusal) << address;
@@ -1306,11 +1396,13 @@ TEST(OutboundDirectory, TheListIsOnlyAsTheEngineWritesIt) {
 
 TEST(OutboundDirectory, TheClientRefusesThemBeforeOpeningAConnection) {
     RefusingClient refusing;
-    const auto rule = std::string(*http::why_refused(http::ClientMethod::post, boost::urls::url(kUserListUrl)));
+    const std::string rule = "the outbound client only sends Google's Admin SDK a GET of the list of users or of the admin group's members";
     for (auto request : {request_to(http::ClientMethod::post, kUserListUrl),
                          request_to(http::ClientMethod::get, std::format("{}/103456789012345678901", kUsers)),
                          request_to(http::ClientMethod::get, std::format("{}/someone@example.com", kUsers)),
-                         request_to(http::ClientMethod::get, std::format("{}?customer=my_customer&maxResults=500&query=name:x", kUsers))}) {
+                         request_to(http::ClientMethod::get, std::format("{}?customer=my_customer&maxResults=500&query=name:x", kUsers)),
+                         request_to(http::ClientMethod::post, kGroupMembersUrl),
+                         request_to(http::ClientMethod::get, std::format("{}/poni-admins@example.com/members/hasMember/1", kGroups))}) {
         const std::string address(request.url.buffer());
         // invalid_argument, not a network error: nothing was resolved or connected.
         try {
@@ -1327,6 +1419,8 @@ TEST(OutboundDirectory, TheClientLetsTheListThrough) {
     RefusingClient refusing;
     EXPECT_THROW(refusing.send(request_to(http::ClientMethod::get, kUserListUrl)), boost::system::system_error);
     EXPECT_THROW(refusing.send(request_to(http::ClientMethod::get, kUserListPageUrl)), boost::system::system_error);
+    EXPECT_THROW(refusing.send(request_to(http::ClientMethod::get, kGroupMembersUrl)), boost::system::system_error);
+    EXPECT_THROW(refusing.send(request_to(http::ClientMethod::get, kGroupMembersPageUrl)), boost::system::system_error);
 }
 
 TEST(OutboundDirectory, TheScriptedClientRefusesThemToo) {
@@ -1336,11 +1430,15 @@ TEST(OutboundDirectory, TheScriptedClientRefusesThemToo) {
     EXPECT_THROW(test::run(io, http.send(request_to(http::ClientMethod::post, kUserListUrl))), std::invalid_argument);
     EXPECT_THROW(test::run(io, http.send(request_to(http::ClientMethod::get, std::format("{}/103456789012345678901", kUsers)))),
                  std::invalid_argument);
+    EXPECT_THROW(test::run(io, http.send(request_to(http::ClientMethod::get, std::format("{}/poni-admins@example.com/members", kGroups)))),
+                 std::invalid_argument);
     EXPECT_TRUE(http.requests.empty()) << "a refused request is not a sent one";
-    ASSERT_EQ(http.refused.size(), 2u);
+    ASSERT_EQ(http.refused.size(), 3u);
     http.reply(200, R"({"users": []})");
     EXPECT_EQ(test::run(io, http.send(request_to(http::ClientMethod::get, kUserListUrl))).status, 200u);
-    EXPECT_EQ(http.requests.size(), 1u);
+    http.reply(200, R"({"members": []})");
+    EXPECT_EQ(test::run(io, http.send(request_to(http::ClientMethod::get, kGroupMembersUrl))).status, 200u);
+    EXPECT_EQ(http.requests.size(), 2u);
 }
 
 // ---- the outbound client: Google Places takes one GET, a place's time zone (D-109) ----------

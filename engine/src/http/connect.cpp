@@ -9,6 +9,7 @@
 #include "db/audit.hpp"
 #include "db/repo_auth.hpp"
 #include "db/repo_notifications.hpp"
+#include "db/repo_users.hpp"
 #include "http/auth.hpp"
 
 #include <boost/json/object.hpp>
@@ -19,6 +20,7 @@
 #include <format>
 #include <ranges>
 #include <stdexcept>
+#include <utility>
 
 namespace poni::http {
 
@@ -33,8 +35,12 @@ constexpr std::string_view kFlowCookie = "poni_connect";
 constexpr auto kAttemptLifetime = 600s;
 constexpr std::size_t kMaxAttempts = 1000;
 constexpr std::string_view kGbpScope = "https://www.googleapis.com/auth/business.manage";
-// Read-only: the engine never changes anything in a Workspace (D-106 point 3).
+// Read-only: the engine never changes anything in a Workspace (D-106 point 3). The users, and the admin group's members (D-127).
 constexpr std::string_view kDirectoryScope = "https://www.googleapis.com/auth/admin.directory.user.readonly";
+constexpr std::string_view kGroupMemberScope = "https://www.googleapis.com/auth/admin.directory.group.member.readonly";
+// Both, as the start asks for them: a string_view cannot be joined at compile time.
+constexpr std::string_view kWorkspaceScopes =
+    "https://www.googleapis.com/auth/admin.directory.user.readonly https://www.googleapis.com/auth/admin.directory.group.member.readonly";
 
 std::string attempt_key(std::string_view secret) { return core::sha256_hex(std::format("poni-connect:attempt:{}", secret)); }
 
@@ -51,7 +57,7 @@ constexpr std::array<Account, 3> kAccounts{{
     {kConnectGbp, kGbpScope, repo::kGbpCredential, repo::kGbpTokenStatus,
      "no GBP account is connected; connect it on the dashboard's status page"},
     {kConnectGmail, notify::kGmailSendScope, repo::kGmailCredential, repo::kEmailStatus, kNoMailbox},
-    {kConnectWorkspace, kDirectoryScope, repo::kWorkspaceCredential, repo::kWorkspaceStatus,
+    {kConnectWorkspace, kWorkspaceScopes, repo::kWorkspaceCredential, repo::kWorkspaceStatus,
      "no Workspace administrator is connected; connect one on the dashboard's status page"},
 }};
 
@@ -122,26 +128,44 @@ asio::awaitable<std::expected<void, std::string>> check_gmail(Client& http, core
     co_return std::expected<void, std::string>{};
 }
 
-// Reads the directory's list with the new token and finds the account in it under `sub`, the id its own
-// sign-in carries (D-106 point 2): that shows the API is enabled, that a Directory id is a sign-in's `sub`
-// here, that the list the staff check reads holds the account, and that it is an administrator. The rest
-// of the list is neither looked at nor kept.
-asio::awaitable<std::expected<void, std::string>> check_workspace(Client& http, const core::Clock& clock, core::RateLimiter& limiter,
-                                                                  google::OAuthCredentials credentials, std::string sub,
-                                                                  std::string account_email) {
+// A refusal of the connection: the callback's code, and the reason, which is logged.
+using Refusal = std::pair<std::string_view, std::string>;
+
+// Checks the Workspace administrator's sign-in: both scopes were granted, the address is of the sign-in domain, and
+// the directory's list, read with the new token, holds the account under `sub`, the id its own sign-in carries
+// (D-106 point 2): that shows the API is enabled, that a Directory id is a sign-in's `sub` here, that the list the
+// staff check reads holds the account, and that it is an administrator. The rest of the list is neither looked at
+// nor kept. Then, when an admin group is set, that its members can be read with the token (D-127 point 3).
+asio::awaitable<std::expected<void, Refusal>> check_workspace(Client& http, const core::Clock& clock, core::RateLimiter& limiter,
+                                                              google::OAuthCredentials credentials, std::string scopes,
+                                                              std::string account_email, std::string sub, std::string signin_domain,
+                                                              std::optional<std::string> admin_group) {
+    const auto refusal = [](std::string_view code, std::string reason) { return std::unexpected(Refusal(code, std::move(reason))); };
+    if (!granted(scopes, kDirectoryScope) || !granted(scopes, kGroupMemberScope)) {
+        co_return refusal("no_directory_permission", "the admin.directory.user.readonly and group.member.readonly scopes were not both granted");
+    }
+    // An administrator of another Workspace (a test tenant picked in the chooser) would pass every other
+    // check, and the engine would then find none of its users.
+    if (!address_in_domain(account_email, signin_domain)) co_return refusal("no_access", "the account is not of the sign-in domain");
+    if (!is_plain_id(sub)) co_return refusal("no_access", "Google named no id for the account");  // an empty one is not
     google::CachedTokenSource tokens(clock, google::refresh_fetch(http, limiter, fixed(std::move(credentials))));
     workspace::HttpDirectory directory({http, tokens, limiter});
     const auto users = co_await google::guarded(directory.list_users());
-    if (!users) co_return std::unexpected(users.error().message);
+    if (!users) co_return refusal("no_access", users.error().message);
     const auto entry = std::ranges::find(*users, sub, &workspace::DirectoryUser::id);
-    if (entry == users->end()) co_return std::unexpected(std::string("the directory's list does not hold the account"));
+    if (entry == users->end()) co_return refusal("no_access", "the directory's list does not hold the account");
     if (text::ascii_lower(entry->primary_email) != text::ascii_lower(account_email)) {
-        co_return std::unexpected(std::string("the directory's list names another address for the account"));
+        co_return refusal("no_access", "the directory's list names another address for the account");
     }
-    if (entry->suspended) co_return std::unexpected(std::string("the account is suspended in the directory"));
-    if (entry->archived) co_return std::unexpected(std::string("the account is archived in the directory"));
-    if (!entry->is_admin && !entry->is_delegated_admin) co_return std::unexpected(std::string("the account is no administrator"));
-    co_return std::expected<void, std::string>{};
+    if (entry->suspended) co_return refusal("no_access", "the account is suspended in the directory");
+    if (entry->archived) co_return refusal("no_access", "the account is archived in the directory");
+    if (!entry->is_admin && !entry->is_delegated_admin) co_return refusal("no_access", "the account is no administrator");
+    // The staff check reads the group with this token: a connection that cannot would leave every role as it is.
+    if (admin_group) {
+        const auto members = co_await google::guarded(directory.list_group_members(std::move(*admin_group)));
+        if (!members) co_return refusal("admin_group_unreadable", members.error().message);
+    }
+    co_return std::expected<void, Refusal>{};
 }
 
 }  // namespace
@@ -187,7 +211,7 @@ ConnectService::ConnectService(db::Database& db, const core::Clock& clock, Clien
       flow_("poni-connect", kFlowCookie, "/api/connections", served_over_https(config)) {}
 
 void ConnectService::add_routes(Router& router) {
-    router.add(verb::post, "/api/connections/{account}/start", {Access::user, "connections.start"},
+    router.add(verb::post, "/api/connections/{account}/start", {Access::admin, "connections.start"},
                [this](const Request& request) { return start(request); });
     // Anonymous as far as the router goes: the session cookie is not sent with Google's redirect. Who it is
     // for is decided by the attempt the flow cookie belongs to.
@@ -271,11 +295,14 @@ asio::awaitable<Response> ConnectService::callback(const Request& request) {
     const auto code = flow_.returned_code(request, *secret);
     if (!code) co_return back_to_status(account, code.error());
 
-    // The person who started must still be signed in: signing out, or being disabled, ends what they began.
-    const bool still_signed_in = co_await db_.tx(
-        [hash = attempt.started_by.session_token_hash, kind = attempt.started_by.kind, now = clock_.now(),
-         lifetimes = session_lifetimes(config_)](pqxx::work& tx) { return repo::find_session(tx, hash, kind, now, lifetimes).has_value(); });
-    if (!still_signed_in) co_return back_to_status(account, "expired");
+    // The person who started must still be signed in: signing out, or being disabled, ends what they began. And still
+    // an administrator (D-127 point 5): nothing is exchanged for one who is not.
+    const auto starter = co_await db_.tx([hash = attempt.started_by.session_token_hash, kind = attempt.started_by.kind, now = clock_.now(),
+                                          lifetimes = session_lifetimes(config_)](pqxx::work& tx) {
+        return repo::find_session(tx, hash, kind, now, lifetimes);
+    });
+    if (!starter) co_return back_to_status(account, "expired");
+    if (starter->user.role != "admin") co_return back_to_status(account, "admin_only");
 
     std::optional<std::string> error;
     try {
@@ -323,20 +350,12 @@ asio::awaitable<std::optional<std::string>> ConnectService::connect(const Attemp
         stored["accounts"] = seen->accounts;
         stored["locations"] = seen->locations;
     } else if (account->name == kConnectWorkspace) {
-        if (!granted(tokens.scope.value_or(""), kDirectoryScope)) {
-            co_return refuse("no_directory_permission", "the admin.directory.user.readonly scope was not granted");
-        }
-        // An administrator of another Workspace (a test tenant picked in the chooser) would pass every other
-        // check, and the engine would then find none of its users.
-        if (!address_in_domain(account_email, config_.signin_domain)) {
-            co_return refuse("no_access", "the account is not of the sign-in domain");
-        }
         // The id the directory knows the account by, from the ID token of the engine's own exchange (D-033 point 3). Logged nowhere.
         const auto* claim = exchanged->id_token_claims ? exchanged->id_token_claims->if_contains("sub") : nullptr;
         std::string sub = claim && claim->is_string() ? std::string(claim->get_string()) : std::string();
-        if (!is_plain_id(sub)) co_return refuse("no_access", "Google named no id for the account");  // an empty one is not
-        const auto admin = co_await check_workspace(http_, clock_, limiter_, credentials, std::move(sub), account_email);
-        if (!admin) co_return refuse("no_access", admin.error());
+        const auto checked = co_await check_workspace(http_, clock_, limiter_, credentials, tokens.scope.value_or(""), account_email,
+                                                      std::move(sub), config_.signin_domain, config_.directory_admin_group);
+        if (!checked) co_return refuse(checked.error().first, checked.error().second);
     } else {
         throw std::logic_error("no check for the account being connected");
     }
@@ -344,13 +363,20 @@ asio::awaitable<std::optional<std::string>> ConnectService::connect(const Attemp
     const std::string name(account->credential);
     const std::string status(account->status);
     const auto who = audit::Actor::user(attempt.started_by.user_id, attempt.started_by.email, std::move(ip));
-    co_await db_.audited(who, clock_.now(), [this, name, status, credentials, account_email = std::move(account_email),
-                                             stored = std::move(stored)](pqxx::work& tx, audit::Writer& audit) {
-        repo::save_oauth_credentials(tx, *config_.secret_box, name, credentials, account_email, audit.now());
-        repo::mark_integration_ok(tx, status, audit.now());
-        // What was connected and what it can see; never the token.
-        audit.record({.action = "credential.store", .object_type = "credential", .object_id = name, .after = stored});
-    });
+    const auto saved = co_await db_.audited(
+        who, clock_.now(),
+        [this, name, status, credentials, account_email = std::move(account_email), stored = std::move(stored)](
+            pqxx::work& tx, audit::Writer& audit) -> std::expected<void, std::string_view> {
+            // Still an active administrator, under a lock the staff check's own waits for (D-127 point 5): a run that
+            // demotes or disables the person committed before this read, or judges after this token is stored.
+            if (!repo::lock_active_admin(tx, audit.user_id())) return std::unexpected("admin_only");
+            repo::save_oauth_credentials(tx, *config_.secret_box, name, credentials, account_email, audit.now());
+            repo::mark_integration_ok(tx, status, audit.now());
+            // What was connected and what it can see; never the token.
+            audit.record({.action = "credential.store", .object_type = "credential", .object_id = name, .after = stored});
+            return {};
+        });
+    if (!saved) co_return refuse(saved.error(), "the person who started is no longer an active administrator");
     if (on_connected_) on_connected_(attempt.account);
     log::info("a Google account was connected", {{"account", attempt.account}, {"by", attempt.started_by.email}});
     co_return std::nullopt;

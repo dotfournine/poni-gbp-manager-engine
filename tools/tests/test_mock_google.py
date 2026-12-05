@@ -535,12 +535,15 @@ def test_a_state_file_without_a_directory_gains_one_and_keeps_its_reviews(tmp_pa
     first.post_review({"location_id": location, "reviewer": "Kept", "stars": 4, "comment": "Still here"})
     old = json.loads(path.read_text(encoding="utf-8"))
     del old["directory"]
+    del old["admin_group"]
     path.write_text(json.dumps(old), encoding="utf-8")
 
     again = MockGoogle(path, REPOSITORY / "knowledge")
     assert [u["primaryEmail"] for u in again.state["directory"]][0] == "mock-owner@example.com"
-    assert {k: v for k, v in again.state.items() if k != "directory"} == old
-    assert "directory" in json.loads(path.read_text(encoding="utf-8")), "and it is saved"
+    assert again.state["admin_group"] == [again.state["directory"][1]["id"]], "Avery Stone"
+    assert {k: v for k, v in again.state.items() if k not in ("directory", "admin_group")} == old
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "directory" in saved and "admin_group" in saved, "and it is saved"
 
     again.remove_directory_user(again.state["directory"][1]["id"])
     fresh = MockGoogle(path, REPOSITORY / "knowledge", reset=True)
@@ -553,7 +556,8 @@ def test_the_portals_state_lists_the_directory_with_the_deleted_user_marked(goog
     directory = google.call("GET", "/portal/state", auth=False)[2]["directory"]
     assert len(directory) == 5
     assert all(
-        set(u) == {"id", "primary_email", "full_name", "suspended", "deleted", "administrator", "org_unit_path"}
+        set(u)
+        == {"id", "primary_email", "full_name", "suspended", "deleted", "administrator", "org_unit_path", "admin_group"}
         for u in directory
     )
     assert [u["deleted"] for u in directory] == [False, False, True, False, False]
@@ -644,6 +648,7 @@ def test_a_person_added_in_the_portal_is_listed_and_read_by_id(google: Mock) -> 
         "deleted": False,
         "administrator": False,
         "org_unit_path": "/",
+        "admin_group": False,
     }
 
 
@@ -686,6 +691,93 @@ def test_an_added_person_survives_a_restart(tmp_path: Path) -> None:
     new_id = first.add_directory_user(new_hire())["id"]
     again = MockGoogle(path, REPOSITORY / "knowledge")
     assert again.directory_user(new_id).body["primaryEmail"] == "robin.newhire@example.com"
+
+
+MEMBERS = "/admin.googleapis.com/admin/directory/v1/groups/gbp-admins@example.com/members"
+
+
+def list_members(google: Mock, query: str = "includeDerivedMembership=true&maxResults=200", path: str = MEMBERS):
+    return google.call("GET", f"{path}?{query}")
+
+
+def member_ids(google: Mock) -> list[str]:
+    status, _, body = list_members(google)
+    assert status == 200
+    return [m["id"] for m in body.get("members", [])]
+
+
+def test_the_admin_group_names_the_made_up_admin_without_a_status(google: Mock) -> None:
+    assert list_members(google)[0] == 401, "wants a token"
+    google.connect()
+    status, _, body = list_members(google)
+    assert status == 200
+    assert body == {
+        "kind": "admin#directory#members",
+        "members": [
+            {
+                "kind": "admin#directory#member",
+                "id": staff_id(google),
+                "email": "avery.stone@example.com",
+                "role": "MEMBER",
+                "type": "USER",
+            }
+        ],
+    }
+    assert list_members(google, "includeDerivedMembership=false")[2] == body, "no nested groups: the same list"
+    upper = MEMBERS.replace("gbp-admins", "GBP-Admins")
+    assert list_members(google, path=upper)[2] == body, "the key is compared lower-cased"
+
+
+def test_another_group_is_not_found_and_a_bad_query_is_invalid(google: Mock) -> None:
+    google.connect()
+    status, _, body = list_members(google, path=MEMBERS.replace("gbp-admins", "others"))
+    assert status == 404 and body["error"]["errors"][0]["reason"] == "notFound"
+    for query in ("maxResults=201", "maxResults=0", "maxResults=many", "includeDerivedMembership=yes"):
+        status, _, body = list_members(google, query)
+        assert status == 400 and body["error"]["errors"][0]["reason"] == "invalid", query
+
+
+def test_the_admin_group_is_paged(google: Mock) -> None:
+    google.connect()
+    for index in (2, 3):
+        assert google.portal(f"/portal/admin-group/{staff_id(google, index)}/add", {})[0] == 200
+    status, _, first = list_members(google, "includeDerivedMembership=true&maxResults=2")
+    assert status == 200 and len(first["members"]) == 2 and first["nextPageToken"]
+    _, _, rest = list_members(google, f"includeDerivedMembership=true&maxResults=2&pageToken={first['nextPageToken']}")
+    assert len(rest["members"]) == 1 and "nextPageToken" not in rest
+    ids = [m["id"] for m in first["members"] + rest["members"]]
+    assert ids == [staff_id(google, index) for index in (1, 2, 3)]
+
+
+def test_the_portal_adds_and_removes_admin_group_members(google: Mock) -> None:
+    google.connect()
+    jordan = staff_id(google, 2)
+    assert google.portal(f"/portal/admin-group/{jordan}/add", {})[2] == {"id": jordan}
+    assert member_ids(google) == [staff_id(google), jordan]
+    assert google.portal(f"/portal/admin-group/{jordan}/add", {})[0] == 400, "already a member"
+    assert google.portal(f"/portal/admin-group/{staff_id(google)}/remove", {})[0] == 200
+    assert member_ids(google) == [jordan]
+    assert google.portal(f"/portal/admin-group/{staff_id(google)}/remove", {})[0] == 400, "not a member"
+    for action in ("add", "remove"):
+        status, _, error = google.portal(f"/portal/admin-group/999999999999999999999/{action}", {})
+        assert status == 400 and error["error"] == "No such user.", action
+        assert google.portal(f"/portal/admin-group/{jordan}/{action}", {}, header=False)[0] == 403, action
+    assert member_ids(google) == [jordan]
+
+
+def test_a_deleted_member_leaves_the_group_list_and_a_suspended_one_stays(google: Mock) -> None:
+    google.connect()
+    avery, jordan = staff_id(google), staff_id(google, 2)
+    assert google.portal(f"/portal/admin-group/{jordan}/add", {})[0] == 200
+    assert google.portal(f"/portal/directory/{avery}/suspend", {"suspended": True})[0] == 200
+    assert google.portal(f"/portal/directory/{jordan}/remove", {})[0] == 200
+    assert member_ids(google) == [avery]
+
+
+def test_the_portals_state_names_the_admin_group_and_marks_its_members(google: Mock) -> None:
+    state = google.call("GET", "/portal/state", auth=False)[2]
+    assert state["admin_group"] == "gbp-admins@example.com"
+    assert [u["admin_group"] for u in state["directory"]] == [False, True, False, False, False]
 
 
 PLACES = "/places.googleapis.com/v1/places"

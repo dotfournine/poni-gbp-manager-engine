@@ -201,12 +201,12 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
 
     // ---- notification rules and the delivery log ---------------------------------
 
-    router.add(verb::get, "/api/notification-rules", {Access::user, "notification_rules.list"},
+    router.add(verb::get, "/api/notification-rules", {Access::admin, "notification_rules.list"},
                [api](const Request&) -> asio::awaitable<Response> {
                    co_return ok(co_await api.query([](pqxx::work& tx) { return repo::list_rules(tx); }));
                });
 
-    router.add(verb::post, "/api/notification-rules", {Access::user, "notification_rules.create"},
+    router.add(verb::post, "/api/notification-rules", {Access::admin, "notification_rules.create"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto rule = body_as<repo::NewRule>(request);
                    if (!rule) co_return rule.error();
@@ -219,9 +219,10 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
     // A rule's ETag covers what its PATCH can set (D-108).
     const auto rule_etag = [](const model::NotificationRule& rule) { return core::etag(repo::editable(rule)); };
 
-    add_get_by_id(router, api, "/api/notification-rules/{id}", "notification_rules.read", "notification rule", repo::get_rule, rule_etag);
+    add_get_by_id(router, api, "/api/notification-rules/{id}", "notification_rules.read", "notification rule", repo::get_rule, rule_etag,
+                  Access::admin);
 
-    router.add(verb::patch, "/api/notification-rules/{id}", {Access::user, "notification_rules.update"},
+    router.add(verb::patch, "/api/notification-rules/{id}", {Access::admin, "notification_rules.update"},
                [api, rule_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("notification rule");
@@ -236,7 +237,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                });
 
     // Our own row only, nothing at Google.
-    router.add(verb::delete_, "/api/notification-rules/{id}", {Access::user, "notification_rules.delete"},
+    router.add(verb::delete_, "/api/notification-rules/{id}", {Access::admin, "notification_rules.delete"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    const auto id = path_id(request);
                    if (!id) co_return not_found("notification rule");
@@ -296,7 +297,7 @@ void add_reply_routes(Router& router, const Api& api, jobs::ReviewPipeline& pipe
                        system_etag);
                });
 
-    router.add(verb::patch, "/api/system/settings", {Access::user, "system_settings.update"},
+    router.add(verb::patch, "/api/system/settings", {Access::admin, "system_settings.update"},
                [api, system_etag](const Request& request) -> asio::awaitable<Response> {
                    const auto patch = body_as<repo::SystemSettingsPatch>(request);
                    if (!patch) co_return patch.error();

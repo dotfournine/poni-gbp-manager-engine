@@ -1,6 +1,7 @@
 #include "db/repo_auth.hpp"
 
 #include "core/json.hpp"
+#include "db/audit.hpp"
 #include "db/database.hpp"
 #include "db/sql.hpp"
 
@@ -127,17 +128,36 @@ UpsertedUser upsert_user(pqxx::transaction_base& tx, const NewUser& user, core::
         ON CONFLICT (google_sub) DO UPDATE
            SET email = EXCLUDED.email, name = EXCLUDED.name, picture_url = EXCLUDED.picture_url,
                last_login_at = CASE WHEN users.status = 'active' THEN EXCLUDED.last_login_at ELSE users.last_login_at END
-        RETURNING id, email, name, picture_url, status, (xmax = 0) AS created)sql",
+        RETURNING id, email, name, picture_url, status, (xmax = 0) AS created, role, role_account)sql",
                            pqxx::params{user.google_sub, user.email, user.name, user.picture_url, to_timestamptz(now)})
                          .one_row();
     return {
         .user = {.id = row[0].as<std::int64_t>(),
                  .email = row[1].as<std::string>(),
                  .name = row[2].as<std::string>(),
-                 .picture_url = row[3].as<std::optional<std::string>>()},
+                 .picture_url = row[3].as<std::optional<std::string>>(),
+                 .role = row[6].as<std::string>()},
         .created = row[5].as<bool>() || never_signed_in,
         .disabled = row[4].as<std::string>() != "active",
+        .role_account = row[7].as<bool>(),
     };
+}
+
+void write_sign_in_role(pqxx::transaction_base& tx, std::int64_t user_id, const std::string& role, core::TimePoint now) {
+    // The FROM's copy of the row is read before the update, so it holds the role the row had.
+    const auto rows = tx.exec("UPDATE users u SET role = $2 FROM users old WHERE u.id = $1 AND old.id = u.id AND u.role <> $2 "
+                              "RETURNING old.role",
+                              pqxx::params{user_id, role});
+    if (rows.empty()) return;
+    // Only the initial admin is made admin at a sign-in; only a development row is made staff (D-127 point 4).
+    const auto* source = role == "admin" ? "initial_admin" : "development_sign_in";
+    audit::record(tx, audit::Actor::system("bootstrap"),
+                  {.action = "user.role_change",
+                   .object_type = "user",
+                   .object_id = std::to_string(user_id),
+                   .before = {{"role", rows[0][0].as<std::string>()}},
+                   .after = {{"role", role}, {"source", source}}},
+                  now);
 }
 
 void create_session(pqxx::transaction_base& tx, std::int64_t user_id, const NewSession& session, core::TimePoint now) {
@@ -159,7 +179,7 @@ std::optional<SessionUser> find_session(pqxx::transaction_base& tx, std::string_
                                         core::TimePoint now, const domain::SessionLifetimes& lifetimes) {
     const auto rows = tx.exec(
         "SELECT u.id, u.email, u.name, u.picture_url, s.csrf_token, "
-        "       s.last_seen_at < $2::timestamptz - interval '60 seconds' AS stale "
+        "       s.last_seen_at < $2::timestamptz - interval '60 seconds' AS stale, u.role "
         "  FROM sessions s JOIN users u ON u.id = s.user_id "
         " WHERE s.token_hash = $1 AND " + live_session_sql(2, 3, 4),
         pqxx::params{std::string(token_hash), to_timestamptz(now), to_timestamptz(now - lifetimes.of(kind).idle),
@@ -176,7 +196,8 @@ std::optional<SessionUser> find_session(pqxx::transaction_base& tx, std::string_
         .user = {.id = row[0].as<std::int64_t>(),
                  .email = row[1].as<std::string>(),
                  .name = row[2].as<std::string>(),
-                 .picture_url = row[3].as<std::optional<std::string>>()},
+                 .picture_url = row[3].as<std::optional<std::string>>(),
+                 .role = row[6].as<std::string>()},
         .csrf_token = row[4].as<std::optional<std::string>>(),
     };
 }
@@ -211,7 +232,7 @@ std::optional<TakenAppCode> take_app_code(pqxx::transaction_base& tx, std::strin
         R"sql(
         DELETE FROM app_sign_in_codes c USING users u
          WHERE c.code_hash = $1 AND u.id = c.user_id
-        RETURNING u.id, u.email, u.name, u.picture_url, u.status = 'active' AS user_active, c.code_challenge,
+        RETURNING u.id, u.email, u.name, u.picture_url, u.role, u.status = 'active' AS user_active, c.code_challenge,
                   c.first_sign_in, c.expires_at <= $2::timestamptz AS expired)sql",
         pqxx::params{std::string(code_hash), to_timestamptz(now)});
     if (rows.empty()) return std::nullopt;
@@ -219,7 +240,8 @@ std::optional<TakenAppCode> take_app_code(pqxx::transaction_base& tx, std::strin
     return TakenAppCode{.user = {.id = row["id"].as<std::int64_t>(),
                                  .email = row["email"].as<std::string>(),
                                  .name = row["name"].as<std::string>(),
-                                 .picture_url = row["picture_url"].as<std::optional<std::string>>()},
+                                 .picture_url = row["picture_url"].as<std::optional<std::string>>(),
+                                 .role = row["role"].as<std::string>()},
                         .user_active = row["user_active"].as<bool>(),
                         .code_challenge = row["code_challenge"].as<std::string>(),
                         .first_sign_in = row["first_sign_in"].as<bool>(),

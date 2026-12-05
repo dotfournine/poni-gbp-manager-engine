@@ -59,7 +59,7 @@ This needs one OAuth client of type **Web application** in the same Google Auth 
 
 Its ID and secret go into `PONI_CONNECTIONS_OAUTH_CLIENT_ID` and `PONI_CONNECTIONS_OAUTH_CLIENT_SECRET`. The dashboard's sign-in client above could carry these addresses too, but a client of its own keeps the two purposes apart: a refresh token belongs to the client that issued it, so replacing this client means connecting the three accounts again, and nothing else.
 
-Until the GBP account is connected, the engine syncs nothing and the status page says so. Any signed-in staff member can connect or replace an account; each time is in the audit log (`credential.store`).
+Until the GBP account is connected, the engine syncs nothing and the status page says so. Any signed-in admin can connect or replace an account; each time is in the audit log (`credential.store`).
 
 #### The mailbox notifications are sent from
 
@@ -76,19 +76,23 @@ Last, in the dashboard: add at least one notification rule (for example system p
 
 #### The Workspace administrator the staff check asks as
 
-The staff check (D-106) reads the Workspace directory's list of users as a connected administrator of the Workspace, with the read-only scope `https://www.googleapis.com/auth/admin.directory.user.readonly`. The account should hold a custom admin role with **Users → Read** and nothing more, not be a super admin, and its address must be of the sign-in domain (`PONI_SIGNIN_DOMAIN`).
+The staff check (D-106) reads the Workspace directory's list of users, and the members of the admin group (D-127), as a connected administrator of the Workspace, with the read-only scopes `https://www.googleapis.com/auth/admin.directory.user.readonly` and `https://www.googleapis.com/auth/admin.directory.group.member.readonly`. The account should hold a custom admin role with **Users → Read** and **Groups → Read** and nothing more, not be a super admin, and its address must be of the sign-in domain (`PONI_SIGNIN_DOMAIN`).
 
 In the Google Cloud console of the project, signed in as someone who can edit it:
 
 1. **APIs & Services → Library**: find **Admin SDK API** and enable it.
-2. **Google Auth Platform → Data access → Add or remove scopes**: add `https://www.googleapis.com/auth/admin.directory.user.readonly` and save. If Google lists it as a sensitive scope, the consent screen shows the same "Google hasn't verified this app" warning as for `gmail.send`, which is acceptable for one account of our own.
+2. **Google Auth Platform → Data access → Add or remove scopes**: add `https://www.googleapis.com/auth/admin.directory.user.readonly` and `https://www.googleapis.com/auth/admin.directory.group.member.readonly` and save. If Google lists it as a sensitive scope, the consent screen shows the same "Google hasn't verified this app" warning as for `gmail.send`, which is acceptable for one account of our own.
 
 In the Google Admin console, as a super administrator of the Workspace:
 
-3. **Account → Admin roles → Create new role**: a custom role with the Admin console privilege **Users → Read** only. Assign it to the account that will connect, **for the whole organization** (the top organizational unit). A role given for one organizational unit lists only that unit, and the staff check disables everyone the list does not hold.
+3. **Account → Admin roles → Create new role**: a custom role with the Admin console privileges **Users → Read** and **Groups → Read** only. Assign it to the account that will connect, **for the whole organization** (the top organizational unit). A role given for one organizational unit lists only that unit, and the staff check disables everyone the list does not hold.
 4. If third-party apps are restricted, mark the app's client ID as trusted (**Security → API controls → App access control**).
 
 Before connecting, everyone who uses the engine signs in once with their account of the Workspace being connected: within five minutes of the connection, the staff check disables every user whose account is not in that Workspace's list, including anyone still signing in with an account of another Workspace.
+
+The admins are the members of one Workspace **security group** (so that no outside group can be nested into it): create it, add the admins, and set its address as `PONI_DIRECTORY_ADMIN_GROUP`. Set `PONI_INITIAL_ADMIN_ACCOUNT` to one address of the sign-in domain: that person is admin whatever the group says, and on a new installation signs in first, before any connection exists, because only an admin can connect an account.
+
+After the release that brings the admin role, connect the Workspace account again: its token lacks the group scope.
 
 Then connect the Workspace directory in the dashboard, signing in as that account.
 

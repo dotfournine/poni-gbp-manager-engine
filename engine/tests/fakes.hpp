@@ -73,6 +73,7 @@ public:
     void fail() { responses_.push_back(std::nullopt); }
 
     boost::asio::awaitable<http::ClientResponse> send(http::ClientRequest request) override {
+        if (before_send) before_send();
         // What the real client refuses to send is refused here too, and never
         // counted as sent: a connector that builds such a request fails its test.
         if (const auto refusal = http::why_refused(request, public_bucket)) {
@@ -132,6 +133,8 @@ public:
     std::string public_bucket;
     // How many requests each send_h2 carried.
     std::vector<std::size_t> h2_batches;
+    // Called at the top of every send, when set: a test changes the world while the engine waits on Google.
+    std::function<void()> before_send;
 
 private:
     static http::ClientResponse as_read(http::ClientResponse response, std::size_t limit, bool to_file) {
@@ -860,6 +863,19 @@ public:
         if (on_list) on_list();
         if (failure) co_return std::unexpected(*failure);
         co_return users;
+    }
+
+    // The admin group's members (Directory ids), or a failure; how often it was read, and the group last asked for.
+    std::vector<std::string> group_members;
+    std::optional<google::ApiError> group_failure;
+    int group_reads = 0;
+    std::string group;
+
+    boost::asio::awaitable<google::Result<std::vector<std::string>>> list_group_members(std::string asked) override {
+        ++group_reads;
+        group = std::move(asked);
+        if (group_failure) co_return std::unexpected(*group_failure);
+        co_return group_members;
     }
 };
 

@@ -17,6 +17,7 @@
 #include <pqxx/pqxx>
 
 #include <exception>
+#include <set>
 #include <vector>
 
 using namespace poni;
@@ -787,6 +788,71 @@ TEST_F(Api, TheAuditLogCanOnlyGrow) {
     EXPECT_EQ(post("/api/audit-log", "{}").status, 405u);
 }
 
+// D-127 point 9: staff read the entries that name a location and those about a client, whatever they ask for; an
+// administrator reads every entry.
+TEST_F(Api, StaffReadTheAuditLogOfLocationsAndClientsOnly) {
+    const auto staff_browser = sign_in(staff("other@heyponi.com"));
+    ASSERT_EQ(patch_current("/api/system/settings", R"({"posting_enabled": true})").status, 200u);
+    ASSERT_EQ(patch_current("/api/ai/settings", R"({"models": {"generator": {"provider": "dashscope", "model": "qwen3.8-flash"}}})").status,
+              200u);
+    ASSERT_EQ(post("/api/clients", R"({"contact_name": "Pat Owner", "account_manager_email": "manager@heyponi.com", "email": "owner@example.com", "name": "A"})")
+                  .status,
+              201u);
+    // Two locations, each with a person's entry; discovery is not run, so no engine entry names a location.
+    std::vector<std::int64_t> locations;
+    for (const auto* google_id : {"9001", "9002"}) {
+        exec(std::format("INSERT INTO locations (google_location_id, google_account_id, title, time_zone, raw, first_seen_at, last_seen_at, "
+                         "updated_at) VALUES ('{}', '111', 'Location {}', 'America/New_York', '{{}}', now(), now(), now())",
+                         google_id, google_id));
+        locations.push_back(location_id(google_id));
+    }
+    const auto person = value<std::int64_t>("SELECT id FROM users WHERE email = 'staff@heyponi.com'");
+    for (const auto location : locations) {
+        transact(audit::Actor::user(person, "staff@heyponi.com", ""), [&](pqxx::work&, audit::Writer& audit) {
+            audit.record("location.update", "location", location, {.after = {{"analyze_from", "2026-01-01"}}});
+        });
+    }
+    const auto actions = [](const boost::json::value& page) {
+        std::multiset<std::string> out;
+        for (const auto& item : page.at("items").as_array()) out.emplace(item.at("action").as_string());
+        return out;
+    };
+    const auto as_staff_member = [&](const std::string& query) {
+        const auto response = get("/api/audit-log" + query, staff_browser);
+        EXPECT_EQ(response.status, 200u) << response.body;
+        return json(response);
+    };
+
+    const auto seen = as_staff_member("?per_page=100");
+    EXPECT_EQ(actions(seen), (std::multiset<std::string>{"client.create", "location.update", "location.update"}));
+    EXPECT_EQ(seen.at("total").as_int64(), 3) << "the total counts what staff see";
+    EXPECT_EQ(as_staff_member("?per_page=1").at("total").as_int64(), 3);
+    for (const auto* query : {"?object_type=user", "?actor=system:", "?action=session.login", "?object_type=system_settings",
+                              "?object_type=ai_settings"}) {
+        SCOPED_TRACE(query);
+        const auto page = as_staff_member(query);
+        EXPECT_TRUE(page.at("items").as_array().empty());
+        EXPECT_EQ(page.at("total").as_int64(), 0);
+    }
+    EXPECT_EQ(as_staff_member("?location_id=" + std::to_string(locations[0])).at("total").as_int64(), 1);
+
+    // An administrator reads all of it.
+    const auto everything = read("/api/audit-log?per_page=100");
+    EXPECT_EQ(everything.at("total").as_int64(), count("audit_log"));
+    for (const auto* action : {"session.login", "posting.enabled", "ai_settings.update", "client.create", "location.update"}) {
+        EXPECT_TRUE(actions(everything).contains(action)) << action;
+    }
+
+    // A reader limited to some locations (none is today) reads theirs and every client's entries.
+    const auto limited = tx([&](pqxx::work& work) {
+        return repo::list_audit(work, {.page = {.page = 1, .per_page = 100}, .visible_locations = std::vector{locations[1]}});
+    });
+    EXPECT_EQ(limited.total, 2);
+    for (const auto& entry : limited.items) {
+        EXPECT_TRUE(entry.location_id == locations[1] || entry.object_type == "client") << entry.action;
+    }
+}
+
 TEST_F(Api, AChangeWithoutAnAuditEntryIsRolledBack) {
     EXPECT_THROW(audit::transact(conn(), audit::Actor::system("test"), clock_.now(),
                                  [](pqxx::work& tx, audit::Writer&) {
@@ -857,6 +923,13 @@ TEST_F(Api, SystemStatusShowsTokenSyncAndFailedJobs) {
     EXPECT_EQ(status.at("jobs").at("failed").as_int64(), 1);
     EXPECT_EQ(status.at("jobs").at("failures").at(0).at("last_error").as_string(), "boom");
     EXPECT_EQ(status.at("version").as_string(), PONI_VERSION);
+}
+
+TEST_F(Api, SystemStatusShowsTheAdminGroupFromTheConfiguration) {
+    EXPECT_TRUE(read("/api/system/status").at("workspace").at("admin_group").is_null());
+    api_options_.admin_group = "admins@heyponi.com";
+    build({});
+    EXPECT_EQ(read("/api/system/status").at("workspace").at("admin_group").as_string(), "admins@heyponi.com");
 }
 
 TEST_F(Api, TheStoredGbpTokenRoundTripsOnlyWithTheSameKey) {

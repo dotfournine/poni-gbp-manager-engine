@@ -37,8 +37,10 @@ TEST_F(UsersApi, TheListIsByStatusAndTheDefaultIsWhoCanBeAssigned) {
     const auto before = read("/api/users").at("items").as_array();
     ASSERT_EQ(before.size(), 2u);
     for (const auto& user : before) {
-        EXPECT_EQ(user.as_object().size(), 5u) << "id, email, name, picture_url and status";
+        EXPECT_EQ(user.as_object().size(), 6u) << "id, email, name, picture_url, status and role";
         EXPECT_EQ(user.at("status").as_string(), "active");
+        // The fixture's default user is an administrator (ApiTest::make_admin); the colleague is staff.
+        EXPECT_EQ(user.at("role").as_string(), user.at("email") == "staff@heyponi.com" ? "admin" : "staff");
     }
     EXPECT_TRUE(read("/api/users?status=disabled").at("items").as_array().empty());
 

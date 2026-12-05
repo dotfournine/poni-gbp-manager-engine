@@ -26,7 +26,7 @@ void add_auto_reply_routes(Router& router, const Api& api) {
                });
 
     // Lifts the pause on every location at once, and nothing else.
-    router.add(verb::post, "/api/system/auto-reply/resume", {Access::user, "auto_reply.resume"},
+    router.add(verb::post, "/api/system/auto-reply/resume", {Access::admin, "auto_reply.resume"},
                [api](const Request& request) -> asio::awaitable<Response> {
                    co_return ok(co_await api.change(request, [](pqxx::work& tx, audit::Writer& audit) {
                        return repo::resume_all_auto_reply(tx, audit);
