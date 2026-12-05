@@ -54,7 +54,8 @@ CREATE DOMAIN report_sections AS text[] CHECK (
 -- Workspace directory before their first sign-in (D-106 point 8): then
 -- last_login_at is null. Only the staff check writes status and
 -- role_account (D-106); until its first run every user is taken for a
--- person.
+-- person. Only the staff check and the initial admin's sign-in write role
+-- (D-127).
 CREATE TABLE users (
     id            bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     google_sub    text        NOT NULL UNIQUE,
@@ -62,6 +63,7 @@ CREATE TABLE users (
     name          text        NOT NULL DEFAULT '',
     picture_url   text,
     status        text        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    role          text        NOT NULL DEFAULT 'staff' CONSTRAINT users_role_is_admin_or_staff CHECK (role IN ('admin', 'staff')),
     created_at    timestamptz NOT NULL,
     last_login_at timestamptz,
     role_account  boolean     NOT NULL DEFAULT false

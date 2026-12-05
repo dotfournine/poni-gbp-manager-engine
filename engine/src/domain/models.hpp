@@ -29,8 +29,10 @@ struct User {
     std::optional<std::string> picture_url;
     // Read from the row for a list; a session's user takes the default, since only an active user has a session.
     std::string status = "active";
+    // "admin" or "staff" (D-127), always read from the row: no default that could pass for one.
+    std::string role;
 };
-BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status))
+BOOST_DESCRIBE_STRUCT(User, (), (id, email, name, picture_url, status, role))
 
 struct SignInMethods {
     bool google = false;

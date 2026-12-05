@@ -71,6 +71,7 @@ Principal to_principal(const model::User& user, std::string token_hash, SessionK
             .email = user.email,
             .name = user.name,
             .picture_url = user.picture_url,
+            .role = user.role,
             .session_token_hash = std::move(token_hash),
             .kind = kind,
             .csrf_token = std::move(csrf_token)};
@@ -159,6 +160,23 @@ audit::Entry refusal(std::string_view email, std::string_view reason) {
 
 repo::NewUser new_user_of(const identity::Identity& identity) {
     return {identity.subject, identity.email, identity.name, identity.picture_url};
+}
+
+// The role a sign-in writes, on the row upsert_user locked (D-127 point 4): admin for the initial admin unless the row is
+// a role account (point 1), staff for any other development row, and nothing for a Google row, whose role is the staff
+// check's. The signed-in user is given the role written.
+void write_role_of_sign_in(pqxx::transaction_base& tx, const std::optional<std::string>& initial_admin, std::string_view google_sub,
+                           repo::UpsertedUser& upserted, core::TimePoint now) {
+    auto& user = upserted.user;
+    std::string role;
+    if (initial_admin && text::ascii_iequals(user.email, *initial_admin) && !upserted.role_account) {
+        role = "admin";
+    } else if (google_sub.starts_with("dev:")) {
+        role = "staff";
+    }
+    if (role.empty() || role == user.role) return;
+    repo::write_sign_in_role(tx, user.id, role, now);
+    user.role = std::move(role);
 }
 
 }  // namespace
@@ -255,7 +273,12 @@ model::Session AuthService::describe(const std::optional<Principal>& principal) 
     session.google_mock = config_.google_mock();
     if (principal) {
         session.authenticated = true;
-        session.user = model::User{principal->user_id, principal->email, principal->name, principal->picture_url};
+        session.user = model::User{.id = principal->user_id,
+                                   .email = principal->email,
+                                   .name = principal->name,
+                                   .picture_url = principal->picture_url,
+                                   .status = "active",  // only an active user has a session
+                                   .role = principal->role};
         session.csrf_token = principal->csrf_token;
     }
     return session;
@@ -483,10 +506,12 @@ asio::awaitable<std::optional<AuthService::SignedIn>> AuthService::sign_in(const
                                                                            SessionKind kind) {
     const auto now = clock_.now();
     auto prepared = prepare_session(lifetimes_.of(kind), now, kind, request);
-    const auto user = co_await db_.run([new_user = new_user_of(identity), row = prepared.row, now](pqxx::connection& conn) -> std::optional<model::User> {
+    const auto user = co_await db_.run([new_user = new_user_of(identity), row = prepared.row, initial_admin = config_.initial_admin_account,
+                                        now](pqxx::connection& conn) -> std::optional<model::User> {
         pqxx::work tx{conn};
-        const auto upserted = repo::upsert_user(tx, new_user, now);
+        auto upserted = repo::upsert_user(tx, new_user, now);
         if (upserted.disabled) return std::nullopt;  // rolled back: a disabled user's row stays as it was
+        write_role_of_sign_in(tx, initial_admin, new_user.google_sub, upserted, now);
         open_session(tx, upserted.user, upserted.created, row, now);
         tx.commit();
         return upserted.user;
@@ -500,10 +525,12 @@ asio::awaitable<std::optional<std::string>> AuthService::issue_app_code(const id
     const auto now = clock_.now();
     auto code = core::random_token();
     const bool issued = co_await db_.run([new_user = new_user_of(identity), code_hash = core::sha256_hex(code),
-                                          code_challenge = std::move(code_challenge), ip = std::move(ip), now](pqxx::connection& conn) {
+                                          code_challenge = std::move(code_challenge), ip = std::move(ip),
+                                          initial_admin = config_.initial_admin_account, now](pqxx::connection& conn) {
         pqxx::work tx{conn};
-        const auto upserted = repo::upsert_user(tx, new_user, now);
+        auto upserted = repo::upsert_user(tx, new_user, now);
         if (upserted.disabled) return false;  // rolled back, as in sign_in
+        write_role_of_sign_in(tx, initial_admin, new_user.google_sub, upserted, now);
         const auto& user = upserted.user;
         repo::create_app_code(tx, {.code_hash = code_hash,
                                    .user_id = user.id,

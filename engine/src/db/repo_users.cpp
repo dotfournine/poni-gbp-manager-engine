@@ -19,7 +19,7 @@ namespace poni::repo {
 
 model::UserList list_users(pqxx::transaction_base& tx, std::string_view status) {
     // A role account is no person: it is never offered as an assignee (D-106).
-    const std::string select = "SELECT id, email, name, picture_url, status FROM users WHERE NOT role_account";
+    const std::string select = "SELECT id, email, name, picture_url, status, role FROM users WHERE NOT role_account";
     const std::string order = " ORDER BY lower(name), id";
     if (status == "all") return {.items = db::rows_as<model::User>(tx, select + order)};
     return {.items = db::rows_as<model::User>(tx, select + " AND status = $1" + order, pqxx::params{status})};
@@ -60,7 +60,7 @@ CreatedUser create_directory_user(pqxx::transaction_base& tx, audit::Writer& aud
     } else {
         audit.nothing_changed();
     }
-    return {.user = db::one_as<model::User>(tx, "SELECT id, email, name, picture_url, status FROM users WHERE google_sub = $1",
+    return {.user = db::one_as<model::User>(tx, "SELECT id, email, name, picture_url, status, role FROM users WHERE google_sub = $1",
                                             pqxx::params{person.id}),
             .created = created};
 }
