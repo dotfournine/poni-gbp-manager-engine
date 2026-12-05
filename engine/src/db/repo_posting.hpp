@@ -83,9 +83,11 @@ Result<model::ReplyDraft> reject_draft(pqxx::transaction_base& tx, audit::Writer
 
 // Called by the pipeline in the transaction that stored `draft_id`, for a draft routed to auto_reply. If
 // auto_verdict allows it, the draft becomes `scheduled` for now plus the random delay (`roll` in [0, 1)),
-// moved into the posting window; otherwise it stays in the queue. True if scheduled. The caller holds
-// the review's row lock. See D-069, D-110.
-bool schedule_auto_reply(pqxx::transaction_base& tx, std::int64_t draft_id, core::TimePoint now, double roll);
+// moved into the posting window; otherwise it stays in the queue. True if scheduled. `written_with`: the
+// fingerprint of the setup that wrote the draft, which must be the location's as it is now (D-074 point 2).
+// The caller holds the review's row lock. See D-069, D-110.
+bool schedule_auto_reply(pqxx::transaction_base& tx, std::int64_t draft_id, const std::string& written_with, core::TimePoint now,
+                         double roll);
 
 // A person takes a scheduled draft back: it waits in the approval queue
 // like any other, and the job that would have posted it finds nothing to do.

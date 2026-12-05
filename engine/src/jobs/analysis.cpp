@@ -400,7 +400,7 @@ asio::awaitable<bool> ReviewPipeline::store_own_draft(const repo::ReviewContext&
         // for a person as before.
         bool scheduled = false;
         if (draft.outcome.route == domain::kRouteAutoReply) {
-            scheduled = repo::schedule_auto_reply(tx, *id, now, roll);
+            scheduled = repo::schedule_auto_reply(tx, *id, setup.fingerprint.hash, now, roll);
         }
         // A draft that waits for a person says so. An escalated review
         // already raised its own alert.
