@@ -47,6 +47,7 @@ it runs with <code>PONI_GOOGLE_MOCK_URL</code>. The page refreshes every few sec
 
 <h2>Workspace directory</h2>
 <p class="note">Made-up staff. The engine lists everyone: at a connection, at every staff check, and when someone is picked for an escalation.</p>
+<p class="note">The admin group: <span id="admin-group"></span>. Its members are the engine's administrators after the next staff check.</p>
 <form id="add-person">
   <label>Given name <input name="given_name" required></label>
   <label>Family name <input name="family_name" required></label>
@@ -126,14 +127,14 @@ function reviewNode(review) {
   return box;
 }
 
-async function directoryAction(user, action, body) {
-  try { await call(`/portal/directory/${encodeURIComponent(user.id)}/${action}`, body); } catch (error) { alert(error.message); }
+async function directoryAction(user, action, body, area = "directory") {
+  try { await call(`/portal/${area}/${encodeURIComponent(user.id)}/${action}`, body); } catch (error) { alert(error.message); }
   refresh();
 }
 
 function personNode(user) {
   const box = el("div", undefined, "person");
-  const marks = [user.administrator && "administrator", user.suspended && "suspended", user.deleted && "deleted"].filter(Boolean);
+  const marks = [user.administrator && "administrator", user.admin_group && "in the admin group", user.suspended && "suspended", user.deleted && "deleted"].filter(Boolean);
   const title = el("div");
   title.append(user.deleted ? el("s", user.full_name) : el("strong", user.full_name));
   if (marks.length) title.append(" ", el("span", `(${marks.join(", ")})`, "meta"));
@@ -166,7 +167,9 @@ function personNode(user) {
     if (!confirm("Delete this account? The engine will be told the person is not found.")) return;
     directoryAction(user, "remove", {});
   };
-  box.append(suspend, " ", rename, " ", move, " ", remove);
+  const group = el("button", user.admin_group ? "Take out of admin group" : "Add to admin group");
+  group.onclick = () => directoryAction(user, user.admin_group ? "remove" : "add", {}, "admin-group");
+  box.append(suspend, " ", rename, " ", move, " ", remove, " ", group);
   return box;
 }
 
@@ -189,6 +192,7 @@ async function refresh() {
   }
   const directory = document.getElementById("directory");
   directory.replaceChildren(...state.directory.map(personNode));
+  document.getElementById("admin-group").textContent = state.admin_group;
   const outbox = document.getElementById("outbox");
   outbox.replaceChildren();
   if (!state.outbox.length) outbox.append(el("p", "Nothing sent yet.", "note"));

@@ -46,6 +46,7 @@ _GET = [
     ),
     (re.compile(r"^/admin\.googleapis\.com/admin/directory/v1/users$"), "list_directory_users"),
     (re.compile(rf"^/admin\.googleapis\.com/admin/directory/v1/users/{_ID}$"), "directory_user"),
+    (re.compile(rf"^/admin\.googleapis\.com/admin/directory/v1/groups/{_ID}/members$"), "list_group_members"),
     (re.compile(r"^/places\.googleapis\.com/v1/places/([A-Za-z0-9_-]+)$"), "place_time_zone"),
 ]
 _POST = [
@@ -65,6 +66,8 @@ _PORTAL = [
     (re.compile(rf"^/portal/directory/{_ID}/unit$"), "move_directory_user"),
     (re.compile(rf"^/portal/directory/{_ID}/remove$"), "remove_directory_user"),
     (re.compile(rf"^/portal/directory/{_ID}/restore$"), "restore_directory_user"),
+    (re.compile(rf"^/portal/admin-group/{_ID}/add$"), "add_admin_group_member"),
+    (re.compile(rf"^/portal/admin-group/{_ID}/remove$"), "remove_admin_group_member"),
 ]
 
 
@@ -160,6 +163,8 @@ def make_handler(mock: MockGoogle) -> type[BaseHTTPRequestHandler]:
                     answer = mock.list_directory_users(single)
                 case "directory_user":
                     answer = mock.directory_user(ids[0])
+                case "list_group_members":
+                    answer = mock.list_group_members(ids[0], single)
                 case _:
                     answer = mock.search_keywords(ids[0], query)
             self._send(answer)
@@ -199,11 +204,13 @@ def make_handler(mock: MockGoogle) -> type[BaseHTTPRequestHandler]:
             if form is None:
                 return self._send(Answer(400, {"error": "the body is not a JSON object"}))
             try:
-                # The removals and the restore take no body.
+                # The removals, the restore and the admin group's changes take no body.
                 bodiless = {
                     "remove_review": mock.remove_review,
                     "remove_directory_user": mock.remove_directory_user,
                     "restore_directory_user": mock.restore_directory_user,
+                    "add_admin_group_member": mock.add_admin_group_member,
+                    "remove_admin_group_member": mock.remove_admin_group_member,
                 }
                 result = bodiless[name](*ids) if name in bodiless else getattr(mock, name)(*ids, form)
             except PortalError as error:
