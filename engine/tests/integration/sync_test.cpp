@@ -133,6 +133,25 @@ TEST_F(SyncTest, AMovedLocationKeepsItsRowAndRebindsTheAccount) {
     EXPECT_EQ(count("audit_log WHERE action = 'location.account_changed'"), 2);
 }
 
+TEST_F(SyncTest, ALocationListedUnderTwoAccountsIsAppliedOnceAndKeepsItsAccount) {
+    const auto spa = gbp_.locations.front();
+    const auto apply = [&](const std::vector<repo::SeenLocation>& seen) {
+        pqxx::work tx{conn()};
+        const auto outcome = repo::apply_discovery(tx, seen, {}, clock_.now());
+        tx.commit();
+        return outcome.seen;
+    };
+    // New: under the first account listed.
+    EXPECT_EQ(apply({{"111", spa, "America/New_York"}, {"222", spa, "America/New_York"}}), 1);
+    // Known: under the account it has, wherever that is listed, run after run.
+    for (int run = 0; run < 2; ++run) {
+        clock_.advance(15min);
+        EXPECT_EQ(apply({{"222", spa}, {"111", spa}}), 1);
+    }
+    EXPECT_EQ(count("locations WHERE google_account_id = '111'"), 1);
+    EXPECT_EQ(count("audit_log WHERE action = 'location.account_changed'"), 0);
+}
+
 // ---- a new location's time zone (D-109) -------------------------------------------
 
 TEST_F(SyncTest, ANewLocationGetsItsZoneFromPlacesAndAKnownOneAsksNothing) {
